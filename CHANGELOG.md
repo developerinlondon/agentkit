@@ -21,6 +21,8 @@ pin the diagrams module.
   memory and CPU ceiling is unchanged, and the host headroom check still runs per command. A value
   outside 1 to 4 fails closed. Hosts without the key keep exactly one slot. `bash` joins the
   root-owned control binaries the preflight verifies, since it picks the slot inside the unit.
+  Upgrade every `bounded-run` copy on a host before adding `SLOTS`: older builds die on it as an
+  unknown key.
 
 ## v0.9.5 — 2026-11-12
 
