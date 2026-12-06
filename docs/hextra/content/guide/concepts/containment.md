@@ -17,7 +17,9 @@ bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
 ```
 
 The command is passed as **argv without shell evaluation**, and only one `bounded-run` may run at a
-time — a lock, not a queue, so a second one fails rather than piling load on the first.
+time — a lock, not a queue, so a second one fails with exit 75 rather than piling load on the first.
+A host with room for more sets `SLOTS` (1 to 4) in `/etc/agentkit/resource-guard.conf`; every
+concurrent command still shares the one `agent-work.slice` ceiling.
 
 ```sh
 bounded-run --profile compile -- cargo build --release

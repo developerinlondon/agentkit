@@ -157,6 +157,7 @@ describe('bounded-run argument contract', () => {
     expect(source).toStartWith('#!/bin/bash -p\n');
     for (const path of [
       '/usr/bin/awk',
+      '/bin/bash',
       '/usr/bin/env',
       '/usr/bin/flock',
       '/usr/bin/getconf',
@@ -391,7 +392,7 @@ printf 'secret=<%s>\n' "\${UNSAFE_SECRET:-}" >> "${output}"
     const result = runRunner(['--profile', 'canary', '--', command]);
 
     expect(result.status).toBe(75);
-    expect(result.stderr).not.toContain('another bounded-run command is active');
+    expect(result.stderr).not.toContain('slots are busy');
   });
 });
 
@@ -511,31 +512,70 @@ describeLinux('bounded-run Linux resource boundary', () => {
     expect(pressure.stderr).toContain('memory pressure is elevated');
   });
 
-  test('allows only one resource-intensive command at a time', async () => {
+  async function holdSlots(count: number): Promise<ReturnType<typeof spawn>[]> {
     const blocker = join(root, 'blocker');
-    writeExecutable(blocker, '#!/usr/bin/env bash\nsleep 1\n');
+    writeExecutable(blocker, '#!/usr/bin/env bash\nsleep 2\n');
     writeTestRunner();
-    const first = spawn(runner, ['--profile', 'canary', '--', blocker], {
-      cwd: root,
-      env: runnerEnv(),
-      stdio: 'ignore',
-    });
-    await Bun.sleep(150);
+    const holders = Array.from({ length: count }, () =>
+      spawn(runner, ['--profile', 'canary', '--', blocker], {
+        cwd: root,
+        env: runnerEnv(),
+        stdio: 'ignore',
+      }),
+    );
+    await Bun.sleep(300);
+    return holders;
+  }
+
+  function exitStatus(child: ReturnType<typeof spawn>): Promise<number | null> {
+    if (child.exitCode !== null) return Promise.resolve(child.exitCode);
+    return new Promise((resolve) => child.once('exit', (code) => resolve(code)));
+  }
+
+  test('allows one resource-intensive command at a time when SLOTS is absent', async () => {
+    const [first] = await holdSlots(1);
 
     const second = runRunner(['--profile', 'canary', '--', '/bin/true']);
 
     expect(second.status).toBe(75);
-    expect(second.stderr).toContain('failed to get lock');
-    await new Promise<void>((resolve) => first.once('exit', () => resolve()));
+    expect(second.stderr).toContain('all 1 bounded-run slots are busy');
+    expect(await exitStatus(first)).toBe(0);
   });
 
-  test('places flock inside the transient service command', () => {
+  test('admits SLOTS concurrent commands and refuses the next with 75', async () => {
+    writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=2\n');
+    const holders = await holdSlots(2);
+
+    const third = runRunner(['--profile', 'canary', '--', '/bin/true']);
+
+    expect(third.status).toBe(75);
+    expect(third.stderr).toContain('all 2 bounded-run slots are busy');
+    expect(await Promise.all(holders.map(exitStatus))).toEqual([0, 0]);
+
+    const afterRelease = runRunner(['--profile', 'canary', '--', '/bin/true']);
+    expect(afterRelease.status, afterRelease.stderr).toBe(0);
+  });
+
+  test('fails closed on a SLOTS value outside 1 to 4', () => {
+    for (const value of ['0', '5', '10', 'two', '', '-1', '2 ']) {
+      writeFileSync(join(root, 'resource-guard.conf'), `SLOTS=${value}\n`);
+      rmSync(systemdLog, { force: true });
+      const result = runRunner(['--profile', 'canary', '--', '/bin/true']);
+      expect(result.status, `SLOTS=${value}`).toBe(69);
+      expect(result.stderr).toContain('SLOTS');
+      expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
+    }
+  });
+
+  test('takes the slot lock inside the transient service command', () => {
+    writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=3\n');
     const result = runRunner(['--profile', 'canary', '--', '/bin/true']);
     expect(result.status, result.stderr).toBe(0);
     const args = readFileSync(systemdLog, 'utf-8');
-    const separator = args.indexOf('--\n');
-    const flock = args.indexOf('flock\n');
-    expect(flock).toBeGreaterThan(separator);
-    expect(args).toContain('--conflict-exit-code=75');
+    const shell = args.indexOf('/bin/bash\n-p\n-c\n');
+    expect(shell).toBeGreaterThan(args.indexOf('--\n'));
+    expect(args.slice(shell)).toContain(
+      `exit 75\nbounded-run-slot\n/usr/bin/flock\n${join(runtimeDir, 'agentkit-run.lock')}\n3\n/usr/bin/timeout\n`,
+    );
   });
 });
