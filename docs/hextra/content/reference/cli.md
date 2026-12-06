@@ -44,7 +44,9 @@ Runs one resource-intensive command in a transient systemd user service inside
 not a queue: each command takes the first free slot lock in `$XDG_RUNTIME_DIR` (`agentkit-run.lock`
 for slot 1, then `agentkit-run.lock.2` to `.N`), and exits 75 when every slot is taken. N is `SLOTS` from
 `/etc/agentkit/resource-guard.conf`, an integer from 1 to 4, and 1 when unset. Concurrent commands
-share the one `agent-work.slice` ceiling; the headroom check runs per command.
+share the one `agent-work.slice` ceiling; the headroom check runs per command. Upgrade every
+`bounded-run` copy on a host before adding `SLOTS`: a build from before the key dies on it as an
+unknown key.
 
 | Profile   | MemoryHigh / MemoryMax | CPUQuota | TasksMax | Command timeout | RuntimeMaxSec |
 | --------- | ---------------------- | -------- | -------- | --------------- | ------------- |
