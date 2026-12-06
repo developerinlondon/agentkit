@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -512,18 +513,31 @@ describeLinux('bounded-run Linux resource boundary', () => {
     expect(pressure.stderr).toContain('memory pressure is elevated');
   });
 
+  function runPrepared(args: string[]) {
+    return spawnSync(runner, args, { cwd: root, encoding: 'utf-8', env: runnerEnv() });
+  }
+
+  async function waitForFiles(paths: string[]): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    while (!paths.every((path) => existsSync(path))) {
+      if (Date.now() > deadline) throw new Error(`holders never became ready: ${paths.join(', ')}`);
+      await Bun.sleep(25);
+    }
+  }
+
   async function holdSlots(count: number): Promise<ReturnType<typeof spawn>[]> {
     const blocker = join(root, 'blocker');
-    writeExecutable(blocker, '#!/usr/bin/env bash\nsleep 2\n');
+    writeExecutable(blocker, '#!/usr/bin/env bash\ntouch "$1"\nsleep 3\n');
     writeTestRunner();
-    const holders = Array.from({ length: count }, () =>
-      spawn(runner, ['--profile', 'canary', '--', blocker], {
+    const ready = Array.from({ length: count }, (_, index) => join(root, `ready-${index}`));
+    const holders = ready.map((marker) =>
+      spawn(runner, ['--profile', 'canary', '--', blocker, marker], {
         cwd: root,
         env: runnerEnv(),
         stdio: 'ignore',
-      }),
+      })
     );
-    await Bun.sleep(300);
+    await waitForFiles(ready);
     return holders;
   }
 
@@ -535,7 +549,7 @@ describeLinux('bounded-run Linux resource boundary', () => {
   test('allows one resource-intensive command at a time when SLOTS is absent', async () => {
     const [first] = await holdSlots(1);
 
-    const second = runRunner(['--profile', 'canary', '--', '/bin/true']);
+    const second = runPrepared(['--profile', 'canary', '--', '/bin/true']);
 
     expect(second.status).toBe(75);
     expect(second.stderr).toContain('all 1 bounded-run slots are busy');
@@ -546,18 +560,46 @@ describeLinux('bounded-run Linux resource boundary', () => {
     writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=2\n');
     const holders = await holdSlots(2);
 
-    const third = runRunner(['--profile', 'canary', '--', '/bin/true']);
+    const third = runPrepared(['--profile', 'canary', '--', '/bin/true']);
 
     expect(third.status).toBe(75);
     expect(third.stderr).toContain('all 2 bounded-run slots are busy');
     expect(await Promise.all(holders.map(exitStatus))).toEqual([0, 0]);
 
-    const afterRelease = runRunner(['--profile', 'canary', '--', '/bin/true']);
+    const afterRelease = runPrepared(['--profile', 'canary', '--', '/bin/true']);
     expect(afterRelease.status, afterRelease.stderr).toBe(0);
   });
 
+  test('shares slot 1 with a runner that predates SLOTS', async () => {
+    const ready = join(root, 'legacy-ready');
+    const legacy = spawn(
+      '/usr/bin/flock',
+      [join(runtimeDir, 'agentkit-run.lock'), '/bin/bash', '-c', 'touch "$0"; sleep 3', ready],
+      { stdio: 'ignore' },
+    );
+    await waitForFiles([ready]);
+
+    const blocked = runRunner(['--profile', 'canary', '--', '/bin/true']);
+    expect(blocked.status).toBe(75);
+
+    writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=2\n');
+    const secondSlot = runPrepared(['--profile', 'canary', '--', '/bin/true']);
+    expect(secondSlot.status, secondSlot.stderr).toBe(0);
+    expect(await exitStatus(legacy)).toBe(0);
+  });
+
+  test('reports an unopenable slot lock as a failure, not as busy', () => {
+    mkdirSync(join(runtimeDir, 'agentkit-run.lock'));
+
+    const result = runRunner(['--profile', 'canary', '--', '/bin/true']);
+
+    expect(result.status).toBe(69);
+    expect(result.stderr).toContain('cannot open slot lock');
+    expect(result.stderr).not.toContain('slots are busy');
+  });
+
   test('fails closed on a SLOTS value outside 1 to 4', () => {
-    for (const value of ['0', '5', '10', 'two', '', '-1', '2 ']) {
+    for (const value of ['0', '5', '10', '02', 'two', '', '-1', '2 ']) {
       writeFileSync(join(root, 'resource-guard.conf'), `SLOTS=${value}\n`);
       rmSync(systemdLog, { force: true });
       const result = runRunner(['--profile', 'canary', '--', '/bin/true']);

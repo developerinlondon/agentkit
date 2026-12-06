@@ -404,14 +404,20 @@ inspect_command_arguments() {
 
 # Runs inside the transient unit, so the slot lock lives exactly as long as the
 # workload: fd 9 survives the final exec and is inherited by everything it starts.
+# Slot 1 keeps the pre-SLOTS lock name so old and new runners still exclude each other.
 # shellcheck disable=SC2016  # expanded by the in-unit shell, not here.
 readonly SLOT_PICKER='flock_bin=$1 lock_base=$2 slots=$3
 shift 3
 for ((slot = 1; slot <= slots; slot++)); do
-	exec 9>"$lock_base.$slot"
-	if "$flock_bin" --nonblock 9; then
-		exec "$@"
-	fi
+	lock=$lock_base
+	((slot == 1)) || lock=$lock_base.$slot
+	exec 9>"$lock" || { printf "bounded-run: cannot open slot lock %s\n" "$lock" >&2; exit 69; }
+	"$flock_bin" --nonblock --conflict-exit-code=75 9
+	case $? in
+	0) exec "$@" ;;
+	75) ;;
+	*) printf "bounded-run: cannot lock %s\n" "$lock" >&2; exit 69 ;;
+	esac
 done
 printf "bounded-run: all %s bounded-run slots are busy\n" "$slots" >&2
 exit 75'

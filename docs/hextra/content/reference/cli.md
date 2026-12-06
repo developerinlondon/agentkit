@@ -41,8 +41,8 @@ bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
 
 Runs one resource-intensive command in a transient systemd user service inside
 `agent-work.slice`. The command is passed as argv and never shell-evaluated. Concurrency is a lock,
-not a queue: each command takes the first free slot lock (`agentkit-run.lock.1` to `.N` in
-`$XDG_RUNTIME_DIR`), and exits 75 when every slot is taken. N is `SLOTS` from
+not a queue: each command takes the first free slot lock in `$XDG_RUNTIME_DIR` (`agentkit-run.lock`
+for slot 1, then `agentkit-run.lock.2` to `.N`), and exits 75 when every slot is taken. N is `SLOTS` from
 `/etc/agentkit/resource-guard.conf`, an integer from 1 to 4, and 1 when unset. Concurrent commands
 share the one `agent-work.slice` ceiling; the headroom check runs per command.
 

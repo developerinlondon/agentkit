@@ -13,9 +13,11 @@ pin the diagrams module.
 
 - feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
   key in root-owned `/etc/agentkit/resource-guard.conf` (an integer from 1 to 4, 1 when absent)
-  sets how many may run concurrently. Each command takes the first free lock of
-  `agentkit-run.lock.1` to `.N` inside its transient unit and exits 75 when all are taken, as the
-  single lock did. Every command still lands in the same `agent-work.slice`, so the aggregate
+  sets how many may run concurrently. Each command takes the first free slot lock inside its
+  transient unit and exits 75 when all are taken, as the single lock did. Slot 1 keeps the old
+  `agentkit-run.lock` name, so a runner from before this change still excludes a new one; slots 2
+  and up use `agentkit-run.lock.2` to `.N`. A lock that cannot be opened now fails with 69 instead
+  of reading as busy. Every command still lands in the same `agent-work.slice`, so the aggregate
   memory and CPU ceiling is unchanged, and the host headroom check still runs per command. A value
   outside 1 to 4 fails closed. Hosts without the key keep exactly one slot. `bash` joins the
   root-owned control binaries the preflight verifies, since it picks the slot inside the unit.
