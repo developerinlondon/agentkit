@@ -518,20 +518,23 @@ describeLinux('bounded-run Linux resource boundary', () => {
   }
 
   async function waitForFiles(paths: string[]): Promise<void> {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + 8_000;
     while (!paths.every((path) => existsSync(path))) {
       if (Date.now() > deadline) throw new Error(`holders never became ready: ${paths.join(', ')}`);
       await Bun.sleep(25);
     }
   }
 
+  const holderScript = 'touch "$0"; while [ ! -e "$1" ]; do sleep 0.05; done';
+  const slotTimeout = 15_000;
+
   async function holdSlots(count: number): Promise<ReturnType<typeof spawn>[]> {
     const blocker = join(root, 'blocker');
-    writeExecutable(blocker, '#!/usr/bin/env bash\ntouch "$1"\nsleep 3\n');
+    writeExecutable(blocker, `#!/usr/bin/env bash\nexec /bin/bash -c '${holderScript}' "$1" "$2"\n`);
     writeTestRunner();
     const ready = Array.from({ length: count }, (_, index) => join(root, `ready-${index}`));
     const holders = ready.map((marker) =>
-      spawn(runner, ['--profile', 'canary', '--', blocker, marker], {
+      spawn(runner, ['--profile', 'canary', '--', blocker, marker, join(root, 'release')], {
         cwd: root,
         env: runnerEnv(),
         stdio: 'ignore',
@@ -553,8 +556,9 @@ describeLinux('bounded-run Linux resource boundary', () => {
 
     expect(second.status).toBe(75);
     expect(second.stderr).toContain('all 1 bounded-run slots are busy');
+    writeFileSync(join(root, 'release'), '');
     expect(await exitStatus(first)).toBe(0);
-  });
+  }, slotTimeout);
 
   test('admits SLOTS concurrent commands and refuses the next with 75', async () => {
     writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=2\n');
@@ -564,17 +568,18 @@ describeLinux('bounded-run Linux resource boundary', () => {
 
     expect(third.status).toBe(75);
     expect(third.stderr).toContain('all 2 bounded-run slots are busy');
+    writeFileSync(join(root, 'release'), '');
     expect(await Promise.all(holders.map(exitStatus))).toEqual([0, 0]);
 
     const afterRelease = runPrepared(['--profile', 'canary', '--', '/bin/true']);
     expect(afterRelease.status, afterRelease.stderr).toBe(0);
-  });
+  }, slotTimeout);
 
   test('shares slot 1 with a runner that predates SLOTS', async () => {
     const ready = join(root, 'legacy-ready');
     const legacy = spawn(
       '/usr/bin/flock',
-      [join(runtimeDir, 'agentkit-run.lock'), '/bin/bash', '-c', 'touch "$0"; sleep 3', ready],
+      [join(runtimeDir, 'agentkit-run.lock'), '/bin/bash', '-c', holderScript, ready, join(root, 'release')],
       { stdio: 'ignore' },
     );
     await waitForFiles([ready]);
@@ -585,8 +590,9 @@ describeLinux('bounded-run Linux resource boundary', () => {
     writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=2\n');
     const secondSlot = runPrepared(['--profile', 'canary', '--', '/bin/true']);
     expect(secondSlot.status, secondSlot.stderr).toBe(0);
+    writeFileSync(join(root, 'release'), '');
     expect(await exitStatus(legacy)).toBe(0);
-  });
+  }, slotTimeout);
 
   test('reports an unopenable slot lock as a failure, not as busy', () => {
     mkdirSync(join(runtimeDir, 'agentkit-run.lock'));
