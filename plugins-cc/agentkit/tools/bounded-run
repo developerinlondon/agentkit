@@ -13,7 +13,9 @@ readonly CGROUP_CONTROLLERS=/sys/fs/cgroup/cgroup.controllers
 readonly GUARD_CONF=/etc/agentkit/resource-guard.conf
 readonly VERIFY_CONTROL_OWNERSHIP=1
 readonly MAX_ENV_UNWRAP=4
+readonly MAX_SLOTS=4
 readonly AWK_BIN=/usr/bin/awk
+readonly BASH_BIN=/bin/bash
 readonly ENV_BIN=/usr/bin/env
 readonly FLOCK_BIN=/usr/bin/flock
 readonly GETCONF_BIN=/usr/bin/getconf
@@ -29,7 +31,8 @@ usage() {
 Usage: bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
 
 Run one resource-intensive command in a bounded systemd user service. The command
-is passed as argv without shell evaluation. Only one bounded-run may run at once.
+is passed as argv without shell evaluation. At most SLOTS bounded-runs may run at
+once: 1 unless the host's resource-guard config sets SLOTS (up to 4).
 USAGE
 }
 
@@ -128,7 +131,7 @@ verify_control_binary() {
 verify_control_plane() {
 	local path
 	for path in \
-		"$AWK_BIN" "$ENV_BIN" "$FLOCK_BIN" "$GETCONF_BIN" "$ID_BIN" \
+		"$AWK_BIN" "$BASH_BIN" "$ENV_BIN" "$FLOCK_BIN" "$GETCONF_BIN" "$ID_BIN" \
 		"$REALPATH_BIN" "$STAT_BIN" "$SYSTEMCTL_BIN" "$SYSTEMD_RUN_BIN" "$TIMEOUT_BIN"; do
 		verify_control_binary "$path"
 	done
@@ -180,6 +183,7 @@ load_guard_expectations() {
 	EXPECTED_MEMORY_SWAP_MAX=0
 	EXPECTED_CPU_QUOTA=8s
 	EXPECTED_TASKS_MAX=1536
+	SLOTS=1
 	[[ -f "$GUARD_CONF" ]] || return 0
 	verify_root_owned_file "$GUARD_CONF"
 	local line key value
@@ -210,6 +214,11 @@ load_guard_expectations() {
 			[[ "$value" =~ ^[0-9]+$ ]] \
 				|| die "invalid TASKS_MAX '$value' in $GUARD_CONF"
 			EXPECTED_TASKS_MAX="$value"
+			;;
+		SLOTS)
+			[[ "$value" =~ ^[1-9]$ && "$value" -le "$MAX_SLOTS" ]] \
+				|| die "SLOTS in $GUARD_CONF must be an integer from 1 to $MAX_SLOTS (found '$value')"
+			SLOTS="$value"
 			;;
 		*) die "unknown key '$key' in $GUARD_CONF" ;;
 		esac
@@ -393,9 +402,29 @@ inspect_command_arguments() {
 	esac
 }
 
+# Runs inside the transient unit, so the slot lock lives exactly as long as the
+# workload: fd 9 survives the final exec and is inherited by everything it starts.
+# Slot 1 keeps the pre-SLOTS lock name so old and new runners still exclude each other.
+# shellcheck disable=SC2016  # expanded by the in-unit shell, not here.
+readonly SLOT_PICKER='flock_bin=$1 lock_base=$2 slots=$3
+shift 3
+for ((slot = 1; slot <= slots; slot++)); do
+	lock=$lock_base
+	((slot == 1)) || lock=$lock_base.$slot
+	exec 9>"$lock" || { printf "bounded-run: cannot open slot lock %s\n" "$lock" >&2; exit 69; }
+	"$flock_bin" --nonblock --conflict-exit-code=75 9
+	case $? in
+	0) exec "$@" ;;
+	75) ;;
+	*) printf "bounded-run: cannot lock %s\n" "$lock" >&2; exit 69 ;;
+	esac
+done
+printf "bounded-run: all %s bounded-run slots are busy\n" "$slots" >&2
+exit 75'
+
 run_bounded() {
 	local unit="bounded-run-${PROFILE}-$$"
-	local lock_file="$CONTROL_RUNTIME_DIR/$LOCK_NAME"
+	local lock_base="$CONTROL_RUNTIME_DIR/$LOCK_NAME"
 	local status
 	set +e
 	"$SYSTEMD_RUN_BIN" \
@@ -423,7 +452,7 @@ run_bounded() {
 		--property=UMask=0077 \
 		--wait --collect --pipe --quiet \
 		-- "${CLEAN_ENV[@]}" \
-		"$FLOCK_BIN" --verbose --nonblock --conflict-exit-code=75 "$lock_file" \
+		"$BASH_BIN" -p -c "$SLOT_PICKER" bounded-run-slot "$FLOCK_BIN" "$lock_base" "$SLOTS" \
 		"$TIMEOUT_BIN" --signal=TERM --kill-after=10s "$COMMAND_TIMEOUT" \
 		"${COMMAND[@]}"
 	status=$?
@@ -434,7 +463,7 @@ run_bounded() {
 declare -a COMMAND=()
 declare -a CLEAN_ENV=()
 declare PROFILE MEMORY_HIGH MEMORY_MAX MEMORY_MAX_KIB CPU_QUOTA TASKS_MAX COMMAND_TIMEOUT RUNTIME_MAX
-declare CONTROL_RUNTIME_DIR CONTROL_BUS_ADDRESS CHILD_INDEX=0
+declare CONTROL_RUNTIME_DIR CONTROL_BUS_ADDRESS CHILD_INDEX=0 SLOTS
 declare EXPECTED_MEMORY_HIGH EXPECTED_MEMORY_MAX EXPECTED_MEMORY_SWAP_MAX EXPECTED_CPU_QUOTA EXPECTED_TASKS_MAX
 
 parse_args "$@"

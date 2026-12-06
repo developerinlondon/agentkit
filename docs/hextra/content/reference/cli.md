@@ -40,8 +40,11 @@ bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
 ```
 
 Runs one resource-intensive command in a transient systemd user service inside
-`agent-work.slice`. The command is passed as argv and never shell-evaluated. Only one `bounded-run`
-may hold the lock at a time.
+`agent-work.slice`. The command is passed as argv and never shell-evaluated. Concurrency is a lock,
+not a queue: each command takes the first free slot lock in `$XDG_RUNTIME_DIR` (`agentkit-run.lock`
+for slot 1, then `agentkit-run.lock.2` to `.N`), and exits 75 when every slot is taken. N is `SLOTS` from
+`/etc/agentkit/resource-guard.conf`, an integer from 1 to 4, and 1 when unset. Concurrent commands
+share the one `agent-work.slice` ceiling; the headroom check runs per command.
 
 | Profile   | MemoryHigh / MemoryMax | CPUQuota | TasksMax | Command timeout | RuntimeMaxSec |
 | --------- | ---------------------- | -------- | -------- | --------------- | ------------- |
@@ -58,8 +61,8 @@ may hold the lock at a time.
 
 Before the command runs, `bounded-run` verifies:
 
-1. Ten control binaries exist, are executable, are root-owned, and are not group- or
-   world-writable — `awk`, `env`, `flock`, `getconf`, `id`, `realpath`, `stat`, `systemctl`,
+1. Eleven control binaries exist, are executable, are root-owned, and are not group- or
+   world-writable — `awk`, `bash`, `env`, `flock`, `getconf`, `id`, `realpath`, `stat`, `systemctl`,
    `systemd-run`, `timeout`.
 2. cgroup v2 is available (`/sys/fs/cgroup/cgroup.controllers` is readable).
 3. The user systemd manager is reachable on the session bus.
@@ -67,7 +70,7 @@ Before the command runs, `bounded-run` verifies:
    MemoryHigh 20G, MemoryMax 24G, MemorySwapMax 0, `CPUQuotaPerSecUSec` of `8s` (i.e. 800%), and
    TasksMax 1536. A host sized
    differently pins its own values in root-owned `/etc/agentkit/resource-guard.conf`; an unknown key
-   or malformed line in that file aborts the run.
+   or malformed line in that file aborts the run, as does a `SLOTS` value outside 1 to 4.
 5. Host headroom: available memory covers the profile's `MemoryMax` **plus** 25% of total RAM;
    one-minute load is at most 2× CPU count; memory pressure `avg10` is at most `some=10`,
    `full=2`.

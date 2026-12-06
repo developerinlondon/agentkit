@@ -96,7 +96,7 @@ base="/sys/fs/cgroup$cgroup"
       const result = run(['--profile', 'canary', '--', command]);
 
       expect(result.status).toBe(status);
-      expect(result.stderr).not.toContain('failed to get lock');
+      expect(result.stderr).not.toContain('slots are busy');
     }
   }, 90_000);
 
