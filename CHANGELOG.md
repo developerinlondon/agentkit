@@ -11,6 +11,8 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+## v0.9.6 — 2026-12-06
+
 - feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
   key in root-owned `/etc/agentkit/resource-guard.conf` (an integer from 1 to 4, 1 when absent)
   sets how many may run concurrently. Each command takes the first free slot lock inside its
