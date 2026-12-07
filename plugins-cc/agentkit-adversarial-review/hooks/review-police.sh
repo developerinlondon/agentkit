@@ -165,6 +165,16 @@ deny() {
 	exit 0
 }
 
+# A silent allow is indistinguishable from a broken gate. When the raw command
+# names a merge verb but an early exit lets it through, record which exit and
+# the tokens it saw, so an unexpected allow can be traced afterwards.
+skip_trace() {
+	grep -qiE 'merge|accept' <<<"$RAW_COMMAND" || return 0
+	mkdir -p "$(dirname "$AUDIT")" 2>/dev/null || true
+	printf '%s\tSKIP\tsession=%s\texit=%s\ttokens=%s\tgate_seconds=%s\n' "$(audit_timestamp)" "$SESSION" "$1" \
+		"$(printf '%s' "$COMMAND" | tr '\n' '|' | cut -c1-300)" "$SECONDS" >>"$AUDIT" 2>/dev/null || true
+}
+
 # --- MCP merge tools: no Bash to inspect, so refuse outright ---------------
 # These bypass every command-shaped check. The CLI path is the reviewed path.
 if [[ -n "$TOOL" && "$TOOL_FAMILY" != "Bash" ]]; then
@@ -177,7 +187,10 @@ the review record for the commit being merged."
 	exit 0
 fi
 
-[[ -z "$COMMAND" ]] && exit 0
+if [[ -z "$COMMAND" ]]; then
+	skip_trace empty-command
+	exit 0
+fi
 
 # Token predicates. `has tok` is an EXACT token match, which is the whole point
 # of tokenising: the word `push` inside a commit message is one token of prose,
@@ -404,7 +417,10 @@ if has push && push_option_merge; then
 Push the branch without the merge push-option, then merge explicitly so the
 gate can check the commit that actually lands."
 fi
-[[ $is_merge -eq 1 ]] || exit 0
+if [[ $is_merge -ne 1 ]]; then
+	skip_trace not-a-merge
+	exit 0
+fi
 
 # A REST/GraphQL endpoint carries its own repository identity, which may differ
 # from the current checkout. Resolving only its numeric change id through the

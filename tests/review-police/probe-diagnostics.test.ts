@@ -39,6 +39,7 @@ describe('review-police test probe: failure diagnostics', () => {
       expect(caught.message).toContain('{"decision":"allow"}');
       expect(caught.message).toContain('glab --version as seen by the hook');
       expect(caught.message).toContain('gh --version as seen by the hook');
+      expect(caught.message).toContain('review-audit.log (last 5 lines)');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
