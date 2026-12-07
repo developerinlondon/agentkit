@@ -166,6 +166,66 @@ describe('wait-police detects live delegated work', () => {
   });
 });
 
+function spawnBackgroundAgent(description: string, agentId: string): Entry[] {
+  const toolUseId = `toolu_bg_${agentId}`;
+  return [
+    assistant({ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description, prompt: 'work' } }),
+    user({
+      type: 'tool_result',
+      tool_use_id: toolUseId,
+      content: [{
+        type: 'text',
+        text:
+          `Async agent launched successfully.\nagentId: ${agentId} (internal ID - do not mention to user.)\nThe agent is working in the background.`,
+      }],
+    }),
+  ];
+}
+
+function taskStopped(id: string, label: string): Entry[] {
+  const toolUseId = `toolu_stop_${id}`;
+  return [
+    assistant({ type: 'tool_use', id: toolUseId, name: 'TaskStop', input: { task_id: id } }),
+    user({
+      type: 'tool_result',
+      tool_use_id: toolUseId,
+      content: JSON.stringify({ message: `Successfully stopped task: ${id} (${label})`, task_id: id }),
+    }),
+  ];
+}
+
+describe('wait-police clears background work that ended without an idle notification', () => {
+  test('a background agent still running blocks, naming it', () => {
+    const out = run(spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'));
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain('build the map');
+  });
+
+  test('a background agent whose task notification arrived is not live', () => {
+    expect(run([...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'), bgDone('a1111c4bcf04d1a06')])).toBe('');
+  });
+
+  test('a background agent stopped with TaskStop is not live', () => {
+    expect(run([...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'), ...taskStopped('a1111c4bcf04d1a06', 'build the map')]))
+      .toBe('');
+  });
+
+  test('a background Bash task stopped with TaskStop is not live', () => {
+    expect(run([...bgStart('bxyz123', 'bun run build'), ...taskStopped('bxyz123', 'bun run build')])).toBe('');
+  });
+
+  test('stopping one background agent does not clear another', () => {
+    const out = run([
+      ...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'),
+      ...spawnBackgroundAgent('write the search', 'a714fcbd651aca0a2'),
+      ...taskStopped('a1111c4bcf04d1a06', 'build the map'),
+    ]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain('write the search');
+    expect(reason(out)).not.toContain('build the map');
+  });
+});
+
 describe('wait-police finds notifications relayed inside a tool_result', () => {
   test('an idle notification relayed as a tool_result string clears the subagent', () => {
     const out = run([
