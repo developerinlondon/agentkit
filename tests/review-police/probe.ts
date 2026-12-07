@@ -1,5 +1,7 @@
 import { test as bunTest } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { HOOK, SUPERVISOR } from './constants';
 import { bin, home, repo } from './fixture';
 
@@ -97,6 +99,12 @@ function forgeVersionAsSeenByHook(cli: 'glab' | 'gh'): string {
   return out || `<empty output, exit ${res.status ?? 'null'}>`;
 }
 
+function auditTail(): string {
+  const log = join(home, '.agentkit', 'review-audit.log');
+  if (!existsSync(log)) return '<no audit log>';
+  return readFileSync(log, 'utf-8').trim().split('\n').slice(-5).join('\n') || '<empty audit log>';
+}
+
 function dumpLastHookCall(c: HookDiagnostics): string {
   return [
     '----- runHook diagnostics (most recent call in this test) -----',
@@ -106,6 +114,7 @@ function dumpLastHookCall(c: HookDiagnostics): string {
     `gh --version as seen by the hook: ${forgeVersionAsSeenByHook('gh')}`,
     `hook stdout:\n${c.stdout}`,
     `hook stderr:\n${c.stderr}`,
+    `review-audit.log (last 5 lines):\n${auditTail()}`,
     '-----------------------------------------------------------------',
   ].join('\n');
 }

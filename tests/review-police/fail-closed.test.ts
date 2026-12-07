@@ -90,3 +90,30 @@ describe('review-police: the hook itself cannot fail open', () => {
     rmSync(stub, { force: true, recursive: true });
   });
 });
+
+describe('review-police: an early allow of a merge-shaped command leaves a trace', () => {
+  // A silent allow looks exactly like a broken gate. Without a trace, a
+  // runner-only allow of a real merge cannot be attributed to an exit path.
+  const audit = () => join(home, '.agentkit', 'review-audit.log');
+  const auditText = () => {
+    try {
+      return readFileSync(audit(), 'utf-8');
+    } catch {
+      return '';
+    }
+  };
+
+  test('a command that only mentions a merge is still allowed and records which exit let it through', () => {
+    rmSync(audit(), { force: true });
+    expect(runHook('echo "glab mr merge 999"')).toBe('');
+    expect(auditText()).toMatch(
+      /\tSKIP\tsession=test-session\texit=not-a-merge\ttokens=echo\|glab mr merge 999\tgate_seconds=\d+$/m,
+    );
+  });
+
+  test('ordinary commands add nothing to the audit log', () => {
+    rmSync(audit(), { force: true });
+    expect(runHook('ls -la')).toBe('');
+    expect(auditText()).toBe('');
+  });
+});
