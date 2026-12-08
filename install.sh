@@ -1179,6 +1179,7 @@ merge_claude_settings() {
                   ((.command // "") as $c
                    | ($c | contains("update-notice.sh"))
                      or ($c | contains("session-watch"))
+                     or ($c | contains("jev-triage"))
                      or ($c | contains("session-handoff.sh"))
                      or (any($brainHooks[]; . as $h | $c | contains($h))))
                   | not

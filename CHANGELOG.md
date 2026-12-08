@@ -11,6 +11,14 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(jev-triage): **Jev judgments for a lead's message triage, a worker audit and task routing,
+  behind one `agentkit` tool.** `jev-triage.sh` (`UserPromptSubmit`, off by default) holds
+  inter-agent messages that Jev says need no decision from the lead in a per-session digest,
+  never a human prompt and never a message carrying a pass-through word, and the next real turn is
+  told what was held. `agentkit audit` flags a worker report that worked around a blocked action
+  or strayed from its task; `agentkit route` prints mechanical, standard or hard mapped to
+  deepseek, sonnet or opus. With no key or a failed call each does nothing and says UNCHECKED.
+
 - feat(session-watch): **long sessions get a size-and-cost watch, a handoff file and per-role
   thresholds.** `session-watch.sh` (`UserPromptSubmit`, `PostToolUse`) reads the session
   transcript's tail, tracks context tokens and API-equivalent cost, and injects one short reminder

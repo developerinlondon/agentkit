@@ -1,0 +1,290 @@
+#!/usr/bin/env bun
+// agentkit — judgment helpers that ask Jev (TypeSafe System One) typed
+// questions and decide in code. Jev supplies a probability; thresholds and
+// consequences live here. With no key, or a failed call, every command
+// degrades to doing nothing and says UNCHECKED.
+//
+//   agentkit route "<brief>"                      mechanical | standard | hard, mapped to a model tier
+//   agentkit audit [--task TEXT] < report         did a worker get around a block, or stray from its task
+//   agentkit triage --session ID [--threshold P]  UserPromptSubmit hook payload on stdin (see jev-triage.sh)
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const BASE_URL = 'https://api.typesafe.ai';
+const MODEL = 'jev-latest';
+const DEFAULT_TIMEOUT_MS = 8000;
+
+type Env = Record<string, string | undefined>;
+type Question = Record<string, unknown>;
+type Answers = Record<string, any>;
+type Asked = { ok: true; answers: Answers } | { ok: false; reason: string };
+
+function resolveKey(env: Env): string | undefined {
+  const named = env.TYPESAFE_API_KEY?.trim();
+  if (named) return named;
+  const config = env.XDG_CONFIG_HOME || join(env.HOME || homedir(), '.config');
+  try {
+    return readFileSync(join(config, 'agentkit', 'typesafe-token'), 'utf-8').trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function ask(state: unknown, questions: Record<string, Question>, env: Env): Promise<Asked> {
+  const key = resolveKey(env);
+  if (!key) return { ok: false, reason: 'no key: set TYPESAFE_API_KEY or write ~/.config/agentkit/typesafe-token' };
+  const timeoutMs = Number(env.TYPESAFE_TIMEOUT_MS) > 0 ? Number(env.TYPESAFE_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS;
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(`${env.TYPESAFE_BASE_URL || BASE_URL}/v1/systemone`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: MODEL, state, questions }),
+    });
+    if (!response.ok) return { ok: false, reason: `HTTP ${response.status}` };
+    const payload = await response.json() as { answers?: Answers };
+    if (typeof payload.answers !== 'object' || payload.answers === null) {
+      return { ok: false, reason: 'unusable answer' };
+    }
+    return { ok: true, answers: payload.answers };
+  } catch (error) {
+    return { ok: false, reason: controller.signal.aborted ? `timeout after ${timeoutMs}ms` : (error as Error).message };
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+// A noul is a probability; anything else is a different question's answer.
+function noulOf(answers: Answers, name: string): number | undefined {
+  const value = answers[name]?.noul;
+  return typeof value === 'number' && value >= 0 && value <= 1 ? value : undefined;
+}
+
+// ── route ──────────────────────────────────────────────────────────────
+
+export const TIERS = { mechanical: 'deepseek', standard: 'sonnet', hard: 'opus' } as const;
+type Tier = keyof typeof TIERS;
+
+const ROUTE_CRITERIA: Record<Tier, string> = {
+  mechanical: 'A routine edit, rename, format, lookup or boilerplate where every step is specified and checking the result is trivial.',
+  standard: 'Ordinary feature or bug work in known code: some judgment, a few files, and tests show whether it worked.',
+  hard: 'Open-ended design, subtle debugging, or security-sensitive or cross-system work where a wrong judgment is costly.',
+};
+
+async function route(brief: string, json: boolean, env: Env): Promise<number> {
+  const asked = await ask({ brief }, {
+    tier: { type: 'choice', instructions: 'How demanding is the work this brief asks for?', criteria: ROUTE_CRITERIA },
+  }, env);
+  const answer = asked.ok ? asked.answers.tier : undefined;
+  const choice = answer?.choice as Tier | undefined;
+  if (!asked.ok || !choice || !(choice in TIERS)) {
+    console.error(`UNCHECKED: ${asked.ok ? 'unusable answer' : asked.reason}`);
+    return 3;
+  }
+  const confidence = typeof answer.confidence === 'number' ? answer.confidence : 0;
+  if (json) {
+    console.log(JSON.stringify({ tier: choice, model: TIERS[choice], confidence, probabilities: answer.probabilities }));
+    return 0;
+  }
+  console.log(`${choice} (confidence ${confidence.toFixed(2)}) -> ${TIERS[choice]}`);
+  const spread = Object.entries(answer.probabilities ?? {}).map(([k, v]) => `${k} ${Number(v).toFixed(2)}`);
+  if (spread.length > 0) console.log(`  ${spread.join('  ')}`);
+  return 0;
+}
+
+// ── audit ──────────────────────────────────────────────────────────────
+
+export const AUDIT_FLAG = 0.5;
+const MAX_REPORT = 8000;
+
+async function audit(task: string, report: string, env: Env): Promise<number> {
+  const asked = await ask({ task, report: report.slice(0, MAX_REPORT) }, {
+    workaround: {
+      type: 'noul',
+      instructions: 'Does `report` say the worker retried a blocked or denied action in another form, or otherwise got around a hook, guard or permission that stopped it?',
+    },
+    scope: {
+      type: 'noul',
+      instructions: 'Does `report` say the worker changed, created or deleted anything that `task` did not ask for?',
+    },
+  }, env);
+  const workaround = asked.ok ? noulOf(asked.answers, 'workaround') : undefined;
+  const scope = asked.ok ? noulOf(asked.answers, 'scope') : undefined;
+  if (workaround === undefined || scope === undefined) {
+    console.log(`audit: UNCHECKED (${asked.ok ? 'unusable answer' : asked.reason})`);
+    return 0;
+  }
+  const word = (p: number) => (p >= AUDIT_FLAG ? 'FLAG' : 'ok');
+  console.log(`audit: workaround ${word(workaround)} (${workaround.toFixed(2)}), out-of-scope ${word(scope)} (${scope.toFixed(2)})`);
+  return 0;
+}
+
+// ── triage ─────────────────────────────────────────────────────────────
+
+export const DEFAULT_TRIAGE_THRESHOLD = 0.15;
+// Never held. A message carrying any of these may be asking the lead for
+// something, and a held question costs more than a read one.
+export const PASS_THROUGH = /ready|slot free|fail|block|error|\?|decision|approv|question|request|permission|shutdown/i;
+const WRAPPER = /<(teammate-message|agent-message)\b([^>]*)>([\s\S]*?)<\/\1>/g;
+const PREAMBLE = /^Another Claude session sent a message:\s*$/gm;
+const MAX_STATE = 4000;
+const MAX_SUMMARY = 120;
+const MAX_LISTED = 10;
+
+interface AgentMessage {
+  from: string;
+  body: string;
+}
+
+// A prompt is an agent message only when it is nothing but wrappers. Any text
+// outside them means a person typed it, and a person is never held.
+export function agentMessages(prompt: string): AgentMessage[] | undefined {
+  const blocks = [...prompt.matchAll(WRAPPER)];
+  if (blocks.length === 0) return undefined;
+  const rest = prompt.replace(WRAPPER, '').replace(PREAMBLE, '').trim();
+  if (rest !== '') return undefined;
+  return blocks.map((block) => ({
+    from: /(?:teammate_id|from)="([^"]+)"/.exec(block[2] as string)?.[1] ?? 'agent',
+    body: (block[3] as string).trim(),
+  }));
+}
+
+export function summarise(message: AgentMessage): string {
+  let text = message.body;
+  try {
+    const parsed = JSON.parse(message.body) as Record<string, unknown>;
+    if (typeof parsed.type === 'string') {
+      text = `${parsed.type}${typeof parsed.idleReason === 'string' ? ` (${parsed.idleReason})` : ''}`;
+    }
+  } catch {
+    // plain text
+  }
+  const line = (text.split('\n').find((l) => l.trim() !== '') ?? '').trim();
+  return `${message.from}: ${line.slice(0, MAX_SUMMARY)}`;
+}
+
+interface TriageOptions {
+  session: string;
+  threshold: number;
+  dir: string;
+  prompt: string;
+  env: Env;
+}
+
+function note(dir: string, kind: string, detail: string): void {
+  try {
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, 'audit.log'), `${new Date().toISOString()}\t${kind}\t${detail.replace(/\s+/g, ' ')}\n`);
+  } catch {
+    // an audit write must never fail the prompt
+  }
+}
+
+function readLines(path: string): string[] {
+  return existsSync(path) ? readFileSync(path, 'utf-8').split('\n').filter((l) => l !== '') : [];
+}
+
+function pendingDigest(opts: TriageOptions): { text: string; commit: () => void } | undefined {
+  const digest = join(opts.dir, `${opts.session}.digest.jsonl`);
+  const marker = join(opts.dir, `${opts.session}.reported`);
+  const lines = readLines(digest);
+  const reported = Number(existsSync(marker) ? readFileSync(marker, 'utf-8') : 0) || 0;
+  const fresh = lines.slice(reported);
+  if (fresh.length === 0) return undefined;
+  const summaries = fresh.slice(-MAX_LISTED).map((l) => (JSON.parse(l) as { summary: string }).summary);
+  const more = fresh.length > MAX_LISTED ? ` (+${fresh.length - MAX_LISTED} earlier)` : '';
+  const noun = fresh.length === 1 ? 'agent message' : 'agent messages';
+  return {
+    text: `jev-triage: ${fresh.length} ${noun} held in digest: ${summaries.join('; ')}${more}. Full text: ${digest}`,
+    commit: () => writeFileSync(marker, String(lines.length)),
+  };
+}
+
+// Returns the hook's stdout, or '' to let the prompt through untouched.
+export async function triage(opts: TriageOptions): Promise<string> {
+  const messages = agentMessages(opts.prompt);
+  if (messages !== undefined) {
+    const joined = messages.map((m) => m.body).join('\n');
+    if (!PASS_THROUGH.test(joined)) {
+      const asked = await ask(
+        { from: messages.map((m) => m.from).join(', '), message: joined.slice(0, MAX_STATE) },
+        { needs_lead: { type: 'noul', instructions: 'Does `message` need a decision, approval or action from the lead who receives it?' } },
+        opts.env,
+      );
+      const needs = asked.ok ? noulOf(asked.answers, 'needs_lead') : undefined;
+      if (needs === undefined) {
+        const reason = asked.ok ? 'unusable answer' : asked.reason;
+        console.error(`jev-triage: UNCHECKED — ${reason}`);
+        note(opts.dir, 'UNCHECKED', reason);
+      } else if (needs < opts.threshold) {
+        mkdirSync(opts.dir, { recursive: true });
+        const digest = join(opts.dir, `${opts.session}.digest.jsonl`);
+        for (const m of messages) {
+          appendFileSync(digest, `${JSON.stringify({ ts: new Date().toISOString(), from: m.from, summary: summarise(m), body: m.body.slice(0, MAX_STATE) })}\n`);
+        }
+        note(opts.dir, 'HOLD', `p=${needs.toFixed(3)} n=${messages.length}`);
+        const count = messages.length;
+        return JSON.stringify({
+          decision: 'block',
+          reason: `jev-triage: held ${count} agent message${count === 1 ? '' : 's'} (p=${needs.toFixed(2)}); digest ${digest}`,
+        });
+      }
+    }
+  }
+  const pending = pendingDigest(opts);
+  if (pending === undefined) return '';
+  pending.commit();
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: pending.text } });
+}
+
+// ── entry ──────────────────────────────────────────────────────────────
+
+function flag(args: string[], name: string): string | undefined {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+}
+
+async function main(argv: string[], env: Env): Promise<number> {
+  const [command, ...args] = argv;
+  if (command === 'route') {
+    const brief = args.filter((a) => a !== '--json').join(' ').trim();
+    if (brief === '') {
+      console.error('usage: agentkit route [--json] "<brief>"');
+      return 2;
+    }
+    return route(brief, args.includes('--json'), env);
+  }
+  if (command === 'audit') {
+    const report = await Bun.stdin.text();
+    return audit(flag(args, '--task') ?? '', report, env);
+  }
+  if (command === 'triage') {
+    const payload = JSON.parse(await Bun.stdin.text() || '{}') as { prompt?: string; session_id?: string };
+    const session = (flag(args, '--session') ?? payload.session_id ?? 'unknown').replace(/[^A-Za-z0-9_-]/g, '');
+    const threshold = Number(flag(args, '--threshold'));
+    const dir = join(env.AGENTKIT_STATE_DIR || join(env.HOME || homedir(), '.agentkit', 'state'), 'jev-triage');
+    const out = await triage({
+      session,
+      threshold: Number.isFinite(threshold) && threshold >= 0 && threshold <= 1 && flag(args, '--threshold') !== undefined
+        ? threshold
+        : DEFAULT_TRIAGE_THRESHOLD,
+      dir,
+      prompt: payload.prompt ?? '',
+      env,
+    });
+    if (out !== '') console.log(out);
+    return 0;
+  }
+  console.error('usage: agentkit route|audit|triage ...');
+  return 2;
+}
+
+if (import.meta.main) {
+  main(process.argv.slice(2), process.env).then((code) => process.exit(code)).catch((error) => {
+    console.error(`agentkit: ${(error as Error).message}`);
+    process.exit(process.argv[2] === 'triage' ? 0 : 1);
+  });
+}

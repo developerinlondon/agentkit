@@ -26,6 +26,7 @@ gave.
 | `AGENTKIT_MR_POLICE_MAX=<n>`       | raises `mr-police`'s cap on open authored merge requests                                                     |
 | `AGENTKIT_SKIP_HOOKS=<unit>,…`     | short-circuits the units that honour it (see [hooks reference](/reference/hooks/#turning-one-off)), or `all` |
 | `AGENTKIT_SESSION_WATCH_<KEY>`     | one `session-watch` setting for this run: `SOFT_TOKENS`, `HARD_TOKENS`, `SOFT_USD`, `HARD_USD`, `EVERY_CALLS`, `EVERY_SECONDS`, `RENAG_PROMPTS`, `HANDOFF_DAYS`, `HANDOFF_CHARS`, `ENABLED`, `PRICES` |
+| `AGENTKIT_JEV_TRIAGE=1`            | turns `jev-triage` on for this run; `AGENTKIT_JEV_TRIAGE_THRESHOLD=<p>` sets its threshold                   |
 | `AGENTKIT_SESSION_ROLE=<role>`     | `lead`, `implementer` (default) or `worker`: picks `session-watch` threshold defaults                        |
 | `AGENTKIT_HANDOFF_PATH=<path>`     | where `session-watch` reads and names the handoff file                                                       |
 | `AGENTKIT_AUTO_COMPACT_WINDOW=<n>` | opt-in: the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` the installer writes when absent                               |

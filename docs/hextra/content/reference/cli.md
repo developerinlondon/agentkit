@@ -489,6 +489,7 @@ one command; they are deliberately not config.
 | `plan-police`    | yes        | yes                                |
 | `wait-police`    | yes        | yes                                |
 | `session-watch`  | yes        | yes                                |
+| `jev-triage`     | yes        | yes                                |
 | `version-police` | yes        | **no** — matches its own name only |
 | `issue-police`   | yes        | yes                                |
 | everything else  | **no**     | —                                  |

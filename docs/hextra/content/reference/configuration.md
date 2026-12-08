@@ -218,6 +218,16 @@ overridden by `AGENTKIT_SESSION_WATCH_*` variables. Repositories opt out with
 `git config agentkit.sessionwatch.enabled false`. See [Watch a long
 session](/cookbook/watch-a-long-session/).
 
+## `jev-triage`
+
+| Key         | Type   | Default |
+| ----------- | ------ | ------- |
+| `enabled`   | bool   | `false` |
+| `threshold` | number | `0.15`  |
+
+Read from the global config only. A message is held when Jev's probability that it needs the lead
+is below `threshold`. See [Triage agent messages](/cookbook/triage-agent-messages/).
+
 ## `wip`
 
 Read by the `wip` surface, the `plan-gate` checker and the `plan-police` hook.

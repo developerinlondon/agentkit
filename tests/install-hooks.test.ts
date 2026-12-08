@@ -274,7 +274,7 @@ describe('Claude Code and Codex hook wiring', () => {
       }
       const settings = installedSettings(claudeDir);
       const names = (event: string) => settings.hooks[event].flatMap((kit: any) => commandNames(kit.hooks));
-      expect(names('UserPromptSubmit')).toEqual(['prompt-hook.sh', 'session-watch.sh']);
+      expect(names('UserPromptSubmit')).toEqual(['prompt-hook.sh', 'jev-triage.sh', 'session-watch.sh']);
       expect(names('PreCompact')).toEqual(['compact-hook.sh', 'session-watch-compact.sh']);
     } finally {
       rmSync(home, { recursive: true, force: true });
