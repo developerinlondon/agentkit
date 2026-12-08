@@ -20,6 +20,7 @@ kit product Product-model skills: evidence-backed briefs and product review
 kit clickup ClickUp task and sprint lifecycle for teams that track work in ClickUp
 kit workspace Day-to-day admin across a self-hosted workspace: Huly work-item lifecycle plus where diagrams live and how they stay current
 kit marketing Marketing skills: write what the company publishes, against a brief and in a voice a draft can fail
+kit routing Model routing: send mechanical work to a cheaper worker model behind quality gates, with a cost ledger; the worker's endpoint is a third party
 kit adversarial-review Adversarial review: independent refutation lane + evidence records + hard merge gate (explicit opt-in)
 kit advisory-review Advisory review: one non-authoring reviewer pass per substantive change, as an always-loaded instruction (explicit opt-in)
 explicit adversarial-review
@@ -32,6 +33,7 @@ huly-work-item-lifecycle workspace
 workspace-diagrams workspace
 content-creator marketing
 adversarial-review adversarial-review
+model-routing routing
 reflect brain
 meditate brain
 ruminate brain

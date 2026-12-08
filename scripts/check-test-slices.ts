@@ -72,7 +72,12 @@ export const TEST_SLICES = {
     'tests/install/update-notice.test.ts',
     'tests/install/wizard.test.ts',
   ],
-  integrations: ['tests/infra-tools-mcp.test.ts', 'tests/test-slices.test.ts'],
+  integrations: [
+    'tests/infra-tools-mcp.test.ts',
+    'tests/model-routing/cheap-worker.test.ts',
+    'tests/model-routing/skill.test.ts',
+    'tests/test-slices.test.ts',
+  ],
   memory: [
     'tests/memory/memory-hooks.test.ts',
     'tests/memory/memory-sources.test.ts',
