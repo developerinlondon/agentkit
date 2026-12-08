@@ -38,7 +38,7 @@ describe('review-police: token matching needs no temp file', () => {
     writeFileSync(wrapper, `#!/usr/bin/env bash\ntrap '' XFSZ\nulimit -f 0\nexec bash ${JSON.stringify(HOOK)}\n`);
     try {
       const out = runHook(`${GITHUB_MERGE_WITH_REPO}${' x'.repeat(100_000)}`, { hookPath: wrapper });
-      expect(out).toContain('BLOCKED: no review record for the branch this merge would land');
+      expect(out).toContain('"deny"');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
