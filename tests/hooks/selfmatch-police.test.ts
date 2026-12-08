@@ -24,7 +24,14 @@ afterEach(() => {
 function run(command: string, env: Record<string, string> = {}, hookPath = hook) {
   const result = spawnSync('bash', [hookPath], {
     input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: workdir }),
-    env: { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, '.config'), AGENTKIT_SKIP_HOOKS: '', ...env },
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      AGENTKIT_SKIP_HOOKS: '',
+      AGENTKIT_UNAME: 'Linux',
+      ...env,
+    },
     encoding: 'utf-8',
   });
   expect(result.status).toBe(0);
@@ -119,6 +126,12 @@ describe('selfmatch-police on macOS and FreeBSD', () => {
 
   test('Linux keeps denying plain pgrep -f', () => {
     expect(denied('pgrep -f slot.sh', { AGENTKIT_UNAME: 'Linux' })).toBe(true);
+  });
+
+  test.each(['Linux', 'Darwin', 'FreeBSD'])('%s: -A and a bracket pattern clear it, a plain -af pattern does not', (uname) => {
+    expect(denied("pgrep -A -f 'slot.sh'", { AGENTKIT_UNAME: uname })).toBe(false);
+    expect(denied("pgrep -af '[s]lot.sh'", { AGENTKIT_UNAME: uname })).toBe(false);
+    expect(denied('pgrep -af slot.sh', { AGENTKIT_UNAME: uname })).toBe(true);
   });
 });
 
