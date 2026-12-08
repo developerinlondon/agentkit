@@ -29,22 +29,39 @@ SessionStart (startup|resume|compact)   injects .agentkit/handoff.md if it is re
 The hook reads only the bytes appended since its last pass and does real work once per
 `check-every-calls` calls or `check-every-seconds` seconds. Calls in between only bump a counter.
 
-## Default thresholds
+## Roles and default thresholds
 
-| Band | Context | or Cost | Message |
-| ---- | ------- | ------- | ------- |
-| soft | 250k tokens | $300 | refresh the handoff, keep replies short, delegate mechanical work |
-| hard | 450k tokens | $1000 | write the handoff now and tell the user, in one line, to start a fresh session or run `/compact` |
+Thresholds depend on the session's role, set by the launcher with `AGENTKIT_SESSION_ROLE`. An
+unset or unknown value means `implementer`, so a big refactor is not interrupted early.
 
-The soft band sits below the 300k auto-compaction window the installer sets, so the reminder lands
-while there is still room to write a good handoff. The hard band sits above it: reaching it means
-auto-compaction did not fire or the window was raised. A reminder is injected when the band rises,
-and inside the hard band again every `renag-prompts` user prompts (default 5), never on every
-turn. Falling back to a lower band is silent.
+| Role | Soft band | Hard band | Auto-compact window | Set by |
+| ---- | --------- | --------- | ------------------- | ------ |
+| `lead` | 200k tokens or $240 | 300k or $600 | 300000 | the lead's launcher |
+| `implementer` (default) | 500k or $600 | 800k or $1500 | unset: the model's full window | nothing |
+| `worker` | 150k or $180 | 250k or $450 | unset | the worker launcher, for example claude-os |
+
+Cost bands scale with the token bands (a lead's bands are 0.4 of an implementer's). A launcher
+sets the role and, for a lead, the window in the environment of the process it starts:
+
+```sh
+AGENTKIT_SESSION_ROLE=lead CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000 claude
+AGENTKIT_SESSION_ROLE=worker claude-os ...      # exported by the worker launcher
+```
+
+The soft band of a lead sits below its compaction window, so there is room to write a handoff
+when the reminder lands. A reminder is injected when the band rises, and inside the hard band again
+every `renag-prompts` user prompts (default 5), never on every turn. Falling back to a lower band
+is silent.
+
+Any key can be overridden for one role in config with a role prefix, for example
+`lead-soft-cost-usd: 150`; the prefixed key beats the plain one, and `AGENTKIT_SESSION_WATCH_*`
+variables beat both.
 
 ## The handoff file
 
-One path per project: `<repo root or cwd>/.agentkit/handoff.md`. A good one holds:
+One path per project: `<repo root>/.agentkit/handoff.md`. Outside a git repository (a session
+running in `~/code`, say) it is `~/.agentkit/handoff/<cwd-slug>.md`. `AGENTKIT_HANDOFF_PATH`
+overrides both, for example to a file in a memory directory. A good one holds:
 
 1. **Live state** — what is deployed, running or broken right now, with the commands that show it.
 2. **Work in flight** — each item with its owner and the next step.
@@ -61,21 +78,23 @@ rather than pasting them.
 # ~/.config/agentkit/config.yaml, or <repo>/.agentkit/config.yaml (repo wins)
 session-watch:
   enabled: true
-  soft-context-tokens: 250k
-  hard-context-tokens: 450k
-  soft-cost-usd: 300
-  hard-cost-usd: 1000
+  # Role defaults apply when unset; prefix a key with the role (lead-soft-cost-usd) to scope it.
+  # soft-context-tokens: 500k
+  # hard-context-tokens: 800k
+  # soft-cost-usd: 600
+  # hard-cost-usd: 1500
   check-every-calls: 15
   check-every-seconds: 90
   renag-prompts: 5
   handoff-path: .agentkit/handoff.md
   handoff-max-age-days: 7
   handoff-inject-chars: 6000
-  auto-compact-window: 300000
+  # Installer only, and opt-in; a lead launcher usually exports the env var instead.
+  # auto-compact-window: 300000
 ```
 
 Each key has an env override, `AGENTKIT_SESSION_WATCH_` plus `SOFT_TOKENS`, `HARD_TOKENS`,
-`SOFT_USD`, `HARD_USD`, `EVERY_CALLS`, `EVERY_SECONDS`, `RENAG_PROMPTS`, `HANDOFF`,
+`SOFT_USD`, `HARD_USD`, `EVERY_CALLS`, `EVERY_SECONDS`, `RENAG_PROMPTS`,
 `HANDOFF_DAYS`, `HANDOFF_CHARS` or `ENABLED`. Turn it off for a session with
 `AGENTKIT_SKIP_HOOKS=session-watch`, for a repo with `git config agentkit.sessionwatch.enabled
 false`, or globally with `enabled: false`. Prices: copy the shipped table to
@@ -84,11 +103,12 @@ file) and edit; a model matches by longest id prefix, falling back to the `defau
 
 ## Auto-compaction window
 
-A manual install (`./install.sh --global`) sets `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `300000`
-in `~/.claude/settings.json` when the key is absent. An existing value, including one saved by
-`/autocompact`, is never replaced. Choose another default with `AGENTKIT_AUTO_COMPACT_WINDOW` or
-`auto-compact-window` above, or `off` to skip it. A plugin install cannot write settings: run
-`/autocompact 300000` once.
+The installer does not lower the window by default, because a global window would cut short
+sessions that need the model's full context. A lead launcher exports
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW=300000` itself. To have `./install.sh --global` write one into
+`~/.claude/settings.json` (only when the key is absent, never replacing a value saved by
+`/autocompact`), set `AGENTKIT_AUTO_COMPACT_WINDOW=300000` for the install or
+`auto-compact-window` under `session-watch:`.
 
 ## A statusline segment
 

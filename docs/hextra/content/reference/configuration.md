@@ -196,21 +196,23 @@ artefact. Repositories opt out without touching the global config:
 
 ## `session-watch`
 
-| Key                    | Type   | Default                        |
-| ---------------------- | ------ | ------------------------------ |
-| `enabled`              | bool   | `true`                         |
-| `soft-context-tokens`  | tokens | `250k`                         |
-| `hard-context-tokens`  | tokens | `450k`                         |
-| `soft-cost-usd`        | number | `300`                          |
-| `hard-cost-usd`        | number | `1000`                         |
-| `check-every-calls`    | int    | `15`                           |
-| `check-every-seconds`  | int    | `90`                           |
-| `renag-prompts`        | int    | `5`                            |
-| `handoff-path`         | path   | `.agentkit/handoff.md`         |
-| `handoff-max-age-days` | int    | `7`                            |
-| `handoff-inject-chars` | int    | `6000` (capped at `9000`)      |
-| `auto-compact-window`  | tokens | `300000`, read by the installer |
+| Key                    | Type   | Default                                                           |
+| ---------------------- | ------ | ----------------------------------------------------------------- |
+| `enabled`              | bool   | `true`                                                            |
+| `soft-context-tokens`  | tokens | by role: lead `200k`, implementer `500k`, worker `150k`            |
+| `hard-context-tokens`  | tokens | by role: lead `300k`, implementer `800k`, worker `250k`            |
+| `soft-cost-usd`        | number | by role: lead `240`, implementer `600`, worker `180`               |
+| `hard-cost-usd`        | number | by role: lead `600`, implementer `1500`, worker `450`              |
+| `check-every-calls`    | int    | `15`                                                              |
+| `check-every-seconds`  | int    | `90`                                                              |
+| `renag-prompts`        | int    | `5`                                                               |
+| `handoff-path`         | path   | `<repo>/.agentkit/handoff.md`, else `~/.agentkit/handoff/<cwd-slug>.md` |
+| `handoff-max-age-days` | int    | `7`                                                               |
+| `handoff-inject-chars` | int    | `6000` (capped at `9000`)                                         |
+| `auto-compact-window`  | tokens | unset; read by the installer only                                 |
 
+The role comes from `AGENTKIT_SESSION_ROLE` (`lead`, `implementer`, `worker`; anything else is
+`implementer`). Prefix a key with the role, as in `lead-soft-cost-usd`, to scope it to one role.
 Read from the global config and from `<repo>/.agentkit/config.yaml`, the repo winning, and
 overridden by `AGENTKIT_SESSION_WATCH_*` variables. Repositories opt out with
 `git config agentkit.sessionwatch.enabled false`. See [Watch a long

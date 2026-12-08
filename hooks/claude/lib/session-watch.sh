@@ -32,16 +32,48 @@ sw_cfg_file() {
 	' "$1"
 }
 
+# Session role: lead, implementer (default) or worker. Picks the threshold
+# defaults; the launcher sets it, for example AGENTKIT_SESSION_ROLE=lead.
+sw_role() {
+	case "${AGENTKIT_SESSION_ROLE:-implementer}" in
+	lead | worker) printf '%s' "$AGENTKIT_SESSION_ROLE" ;;
+	*) printf 'implementer' ;;
+	esac
+}
+
+# sw_role_default KEY: the role's built-in default for a threshold key.
+sw_role_default() {
+	case "$(sw_role):$1" in
+	lead:soft-context-tokens) echo 200000 ;;
+	lead:hard-context-tokens) echo 300000 ;;
+	lead:soft-cost-usd) echo 240 ;;
+	lead:hard-cost-usd) echo 600 ;;
+	worker:soft-context-tokens) echo 150000 ;;
+	worker:hard-context-tokens) echo 250000 ;;
+	worker:soft-cost-usd) echo 180 ;;
+	worker:hard-cost-usd) echo 450 ;;
+	implementer:soft-context-tokens) echo 500000 ;;
+	implementer:hard-context-tokens) echo 800000 ;;
+	implementer:soft-cost-usd) echo 600 ;;
+	implementer:hard-cost-usd) echo 1500 ;;
+	esac
+}
+
 # sw_cfg KEY DEFAULT [ENV_NAME]: env override, then the repo's
-# .agentkit/config.yaml, then the global config.yaml, then DEFAULT.
+# .agentkit/config.yaml, then the global config.yaml, then DEFAULT. Each file
+# is asked for the role-prefixed key (lead-soft-cost-usd) before the plain one.
 sw_cfg() {
-	local key="$1" default="$2" env_name="${3:-}" value=""
+	local key="$1" default="$2" env_name="${3:-}" value="" file
 	if [[ -n "$env_name" && -n "${!env_name:-}" ]]; then
 		printf '%s' "${!env_name}"
 		return 0
 	fi
-	[[ -n "${SW_ROOT:-}" ]] && value=$(sw_cfg_file "$SW_ROOT/.agentkit/config.yaml" "$key")
-	[[ -n "$value" ]] || value=$(sw_cfg_file "${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/config.yaml" "$key")
+	for file in "${SW_ROOT:+$SW_ROOT/.agentkit/config.yaml}" "${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/config.yaml"; do
+		[[ -n "$file" ]] || continue
+		value=$(sw_cfg_file "$file" "$(sw_role)-$key")
+		[[ -n "$value" ]] || value=$(sw_cfg_file "$file" "$key")
+		[[ -z "$value" ]] || break
+	done
 	printf '%s' "${value:-$default}"
 }
 
@@ -63,11 +95,23 @@ sw_project_root() {
 	fi
 }
 
+# Handoff location: AGENTKIT_HANDOFF_PATH, then handoff-path in config, then
+# <git root>/.agentkit/handoff.md, and outside a git repo
+# ~/.agentkit/handoff/<cwd-slug>.md so a session in a plain directory such as
+# ~/code does not scatter .agentkit directories.
 sw_handoff_path() {
-	local rel
-	rel=$(sw_cfg handoff-path ".agentkit/handoff.md" AGENTKIT_SESSION_WATCH_HANDOFF)
+	local rel dir="${SW_CWD:-${SW_ROOT:-$PWD}}" slug
+	rel=$(sw_cfg handoff-path "" AGENTKIT_HANDOFF_PATH)
 	case "$rel" in
 	/*) printf '%s' "$rel" ;;
+	"")
+		if git -C "$dir" rev-parse --show-toplevel >/dev/null 2>&1; then
+			printf '%s/.agentkit/handoff.md' "$SW_ROOT"
+		else
+			slug="${dir//[^A-Za-z0-9._-]/-}"
+			printf '%s/.agentkit/handoff/%s.md' "$HOME" "${slug#-}"
+		fi
+		;;
 	*) printf '%s/%s' "$SW_ROOT" "$rel" ;;
 	esac
 }

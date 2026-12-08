@@ -24,7 +24,8 @@ agentkit_slurp_input
 CWD=$(agentkit_jq_raw -r '.cwd // empty')
 SOURCE=$(agentkit_jq_raw -r '.source // empty')
 case "$SOURCE" in startup | resume | compact) ;; *) exit 0 ;; esac
-SW_ROOT=$(sw_project_root "${CWD:-$PWD}")
+SW_CWD="${CWD:-$PWD}"
+SW_ROOT=$(sw_project_root "$SW_CWD")
 sw_disabled && exit 0
 
 HANDOFF=$(sw_handoff_path)

@@ -56,7 +56,8 @@ save_state() {
 CALLS=$((CALLS + 1))
 [[ "$EVENT" == UserPromptSubmit ]] && PROMPTS=$((PROMPTS + 1))
 
-SW_ROOT=$(sw_project_root "${CWD:-$PWD}")
+SW_CWD="${CWD:-$PWD}"
+SW_ROOT=$(sw_project_root "$SW_CWD")
 EVERY_CALLS=$(sw_cfg check-every-calls 15 AGENTKIT_SESSION_WATCH_EVERY_CALLS)
 EVERY_SECS=$(sw_cfg check-every-seconds 90 AGENTKIT_SESSION_WATCH_EVERY_SECONDS)
 if ((CALLS < EVERY_CALLS && NOW - LAST_TS < EVERY_SECS && LAST_TS != 0)); then
@@ -123,10 +124,10 @@ if [[ -n "$RESULT" ]]; then
 fi
 OFFSET=$((OFFSET + ${CONSUMED:-0}))
 
-SOFT_TOK=$(sw_tokens "$(sw_cfg soft-context-tokens 250000 AGENTKIT_SESSION_WATCH_SOFT_TOKENS)")
-HARD_TOK=$(sw_tokens "$(sw_cfg hard-context-tokens 450000 AGENTKIT_SESSION_WATCH_HARD_TOKENS)")
-SOFT_USD=$(sw_cfg soft-cost-usd 300 AGENTKIT_SESSION_WATCH_SOFT_USD)
-HARD_USD=$(sw_cfg hard-cost-usd 1000 AGENTKIT_SESSION_WATCH_HARD_USD)
+SOFT_TOK=$(sw_tokens "$(sw_cfg soft-context-tokens "$(sw_role_default soft-context-tokens)" AGENTKIT_SESSION_WATCH_SOFT_TOKENS)")
+HARD_TOK=$(sw_tokens "$(sw_cfg hard-context-tokens "$(sw_role_default hard-context-tokens)" AGENTKIT_SESSION_WATCH_HARD_TOKENS)")
+SOFT_USD=$(sw_cfg soft-cost-usd "$(sw_role_default soft-cost-usd)" AGENTKIT_SESSION_WATCH_SOFT_USD)
+HARD_USD=$(sw_cfg hard-cost-usd "$(sw_role_default hard-cost-usd)" AGENTKIT_SESSION_WATCH_HARD_USD)
 RENAG=$(sw_cfg renag-prompts 5 AGENTKIT_SESSION_WATCH_RENAG_PROMPTS)
 
 NEW_BAND=$(awk -v ctx="$CTX" -v cost="$COST" -v st="$SOFT_TOK" -v ht="$HARD_TOK" -v su="$SOFT_USD" -v hu="$HARD_USD" \

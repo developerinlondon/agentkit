@@ -23,10 +23,20 @@ const fixture = join(repoRoot, 'tests', 'fixtures', 'session-watch', 'transcript
 let home: string;
 let project: string;
 let transcript: string;
+// Fixed thresholds so the band tests do not move when a role default does; the
+// config and role tests clear it.
+let pin: Record<string, string>;
 
 beforeEach(() => {
+  pin = {
+    AGENTKIT_SESSION_WATCH_SOFT_TOKENS: '250000',
+    AGENTKIT_SESSION_WATCH_HARD_TOKENS: '450000',
+    AGENTKIT_SESSION_WATCH_SOFT_USD: '300',
+    AGENTKIT_SESSION_WATCH_HARD_USD: '1000',
+  };
   home = mkdtempSync(join(tmpdir(), 'agentkit-sw-home-'));
   project = mkdtempSync(join(tmpdir(), 'agentkit-sw-proj-'));
+  spawnSync('git', ['init', '-q', project]);
   transcript = join(project, 'transcript.jsonl');
   writeFileSync(transcript, '');
 });
@@ -67,6 +77,8 @@ function exec(script: string, payload: Record<string, unknown>, env: Record<stri
       XDG_CONFIG_HOME: join(home, '.config'),
       AGENTKIT_STATE_DIR: join(home, 'state'),
       AGENTKIT_SESSION_WATCH_EVERY_CALLS: '1',
+      AGENTKIT_SESSION_ROLE: '',
+      ...pin,
       ...env,
     },
   });
@@ -192,6 +204,7 @@ describe('bands and nagging', () => {
   });
 
   test('thresholds read from the global config and the repo config, repo winning', () => {
+    pin = {};
     mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
     writeFileSync(
       join(home, '.config', 'agentkit', 'config.yaml'),
@@ -207,6 +220,7 @@ describe('bands and nagging', () => {
   });
 
   test('an env override beats the config file', () => {
+    pin = {};
     mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
     writeFileSync(join(home, '.config', 'agentkit', 'config.yaml'), 'session-watch:\n  soft-context-tokens: 50000\n');
     setContext(60_000);
@@ -217,6 +231,70 @@ describe('bands and nagging', () => {
     setContext(260_000);
     expect(text(prompt({}, 'a'))).toContain('session-watch');
     expect(text(prompt({}, 'b'))).toContain('session-watch');
+  });
+});
+
+describe('roles', () => {
+  beforeEach(() => {
+    pin = {};
+  });
+  const as = (role: string) => ({ AGENTKIT_SESSION_ROLE: role });
+  const fires = (tokens: number, role: string) => {
+    rmSync(join(home, 'state'), { recursive: true, force: true });
+    writeFileSync(transcript, '');
+    setContext(tokens);
+    return text(prompt(as(role)));
+  };
+
+  test('implementer is the default and keeps a high soft band', () => {
+    setContext(450_000);
+    expect(prompt().stdout).toBe('');
+    expect(fires(450_000, '')).toBe('');
+    expect(fires(510_000, 'implementer')).toContain('session-watch: context 510k');
+    expect(fires(810_000, '')).toContain('URGENT');
+    expect(fires(510_000, 'nonsense')).toContain('session-watch: context 510k');
+  });
+
+  test('lead bands start at 200k and 300k', () => {
+    expect(fires(190_000, 'lead')).toBe('');
+    expect(fires(210_000, 'lead')).toContain('session-watch: context 210k');
+    expect(fires(310_000, 'lead')).toContain('URGENT');
+  });
+
+  test('worker bands start at 150k and 250k', () => {
+    expect(fires(140_000, 'worker')).toBe('');
+    expect(fires(160_000, 'worker')).toContain('session-watch: context 160k');
+    expect(fires(260_000, 'worker')).toContain('URGENT');
+  });
+
+  test('cost thresholds follow the role', () => {
+    // Fable 5.2 output is $40 per million tokens.
+    const costOf = (dollars: number, role: string) => {
+      rmSync(join(home, 'state'), { recursive: true, force: true });
+      const line = JSON.parse(usageLine('msg_C', 1000, 'claude-fable-5-2'));
+      line.message.usage.output_tokens = (dollars / 40) * 1_000_000;
+      writeFileSync(transcript, `${JSON.stringify(line)}\n`);
+      return text(prompt(as(role)));
+    };
+    expect(costOf(250, 'implementer')).toBe('');
+    expect(costOf(250, 'lead')).toContain('session-watch: context');
+    expect(costOf(250, 'lead')).not.toContain('URGENT');
+    expect(costOf(480, 'lead')).not.toContain('URGENT');
+    expect(costOf(480, 'worker')).toContain('URGENT');
+    expect(costOf(650, 'lead')).toContain('URGENT');
+    expect(costOf(650, 'implementer')).toContain('session-watch: context');
+    expect(costOf(1600, 'implementer')).toContain('URGENT');
+  });
+
+  test('a role-prefixed config key beats the plain one for that role only', () => {
+    mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
+    writeFileSync(
+      join(home, '.config', 'agentkit', 'config.yaml'),
+      'session-watch:\n  soft-context-tokens: 400k\n  lead-soft-context-tokens: 100k\n',
+    );
+    expect(fires(120_000, 'lead')).toContain('session-watch: context 120k');
+    expect(fires(120_000, 'worker')).toBe('');
+    expect(fires(450_000, 'implementer')).toContain('session-watch: context 450k');
   });
 });
 
@@ -276,6 +354,36 @@ describe('switches and output shape', () => {
     const r = exec(watch, { session_id: 's1', hook_event_name: 'UserPromptSubmit', transcript_path: '/nonexistent', cwd: project });
     expect(r.status).toBe(0);
     expect(r.stdout).toBe('');
+  });
+});
+
+describe('handoff path', () => {
+  const compactPath = (cwd: string, env: Record<string, string> = {}) =>
+    exec(compact, { session_id: 's1', hook_event_name: 'PreCompact', cwd }, env).stdout;
+
+  test('inside a git repo it lives under the repo root, even from a subdirectory', () => {
+    mkdirSync(join(project, 'sub'));
+    expect(compactPath(join(project, 'sub'))).toContain(join(project, '.agentkit', 'handoff.md'));
+  });
+
+  test('outside a git repo it falls back to a per-directory file under the home', () => {
+    const plain = mkdtempSync(join(tmpdir(), 'agentkit-sw-plain-'));
+    try {
+      const out = compactPath(plain);
+      expect(out).toContain(join(home, '.agentkit', 'handoff', `${plain.replace(/[^A-Za-z0-9._-]/g, '-').replace(/^-/, '')}.md`));
+      expect(out).not.toContain(join(plain, '.agentkit'));
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  test('AGENTKIT_HANDOFF_PATH overrides both and is what SessionStart reads', () => {
+    const custom = join(home, 'memory', 'lead-handoff.md');
+    mkdirSync(dirname(custom), { recursive: true });
+    writeFileSync(custom, 'lead handoff body');
+    expect(compactPath(project, { AGENTKIT_HANDOFF_PATH: custom })).toContain(custom);
+    const r = exec(handoffHook, { session_id: 's1', hook_event_name: 'SessionStart', source: 'startup', cwd: '/' }, { AGENTKIT_HANDOFF_PATH: custom });
+    expect(r.json.hookSpecificOutput.additionalContext).toContain('lead handoff body');
   });
 });
 
@@ -341,7 +449,7 @@ describe('SessionStart handoff injection', () => {
     rmSync(handoff());
     expect(start('startup').stdout).toBe('');
     writeFileSync(join(project, 'HANDOFF.md'), 'custom path body');
-    const r = start('startup', { AGENTKIT_SESSION_WATCH_HANDOFF: 'HANDOFF.md' });
+    const r = start('startup', { AGENTKIT_HANDOFF_PATH: 'HANDOFF.md' });
     expect(r.json.hookSpecificOutput.additionalContext).toContain('custom path body');
   });
 

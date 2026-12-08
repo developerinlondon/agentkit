@@ -281,16 +281,19 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, globalInstallTimeoutMs);
 
-  test('sets the auto-compact window once and never replaces an existing value', () => {
+  test('leaves the auto-compact window unset by default and never replaces an existing value', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
     const claudeDir = join(home, '.claude');
     mkdirSync(claudeDir, { recursive: true });
 
     try {
       expect(runGlobalInstall(home).status).toBe(0);
-      expect(installedSettings(claudeDir).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('300000');
+      expect(installedSettings(claudeDir).env).toBeUndefined();
 
+      expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '300000' }).status).toBe(0);
       const settings = installedSettings(claudeDir);
+      expect(settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('300000');
+
       settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '200000';
       writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(settings));
       expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '400000' }).status).toBe(0);
@@ -300,13 +303,15 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, globalInstallTimeoutMs);
 
-  test('the auto-compact default honours the env override and an off switch', () => {
+  test('the auto-compact window honours the config key and an off switch', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
     const other = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
 
     try {
-      expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '500k' }).status).toBe(0);
-      expect(installedSettings(join(home, '.claude')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('500k');
+      mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
+      writeFileSync(join(home, '.config', 'agentkit', 'config.yaml'), 'session-watch:\n  auto-compact-window: 350000 # lead\n');
+      expect(runGlobalInstall(home).status).toBe(0);
+      expect(installedSettings(join(home, '.claude')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('350000');
 
       expect(runGlobalInstall(other, { AGENTKIT_AUTO_COMPACT_WINDOW: 'off' }).status).toBe(0);
       expect(installedSettings(join(other, '.claude')).env).toBeUndefined();

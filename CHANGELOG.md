@@ -11,17 +11,19 @@ pin the diagrams module.
 
 ## [Unreleased]
 
-- feat(session-watch): **long sessions get a size-and-cost watch, a handoff file and a lower
-  auto-compaction window.** `session-watch.sh` (`UserPromptSubmit`, `PostToolUse`) reads the
-  session transcript's tail, tracks context tokens and API-equivalent cost, and injects one short
-  reminder to refresh `.agentkit/handoff.md` when either crosses the soft band (250k tokens or
-  $300) or the hard band (450k or $1000), then stays quiet until the band changes. It never
-  blocks. `session-watch-compact.sh` (`PreCompact`) keeps the handoff path and open decisions in
-  the summary; `session-handoff.sh` (`SessionStart`) injects a recent handoff. The installer sets
-  `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` to 300000 in the user settings when absent and now appends
-  its `UserPromptSubmit` and `PreCompact` entries instead of replacing other tools'. A
-  `session-watch-statusline` tool prints a `ctx N% · $X` segment. Thresholds live under
-  `session-watch:` in config.yaml.
+- feat(session-watch): **long sessions get a size-and-cost watch, a handoff file and per-role
+  thresholds.** `session-watch.sh` (`UserPromptSubmit`, `PostToolUse`) reads the session
+  transcript's tail, tracks context tokens and API-equivalent cost, and injects one short reminder
+  to refresh the handoff file when either crosses the soft band, then an urgent one at the hard
+  band, staying quiet until the band changes. It never blocks. Bands follow `AGENTKIT_SESSION_ROLE`:
+  lead 200k/300k tokens, implementer (default) 500k/800k, worker 150k/250k, with cost bands scaled
+  to match. The handoff lives at `<repo>/.agentkit/handoff.md`, else
+  `~/.agentkit/handoff/<cwd-slug>.md`, or wherever `AGENTKIT_HANDOFF_PATH` points.
+  `session-watch-compact.sh` (`PreCompact`) keeps the handoff path and open decisions in the
+  summary; `session-handoff.sh` (`SessionStart`) injects a recent handoff. The installer appends
+  its `UserPromptSubmit` and `PreCompact` entries instead of replacing other tools', and writes
+  `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` only when asked. A `session-watch-statusline` tool prints
+  a `ctx N% · $X` segment.
 
 ## v0.9.6 — 2026-12-06
 
