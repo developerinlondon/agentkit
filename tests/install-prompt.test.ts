@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   readlinkSync,
   rmSync,
   writeFileSync,
@@ -76,6 +77,9 @@ describe('global prompt installation', () => {
         join(claudeDir, 'CLAUDE.md'),
         '# Existing Claude Instructions\n\nKeep this line.\n',
       );
+      // With its own AGENTS.md, opencode never reads CLAUDE.md, so the prompts
+      // reach it only through instructions[].
+      writeFileSync(join(opencodeDir, 'AGENTS.md'), '# Mine\n');
       writeFileSync(
         join(opencodeDir, 'opencode.json'),
         JSON.stringify(
@@ -268,6 +272,102 @@ describe('global prompt installation', () => {
       ).toBe(1);
       expect(countOccurrences(codexConfig, 'agentkit:anti-glaze:start')).toBe(
         1,
+      );
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+});
+
+// oh-my-openagent runs the Claude hooks inside opencode, and opencode falls back
+// to ~/.claude/CLAUDE.md for its global prompt. Installing agentkit's opencode
+// copies on top of either makes every check fire, and every prompt load, twice.
+describe('opencode is not given what it already loads from Claude Code', () => {
+  function opencodeHome(opencodeConfig: object, extra: Record<string, string> = {}) {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-home-'));
+    const opencodeDir = join(home, '.config', 'opencode');
+    mkdirSync(join(opencodeDir, 'plugins'), { recursive: true });
+    writeFileSync(join(opencodeDir, 'opencode.json'), JSON.stringify(opencodeConfig));
+    for (const [name, text] of Object.entries(extra)) {
+      writeFileSync(join(opencodeDir, name), text);
+    }
+    return { home, opencodeDir };
+  }
+
+  function installedPlugins(opencodeDir: string): string[] {
+    return readdirSync(join(opencodeDir, 'plugins')).sort();
+  }
+
+  function wiredClaudeHooks(home: string): string {
+    return readFileSync(join(home, '.claude', 'settings.json'), 'utf-8');
+  }
+
+  test('with oh-my-openagent, a plugin whose Claude hook is wired is dropped', () => {
+    const { home, opencodeDir } = opencodeHome({ plugin: ['oh-my-openagent@5.1.99'] });
+    try {
+      // A copy left by an older install must go too, or a reinstall never converges.
+      writeFileSync(join(opencodeDir, 'plugins', 'git-police.ts'), '// stale\n');
+      const result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      const settings = wiredClaudeHooks(home);
+      const plugins = installedPlugins(opencodeDir);
+      expect(plugins).not.toContain('git-police.ts');
+      expect(plugins).toContain('version-police.ts');
+      for (const plugin of plugins) {
+        expect(settings).not.toContain(`/${plugin.replace(/\.ts$/, '.sh')}`);
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('without oh-my-openagent every plugin is installed', () => {
+    const { home, opencodeDir } = opencodeHome({ plugin: [] });
+    try {
+      const result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(installedPlugins(opencodeDir)).toEqual(
+        readdirSync(join(repoRoot, 'plugins')).filter((f) => f.endsWith('.ts')).sort(),
+      );
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('with its Claude Code hooks switched off, every plugin is installed', () => {
+    const { home, opencodeDir } = opencodeHome(
+      { plugin: ['oh-my-openagent@latest'] },
+      { 'oh-my-openagent.jsonc': '{\n  // mine\n  "claude_code": { "hooks": false }\n}\n' },
+    );
+    try {
+      const result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(installedPlugins(opencodeDir)).toContain('git-police.ts');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('with no opencode AGENTS.md, prompts stay out of instructions[]', () => {
+    const { home, opencodeDir } = opencodeHome({});
+    const config = join(opencodeDir, 'opencode.json');
+    const antiGlaze = join(home, '.agentkit', 'instructions', 'anti-glaze.md');
+    try {
+      // The second entry is what an older install wired; it must not survive.
+      writeFileSync(
+        config,
+        JSON.stringify({ instructions: ['/opt/mine/my-own-prompt.md', antiGlaze] }),
+      );
+      const result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      expect(JSON.parse(readFileSync(config, 'utf-8')).instructions).toEqual([
+        '/opt/mine/my-own-prompt.md',
+      ]);
+      // The prompt still reaches opencode, through the file it falls back to.
+      expect(readFileSync(join(home, '.claude', 'CLAUDE.md'), 'utf-8')).toContain(
+        'agentkit:anti-glaze:start',
       );
     } finally {
       rmSync(home, { force: true, recursive: true });
