@@ -181,7 +181,7 @@ write_instructions() {
 		die "$file has only one of the cheap-worker start and end markers, or them out of order; fix it or run: cheap-worker init --force" 1
 	tmp=$(mktemp "$file.XXXXXX") || return 1
 	{
-		head -n $((first - 1)) "$file"
+		[[ "$first" -eq 1 ]] || head -n $((first - 1)) "$file"
 		printf '%s\n' "$block"
 		tail -n +$((last + 1)) "$file"
 	} >"$tmp" || {
