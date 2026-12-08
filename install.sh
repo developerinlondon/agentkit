@@ -70,7 +70,8 @@ Global install locations:
                (single copy — clients get per-entry symlinks, so non-agentkit
                skills in ~/.claude/skills or ~/.grok/skills are left alone)
   OpenCode:    ~/.agents/skills|rules|instructions → ~/.agentkit/…
-               ~/.config/opencode/plugins/ (TS plugins still copied)
+               ~/.config/opencode/plugins/ (TS plugins still copied, except
+               ports of Claude hooks that oh-my-openagent already runs)
   Claude Code: ~/.claude/skills|hooks|tools → ~/.agentkit/… (per entry)
                ~/.claude/settings.json (hooks section merged)
                (--claude-plugin: agentkit plugin via marketplace instead)
@@ -789,11 +790,23 @@ install_claude_prompt() {
 	fi
 }
 
+# opencode loads the first global prompt that exists: its own AGENTS.md, else
+# ~/.claude/CLAUDE.md, which already carries every agentkit prompt block.
+opencode_reads_claude_md() {
+	[[ -z "${OPENCODE_DISABLE_CLAUDE_CODE:-}${OPENCODE_DISABLE_CLAUDE_CODE_PROMPT:-}" ]] &&
+		[[ ! -e "$HOME/.config/opencode/AGENTS.md" && -f "$HOME/.claude/CLAUDE.md" ]]
+}
+
 install_opencode_prompt() {
 	local prompt_file="$1"
 	local config_dir="$HOME/.config/opencode"
 	local config_file="$config_dir/opencode.json"
 	local tmp="${config_file}.tmp"
+
+	if opencode_reads_claude_md; then
+		remove_opencode_prompt "$prompt_file"
+		return
+	fi
 
 	if ! command -v jq &>/dev/null; then
 		echo "[opencode] WARNING: jq not found. Cannot wire global prompt into opencode.json."
@@ -969,8 +982,30 @@ cleanup_deprecated_plugins() {
 	done
 }
 
+# oh-my-openagent's Claude Code compatibility runs every hook in the Claude
+# settings inside opencode, so a TS port of a hook wired there fires twice.
+opencode_runs_claude_hooks() {
+	local dir="$HOME/.config/opencode" f
+	jq -e '(.plugin // []) | any(.[]; type == "string" and test("^oh-my-open(agent|code)(@|$)"))' \
+		"$dir/opencode.json" >/dev/null 2>&1 || return 1
+	for f in "$dir"/oh-my-openagent.json "$dir"/oh-my-openagent.jsonc \
+		"$dir"/oh-my-opencode.json "$dir"/oh-my-opencode.jsonc; do
+		[[ -f "$f" ]] && grep -Eq '"hooks"[[:space:]]*:[[:space:]]*false' "$f" && return 1
+	done
+	return 0
+}
+
+claude_wires_hook() {
+	local settings="$1" hook="$2"
+	[[ -f "$settings" ]] &&
+		jq -e --arg h "/$hook" 'any(.. | .command? | strings; contains($h))' "$settings" >/dev/null 2>&1
+}
+
+# A second argument names Claude settings whose wired hooks opencode already
+# runs; the TS port of each of those is left out.
 install_opencode_plugins() {
 	local plugins_dir="$1"
+	local claude_settings="${2:-}"
 	mkdir -p "$plugins_dir"
 
 	cleanup_deprecated_plugins "$plugins_dir"
@@ -979,6 +1014,16 @@ install_opencode_plugins() {
 		[[ -f "$plugin_file" ]] || continue
 		local name
 		name="$(basename "$plugin_file")"
+
+		if [[ -n "$claude_settings" ]] && claude_wires_hook "$claude_settings" "${name%.ts}.sh"; then
+			if [[ -f "$plugins_dir/$name" ]]; then
+				rm "$plugins_dir/$name"
+				echo "[opencode] Removed plugin: $name (opencode runs the Claude hook)"
+			else
+				echo "[opencode] Skipping plugin: $name (opencode runs the Claude hook)"
+			fi
+			continue
+		fi
 
 		if [[ -f "$plugins_dir/$name" ]]; then
 			echo "[opencode] Updating plugin: $name"
@@ -2290,12 +2335,6 @@ if [[ "$GLOBAL" == true ]]; then
 		"$HOME/.grok/rules"
 	echo ""
 
-	# ── OpenCode ──
-	OPENCODE_PLUGINS="$HOME/.config/opencode/plugins"
-	echo "--- OpenCode (TypeScript plugins) ---"
-	install_opencode_plugins "$OPENCODE_PLUGINS"
-	echo ""
-
 	# ── Claude Code ──
 	CLAUDE_HOOKS="$HOME/.claude/hooks"
 	CLAUDE_TOOLS="$HOME/.claude/tools"
@@ -2312,6 +2351,17 @@ if [[ "$GLOBAL" == true ]]; then
 		install_claude_hooks "$CLAUDE_HOOKS" "$CLAUDE_SETTINGS" "$HOOKS_CANON"
 		echo ""
 	fi
+
+	# ── OpenCode ── (after Claude, so the hooks it would duplicate are wired)
+	OPENCODE_PLUGINS="$HOME/.config/opencode/plugins"
+	echo "--- OpenCode (TypeScript plugins) ---"
+	if opencode_runs_claude_hooks; then
+		install_opencode_plugins "$OPENCODE_PLUGINS" "$CLAUDE_SETTINGS"
+	else
+		install_opencode_plugins "$OPENCODE_PLUGINS"
+	fi
+	echo ""
+
 	echo "--- Standalone tools ---"
 	install_tools "$PATH_TOOLS"
 	install_tools "$TOOLS_CANON"
