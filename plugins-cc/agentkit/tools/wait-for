@@ -93,11 +93,16 @@ check_sha() {
 }
 
 # gh exits 8 while any check is still pending; every other status is a verdict,
-# including 1 for a failing run. Concluded is the event, not passing.
+# including 1 for a failing run. Concluded is the event, not passing. The one
+# exit 1 that is not a verdict is "no checks reported": right after a push no
+# check run is registered yet, so that is still waiting.
 check_pr_checks() {
-	local status=0
-	gh pr checks "$ARG2" -R "$ARG1" >/dev/null 2>&1 || status=$?
+	local status=0 output
+	output=$(gh pr checks "$ARG2" -R "$ARG1" 2>&1) || status=$?
 	[[ "$status" -ne 8 ]] || return 1
+	if [[ "$status" -eq 1 && "$output" == *"no checks reported"* ]]; then
+		return 1
+	fi
 	RESULT="pr-checks: $ARG1#$ARG2 concluded (gh exit $status)"
 }
 
