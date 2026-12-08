@@ -1,7 +1,10 @@
 ---
 name: clickup-task-lifecycle
+deprecated: true
+replaced_by: neutron-work-lifecycle
 description: >-
-  Task-first workflow and lifecycle hygiene for teams tracking work in ClickUp:
+  DEPRECATED, use neutron-work-lifecycle: Neutron replaces ClickUp, and this skill goes when
+  ClickUp is cancelled. Task-first workflow and lifecycle hygiene for teams tracking work in ClickUp:
   every piece of work runs against a task, statuses stay current on every touch,
   branches and PRs reference the task without relying on auto-close, and tasks
   close with a verification note. Applies only in repositories configured with
@@ -11,6 +14,9 @@ description: >-
 ---
 
 # ClickUp Task Lifecycle
+
+> **Deprecated.** Neutron replaces ClickUp for work and cost tracking. Use
+> `neutron-work-lifecycle`. This skill stays only until ClickUp is cancelled.
 
 This skill encodes generic practice only. Org specifics — workspace, list, assignee,
 status names — come from per-repo git config, never from this file.
