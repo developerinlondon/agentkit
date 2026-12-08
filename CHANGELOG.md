@@ -11,6 +11,17 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(model-routing): **a skill and a tool for sending mechanical work to a cheaper model without
+  lowering the bar.** The `model-routing` skill (core kit) gives the rubric for which tier takes a
+  task (cheap worker, Sonnet, Opus), the escalation triggers, four quality gates that cheap output
+  must clear before it reaches a shared branch, how to brief a worker, and how to report measured
+  savings. `cheap-worker` runs Claude Code against any Anthropic-compatible endpoint with a slim
+  config dir (`claude`), runs one headless job and appends a ledger line (`run`), and sums the
+  ledger against the tier the job would have used (`savings`). Endpoint, model, key and prices come
+  from `CHEAP_WORKER_*` variables or `~/.config/agentkit/cheap-worker.env`; the key is an
+  environment variable, or the output of a command you name, so any secret store works. Worker
+  prices have no defaults and a missing key or price fails before the worker starts.
+
 ## v0.9.6 — 2026-12-06
 
 - feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
