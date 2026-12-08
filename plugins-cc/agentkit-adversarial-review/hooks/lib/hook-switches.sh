@@ -48,3 +48,25 @@ agentkit_hook_setting() {
 		END { if (value != "") print value }
 	' "$config" 2>/dev/null
 }
+
+# A free-text setting from config.yaml: agentkit_hook_string <hook-name> <key>.
+# Prints the value without surrounding quotes; nothing when absent.
+agentkit_hook_string() {
+	local config="${XDG_CONFIG_HOME:-${HOME:-}/.config}/agentkit/config.yaml"
+	[[ -f "$config" ]] || return 0
+	awk -v section="$1:" -v key="$2" '
+		/^[^[:space:]#]/ { in_section = (index($0, section) == 1); next }
+		in_section {
+			line = $0
+			sub(/^[[:space:]]+/, "", line)
+			if (index(line, key ":") != 1) next
+			sub(/^[^:]*:[[:space:]]*/, "", line)
+			if (line ~ /^"/) { sub(/^"/, "", line); sub(/".*$/, "", line) }
+			else if (line ~ /^'\''/) { sub(/^'\''/, "", line); sub(/'\''.*$/, "", line) }
+			else sub(/[[:space:]]+#.*$/, "", line)
+			sub(/[[:space:]]+$/, "", line)
+			value = line
+		}
+		END { if (value != "") print value }
+	' "$config" 2>/dev/null
+}
