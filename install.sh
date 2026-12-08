@@ -551,7 +551,7 @@ install_skills() {
 				(cd "$target" && "$bun_bin" install --silent)
 				# Build-time artifacts (e.g. browser bundles) are gitignored and
 				# produced at install via the skill's own build script.
-				if grep -A3 '"scripts"' "$target/package.json" | grep -q '"build"'; then
+				if grep -q '"build"' < <(grep -A3 '"scripts"' "$target/package.json"); then
 					echo "[skills] Building: $skill_name"
 					(cd "$target" && "$bun_bin" run build >/dev/null)
 				fi
@@ -1160,33 +1160,31 @@ merge_claude_settings() {
 			echo "[claude] Adding hooks to existing: $settings_file"
 		fi
 
-		# Deep merge, except the append events: `*` replaces arrays wholesale, and
-		# other tooling legitimately wires its own SessionStart, UserPromptSubmit
-		# and PreCompact entries — those must survive, so agentkit's entries append
-		# after their old copies are stripped. The police events stay
-		# replace-semantics on purpose: there agentkit's wiring is the single
-		# source of truth.
+		# Deep merge, except the shared events: `*` replaces arrays wholesale,
+		# and other tooling legitimately wires its own SessionStart,
+		# UserPromptSubmit and PreCompact entries. Those must survive, so agentkit's entries
+		# append after any earlier copy of an agentkit hook is stripped. The
+		# police events stay replace-semantics on purpose: there agentkit's
+		# wiring is the single source of truth.
+		local agentkit_hooks_json
+		agentkit_hooks_json="$(for hook_file in "$REPO_DIR"/hooks/claude/*.sh; do
+			basename "$hook_file"
+		done | jq -R . | jq -s .)"
 		echo "$existing" | jq --argjson new_hooks "$hooks_json" \
-			--argjson brainHooks "$brain_hooks_json" '
-      ["SessionStart", "UserPromptSubmit", "PreCompact"] as $append
-      | ($new_hooks.hooks | with_entries(select(.key as $k | $append | index($k)))) as $ours
-      | . * ($new_hooks | .hooks |= with_entries(select(.key as $k | ($append | index($k)) | not)))
-      | reduce $append[] as $ev (.;
-          if (($ours[$ev] // []) | length) == 0 and ((.hooks[$ev] // []) | length) == 0 then .
-          else .hooks[$ev] = (
-            ((.hooks[$ev] // [])
+			--argjson ourScripts "$agentkit_hooks_json" '
+      ["SessionStart", "UserPromptSubmit", "PreCompact"] as $shared
+      | (.hooks // {}) as $before
+      | . * ($new_hooks | reduce $shared[] as $e (.; del(.hooks[$e])))
+      | reduce $shared[] as $e (.;
+          .hooks[$e] = (
+            (($before[$e] // [])
               | map(.hooks = ((.hooks // []) | map(select(
-                  ((.command // "") as $c
-                   | ($c | contains("update-notice.sh"))
-                     or ($c | contains("session-watch"))
-                     or ($c | contains("session-handoff.sh"))
-                     or (any($brainHooks[]; . as $h | $c | contains($h))))
-                  | not
+                  ((.command // "") as $c | any($ourScripts[]; . as $h | $c | test("/hooks/" + ($h | gsub("\\."; "\\.")) + "( |$)"))) | not
                 ))))
               | map(select((.hooks | length) > 0))
-            ) + ($ours[$ev] // [])
-          ) end
-          | if (.hooks[$ev] // [] | length) == 0 then del(.hooks[$ev]) else . end)
+            ) + ($new_hooks.hooks[$e] // [])
+          )
+          | if (.hooks[$e] | length) == 0 then del(.hooks[$e]) else . end)
     ' >"${settings_file}.tmp"
 		mv "${settings_file}.tmp" "$settings_file"
 	else
