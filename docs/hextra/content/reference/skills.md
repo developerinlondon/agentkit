@@ -27,6 +27,7 @@ The kit is generic about discipline and specific about tooling:
 | `gitlab-issue-lifecycle`   | GitLab work items and merge requests                          |
 | `github-issue-lifecycle`   | GitHub issues and Projects v2                                 |
 | `clickup-task-lifecycle`   | ClickUp, and repo-local `agentkit.clickup.*` git config       |
+| `neutron-work-lifecycle`   | Neutron `work_*` MCP tools, and `agentkit.neutron.project` git config |
 | `huly-work-item-lifecycle` | Huly tracker, and repo-local `agentkit.huly.*` git config     |
 | `workspace-diagrams`       | ExcaliDash, and repo-local `agentkit.excalidash.*` git config |
 | `gitops-master`            | ArgoCD **and** Kargo                                          |

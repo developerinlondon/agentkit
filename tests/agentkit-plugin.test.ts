@@ -33,6 +33,7 @@ const repoRoot = join(import.meta.dir, '..');
 const pluginDir = join(repoRoot, 'plugins-cc', 'agentkit');
 const reviewPluginDir = join(repoRoot, 'plugins-cc', 'agentkit-adversarial-review');
 const memoryPluginDir = join(repoRoot, 'plugins-cc', 'agentkit-brain');
+const neutronPluginDir = join(repoRoot, 'plugins-cc', 'agentkit-neutron');
 const openCodePluginDir = join(repoRoot, 'plugins');
 
 type PluginServer = (input: PluginInput) => Promise<unknown>;
@@ -104,6 +105,9 @@ const PRE_TOOL_USE_HOOKS = [
 ];
 // Not a Bash gate: it judges the content an Edit or Write is about to land.
 const PRE_TOOL_USE_WRITE_HOOKS = ['plan-police.sh'];
+// Not a Bash gate: it judges an agent spawn, matched on Agent|Task. It is the
+// neutron kit's, so core never carries it.
+const NEUTRON_HOOKS = ['dispatch-police.sh'];
 const POST_TOOL_USE_HOOKS = ['format-police.sh', 'coding-police.sh', 'comment-police.sh', 'prose-police.sh'];
 const ALL_POLICE_HOOKS = [...PRE_TOOL_USE_HOOKS, ...PRE_TOOL_USE_WRITE_HOOKS, ...POST_TOOL_USE_HOOKS];
 // The merge gate is consent-gated: it ships in agentkit-adversarial-review, never in core.
@@ -125,13 +129,20 @@ function readMemoryJson(...parts: string[]): any {
   return JSON.parse(readFileSync(join(memoryPluginDir, ...parts), 'utf-8'));
 }
 
-function owningPlugin(command: string): 'core' | 'adversarial-review' | 'brain' {
+type PluginKit = 'core' | 'adversarial-review' | 'brain' | 'neutron';
+
+function readNeutronJson(...parts: string[]): any {
+  return JSON.parse(readFileSync(join(neutronPluginDir, ...parts), 'utf-8'));
+}
+
+function owningPlugin(command: string): PluginKit {
   if (command.includes('review-police.sh')) return 'adversarial-review';
   if (BRAIN_HOOKS.some((script) => command.includes(script))) return 'brain';
+  if (NEUTRON_HOOKS.some((script) => command.includes(script))) return 'neutron';
   return 'core';
 }
 
-function wiringFor(settings: any, plugin: 'core' | 'adversarial-review' | 'brain'): any {
+function wiringFor(settings: any, plugin: PluginKit): any {
   const hooks: Record<string, unknown[]> = {};
   for (const [event, kits] of Object.entries<any[]>(settings.hooks)) {
     const kept = kits
@@ -169,7 +180,7 @@ describe('agentkit plugin hooks', () => {
   test('hooks.json wires exactly the police hooks under ${CLAUDE_PLUGIN_ROOT}', () => {
     const hooks = readJson('hooks', 'hooks.json').hooks;
 
-    // Two blocks: the Bash gates, and the write gates that judge file content.
+    // Two blocks: the Bash gates and the write gates that judge file content.
     // The merge-shaped matcher exists only to reach review-police, so it leaves
     // with it.
     expect(hooks.PreToolUse).toHaveLength(2);
@@ -177,6 +188,10 @@ describe('agentkit plugin hooks', () => {
     expect(commandBasenames(hooks.PreToolUse[0].hooks).sort()).toEqual([...PRE_TOOL_USE_HOOKS].sort());
     expect(hooks.PreToolUse[1].matcher).toBe('Edit|Write');
     expect(commandBasenames(hooks.PreToolUse[1].hooks).sort()).toEqual([...PRE_TOOL_USE_WRITE_HOOKS].sort());
+    for (const group of hooks.PreToolUse) {
+      expect(group.matcher).not.toBe('Agent|Task');
+      for (const script of NEUTRON_HOOKS) expect(JSON.stringify(group)).not.toContain(script);
+    }
 
     expect(hooks.PostToolUse).toHaveLength(2);
     expect(hooks.PostToolUse[0].matcher).toBe('Edit|Write');
@@ -203,6 +218,7 @@ describe('agentkit plugin hooks', () => {
     expect(readJson('hooks', 'hooks.json')).toEqual(wiringFor(expected, 'core'));
     expect(readReviewJson('hooks', 'hooks.json')).toEqual(wiringFor(expected, 'adversarial-review'));
     expect(readMemoryJson('hooks', 'hooks.json')).toEqual(wiringFor(expected, 'brain'));
+    expect(readNeutronJson('hooks', 'hooks.json')).toEqual(wiringFor(expected, 'neutron'));
   });
 
   test('every referenced police script exists and is executable', () => {
@@ -238,7 +254,7 @@ describe('agentkit plugin hooks', () => {
     const sourceHooks = join(repoRoot, 'hooks', 'claude');
     const sourceScripts = readdirSync(sourceHooks).filter((name) => name.endsWith('.sh')).sort();
     const coreScripts = sourceScripts.filter(
-      (name) => !REVIEW_HOOKS.includes(name) && !BRAIN_HOOKS.includes(name),
+      (name) => !REVIEW_HOOKS.includes(name) && !BRAIN_HOOKS.includes(name) && !NEUTRON_HOOKS.includes(name),
     );
     expect(coreScripts).not.toEqual(sourceScripts);
 
@@ -246,6 +262,7 @@ describe('agentkit plugin hooks', () => {
       [pluginDir, coreScripts],
       [reviewPluginDir, [...REVIEW_HOOKS].sort()],
       [memoryPluginDir, [...BRAIN_HOOKS].sort()],
+      [neutronPluginDir, [...NEUTRON_HOOKS].sort()],
     ] as [string, string[]][]) {
       const pluginScripts = readdirSync(join(dir, 'hooks'))
         .filter((name) => name.endsWith('.sh'))

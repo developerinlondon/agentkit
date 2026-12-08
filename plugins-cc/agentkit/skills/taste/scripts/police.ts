@@ -14,6 +14,11 @@ import { TASTE } from './store.ts';
 // a wall-clock deadline as well.
 export const MAX_SUBJECT_LENGTH = 4000;
 export const MATCH_DEADLINE_MS = 250;
+// Starting the matching thread is not matching. A loaded machine can take far longer than the
+// match deadline to bring a thread up, and counting that time turned a refusal into an allow, so
+// the thread's start, and its taking up of each match, have a cap of their own; the match deadline
+// begins only once the thread has the match in hand.
+export const MATCH_STARTUP_MS = 5000;
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 
@@ -65,22 +70,68 @@ function overrideState(
 class BoundedMatcher {
   private worker: Worker | undefined;
 
+  // Resolves to a reason when the thread cannot be brought up, and to nothing when it is ready.
+  private start(): Promise<string | undefined> {
+    const worker = new Worker(new URL('./match.ts', import.meta.url).href);
+    this.worker = worker;
+    return new Promise<string | undefined>((resolve) => {
+      const timer = setTimeout(() => {
+        this.stop();
+        resolve(`its rule.match thread did not start within ${MATCH_STARTUP_MS}ms`);
+      }, MATCH_STARTUP_MS);
+      worker.onmessage = () => {
+        clearTimeout(timer);
+        resolve(undefined);
+      };
+      worker.onerror = (event: ErrorEvent) => {
+        clearTimeout(timer);
+        this.stop();
+        resolve(`its rule.match could not be run: ${event.message}`);
+      };
+    });
+  }
+
+  private ready: Promise<string | undefined> | undefined;
+
   async test(pattern: string, command: string, capture?: boolean): Promise<MatchOutcome> {
-    const worker = (this.worker ??= new Worker(new URL('./match.ts', import.meta.url).href));
+    this.ready ??= this.start();
+    const unready = await this.ready;
+    if (unready !== undefined) {
+      this.ready = undefined;
+      return { skipped: unready };
+    }
+    const worker = this.worker as Worker;
     const subject = command.slice(0, MAX_SUBJECT_LENGTH);
 
     return await new Promise<MatchOutcome>((resolve) => {
-      const timer = setTimeout(() => {
+      const skip = (skipped: string) => {
         this.stop();
-        resolve({
-          skipped: `its rule.match did not finish within ${MATCH_DEADLINE_MS}ms — the pattern `
-            + 'backtracks catastrophically on this command. Narrow it, or keep the taste at check',
-        });
-      }, MATCH_DEADLINE_MS);
+        resolve({ skipped });
+      };
+      let timer = setTimeout(
+        () => skip(`its rule.match thread did not take up the match within ${MATCH_STARTUP_MS}ms`),
+        MATCH_STARTUP_MS,
+      );
 
       worker.onmessage = (event: MessageEvent) => {
         clearTimeout(timer);
-        const result = event.data as { matched?: boolean; captures?: string[]; failed?: string };
+        const result = event.data as {
+          started?: boolean;
+          matched?: boolean;
+          captures?: string[];
+          failed?: string;
+        };
+        if (result.started === true) {
+          timer = setTimeout(
+            () =>
+              skip(
+                `its rule.match did not finish within ${MATCH_DEADLINE_MS}ms — the pattern `
+                  + 'backtracks catastrophically on this command. Narrow it, or keep the taste at check',
+              ),
+            MATCH_DEADLINE_MS,
+          );
+          return;
+        }
         resolve(
           result.failed === undefined
             ? { matched: result.matched === true, captures: result.captures ?? [] }
@@ -100,6 +151,7 @@ class BoundedMatcher {
   stop(): void {
     this.worker?.terminate();
     this.worker = undefined;
+    this.ready = undefined;
   }
 }
 
@@ -363,7 +415,10 @@ export async function evaluateCommand(request: Request): Promise<Verdict> {
         });
 
         if (outcome.verdict === 'skipped') {
-          notices.push(`taste ${taste.name} was not applied — ${outcome.detail} (${taste.path}).`);
+          notices.push(
+            `UNCHECKED: taste ${taste.name} was not applied — ${outcome.detail}. `
+              + `The command was allowed (${taste.path}).`,
+          );
           continue;
         }
         // Allowed, and said so. A guard that could not read the state it needed

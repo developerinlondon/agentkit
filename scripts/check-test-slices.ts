@@ -41,6 +41,7 @@ export const TEST_SLICES = {
     'tests/hook-supervisor.test.ts',
     'tests/hooks-unbound-vars.test.ts',
     'tests/hooks/branch-wip-cap.test.ts',
+    'tests/hooks/dispatch-police.test.ts',
     'tests/hooks/editor-police.test.ts',
     'tests/hooks/issue-police.test.ts',
     'tests/hooks/jev-triage.test.ts',
@@ -74,7 +75,12 @@ export const TEST_SLICES = {
     'tests/install/update-notice.test.ts',
     'tests/install/wizard.test.ts',
   ],
-  integrations: ['tests/infra-tools-mcp.test.ts', 'tests/test-slices.test.ts'],
+  integrations: [
+    'tests/infra-tools-mcp.test.ts',
+    'tests/model-routing/cheap-worker.test.ts',
+    'tests/model-routing/skill.test.ts',
+    'tests/test-slices.test.ts',
+  ],
   memory: [
     'tests/memory/memory-hooks.test.ts',
     'tests/memory/memory-sources.test.ts',

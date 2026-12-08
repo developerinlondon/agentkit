@@ -248,6 +248,25 @@ opt out with `git config agentkit.sessionpolice.enabled false`.
 Read from the global config only. A message is held when Jev's probability that it needs the lead
 is below `threshold`. See [Triage agent messages](/cookbook/triage-agent-messages/).
 
+## `dispatch-police`
+
+| Key            | Type   | Default                        |
+| -------------- | ------ | ------------------------------ |
+| `enabled`      | bool   | `true`                         |
+| `mode`         | string | `warn` (or `refuse`)           |
+| `refuse_from`  | date   | unset (`YYYY-MM-DD`, UTC)      |
+| `ref_pattern`  | ERE    | Neutron key, `owner/repo#N`, `#N` |
+
+Warns when an `Agent` or `Task` spawn lacks a work item reference or an `Estimate: $X` line;
+`mode: refuse`, or `refuse_from` once its day arrives (on or after), makes that a refusal. The
+hook acts only where a Neutron project is named (`git config agentkit.neutron.project` or
+`neutron-work: project:`); `neutron-work: cost_project:` names where cost is logged. `ref_pattern`
+replaces the default reference pattern; single-quote ERE values so backslashes survive, and an
+ERE grep rejects is ignored. `AGENTKIT_DISPATCH_MODE`, `AGENTKIT_DISPATCH_REFUSE_FROM` and
+`AGENTKIT_DISPATCH_REF_PATTERN` override the keys for one session; `AGENTKIT_DISPATCH_TODAY` is a
+test-only clock override. Repositories opt out with
+`git config agentkit.dispatchpolice.enabled false`.
+
 ## `wip`
 
 Read by the `wip` surface, the `plan-gate` checker and the `plan-police` hook.

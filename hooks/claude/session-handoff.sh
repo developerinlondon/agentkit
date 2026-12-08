@@ -30,6 +30,10 @@ sw_disabled && exit 0
 
 HANDOFF=$(sw_handoff_path)
 [[ -f "$HANDOFF" && -r "$HANDOFF" ]] || exit 0
+# A handoff git tracks is committed project content, not local session state.
+if git -C "${HANDOFF%/*}" ls-files --error-unmatch "$HANDOFF" >/dev/null 2>&1; then
+	exit 0
+fi
 
 MAX_AGE_DAYS=$(sw_cfg handoff-max-age-days 7 AGENTKIT_SESSION_WATCH_HANDOFF_DAYS)
 MAX_CHARS=$(sw_cfg handoff-inject-chars 6000 AGENTKIT_SESSION_WATCH_HANDOFF_CHARS)

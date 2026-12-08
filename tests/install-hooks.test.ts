@@ -25,7 +25,7 @@ const globalInstallTimeoutMs = 60_000;
 // The review gate is an explicit opt-in kit: nothing installs it implicitly.
 const WITH_REVIEW = ['--with', 'adversarial-review'];
 // Full canonical parity needs every hook-owning kit selected.
-const WITH_ALL_HOOK_KITS = [...WITH_REVIEW, '--with', 'brain'];
+const WITH_ALL_HOOK_KITS = [...WITH_REVIEW, '--with', 'brain', '--with', 'neutron'];
 const WITH_MEMORY = ['--with', 'brain'];
 // Hook wiring is what these pin, not dependency fetching. The real bun-install
 // path is exercised once, by the first test in tests/install-prompt.test.ts.
@@ -146,11 +146,12 @@ describe('Claude Code and Codex hook wiring', () => {
       // The canonical file carries the whole wiring; a default install ships it
       // minus the kit-owned hooks: the review gate leaves the Bash kit and takes
       // the merge-shaped matcher kit with it, the memory hooks leave PostToolUse
-      // and take the SessionStart kit with them. The write-gate kit is core and
-      // stays.
-      expect(canonical.hooks.PreToolUse).toHaveLength(3);
+      // and take the SessionStart kit with them, and the agent-spawn gate leaves
+      // with the neutron kit. The write-gate kit is core and stays.
+      expect(canonical.hooks.PreToolUse).toHaveLength(4);
       expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write']);
       expect(commandNames(settings.hooks.PreToolUse[1].hooks)).toEqual(['plan-police.sh']);
+      expect(existsSync(join(claudeDir, 'hooks', 'dispatch-police.sh'))).toBe(false);
       expect(commandNames(settings.hooks.PreToolUse[0].hooks)).toEqual(
         commandNames(canonical.hooks.PreToolUse[0].hooks).filter(
           (name) => name !== 'review-police.sh',
@@ -225,6 +226,30 @@ describe('Claude Code and Codex hook wiring', () => {
       rmSync(home, { force: true, recursive: true });
     }
   }, globalInstallTimeoutMs);
+
+  test('--with neutron wires the agent-spawn gate and deselecting it removes script and wiring', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const claudeDir = join(home, '.claude');
+
+    try {
+      let result = runGlobalInstall(home, {}, ['--with', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      let settings = installedSettings(claudeDir);
+      expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write', 'Agent|Task']);
+      expect(commandNames(settings.hooks.PreToolUse[2].hooks)).toEqual(['dispatch-police.sh']);
+      const path = join(claudeDir, 'hooks', 'dispatch-police.sh');
+      expect(existsSync(path), path).toBe(true);
+      expect(statSync(path).mode & 0o111, path).not.toBe(0);
+
+      result = runGlobalInstall(home, {}, ['--without', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      settings = installedSettings(claudeDir);
+      expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write']);
+      expect(existsSync(path), path).toBe(false);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
 
   test('deselecting the brain kit removes installed brain hooks and their wiring', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
@@ -598,4 +623,34 @@ install_codex_review_hooks "$2"`,
       rmSync(root, { force: true, recursive: true });
     }
   });
+});
+
+describe('global git excludes', () => {
+  const noGlobal = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+
+  test('creates the default excludes file and adds the entry only once', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-excludes-'));
+    const excludes = join(home, '.config', 'git', 'ignore');
+    try {
+      expect(runGlobalInstall(home, noGlobal).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+      expect(runGlobalInstall(home, noGlobal).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test("appends to a configured core.excludesFile, expanding a leading ~", () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-excludes-'));
+    const gitconfig = join(home, 'gitconfig');
+    const excludes = join(home, 'global-ignore');
+    try {
+      writeFileSync(gitconfig, '[core]\n\texcludesFile = ~/global-ignore\n');
+      expect(runGlobalInstall(home, { ...noGlobal, GIT_CONFIG_GLOBAL: gitconfig }).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
 });

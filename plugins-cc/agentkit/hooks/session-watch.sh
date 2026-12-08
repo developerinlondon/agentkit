@@ -53,11 +53,13 @@ save_state() {
 	return 0
 }
 
+SW_CWD="${CWD:-$PWD}"
+SW_ROOT=$(sw_project_root "$SW_CWD")
+sw_disabled && exit 0
+
 CALLS=$((CALLS + 1))
 [[ "$EVENT" == UserPromptSubmit ]] && PROMPTS=$((PROMPTS + 1))
 
-SW_CWD="${CWD:-$PWD}"
-SW_ROOT=$(sw_project_root "$SW_CWD")
 EVERY_CALLS=$(sw_cfg check-every-calls 15 AGENTKIT_SESSION_WATCH_EVERY_CALLS)
 EVERY_SECS=$(sw_cfg check-every-seconds 90 AGENTKIT_SESSION_WATCH_EVERY_SECONDS)
 if ((CALLS < EVERY_CALLS && NOW - LAST_TS < EVERY_SECS && LAST_TS != 0)); then
@@ -66,11 +68,6 @@ if ((CALLS < EVERY_CALLS && NOW - LAST_TS < EVERY_SECS && LAST_TS != 0)); then
 fi
 CALLS=0
 LAST_TS=$NOW
-
-if sw_disabled; then
-	save_state
-	exit 0
-fi
 
 [[ -r "$TRANSCRIPT" ]] || {
 	save_state

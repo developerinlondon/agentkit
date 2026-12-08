@@ -125,7 +125,11 @@ EVENTS=$(
 					elif ($t | test("Successfully stopped task: [A-Za-z0-9_-]+"))
 						then "BGEND\t\($t | capture("stopped task: (?<i>[A-Za-z0-9_-]+)").i)"
 					elif ($t | test("agentId: [A-Za-z0-9_-]+"))
-						then "AGENTID\t\($t | capture("agentId: (?<i>[A-Za-z0-9_-]+)").i)\t\(.tool_use_id // "")"
+						then ("AGENTID\t\($t | capture("agentId: (?<i>[A-Za-z0-9_-]+)").i)\t\(.tool_use_id // "")",
+							# The harness appends the usage block only to the final report
+							# of a foreground agent; an async launch never carries it.
+							(if ($t | test("duration_ms: [0-9]+")) and ($t | test("Async agent launched") | not)
+								then "FGDONE\t\(.tool_use_id // "")" else empty end))
 						else notif_sig($t) end)
 			elif (.type == "text")
 				then notif_sig(.text // "")
@@ -139,9 +143,10 @@ EVENTS=$(
 LIVE=$(printf '%s\n' "$EVENTS" | awk -F'\t' '
 	$1 == "CMD" && $2 != "" { cmd[$2] = $3; next }
 	$1 == "BGSTART" && $2 != "" { task[$2] = $3; next }
-	$1 == "BGEND" && $2 != "" { delete task[$2]; if ($2 in byid) delete agent[byid[$2]]; next }
+	$1 == "BGEND" && $2 != "" { delete task[$2]; delete agent[$2]; if ($2 in byid) delete agent[byid[$2]]; next }
 	$1 == "SPAWN" && $2 != "" { agent[$2] = 1; if ($3 != "") spawned[$3] = $2; next }
 	$1 == "AGENTID" && $2 != "" && ($3 in spawned) { byid[$2] = spawned[$3]; next }
+	$1 == "FGDONE" && ($2 in spawned) { delete agent[spawned[$2]]; next }
 	$1 == "MSG" && $2 != "" { agent[$2] = 1; next }
 	$1 == "IDLE" && $2 != "" { delete agent[$2]; next }
 	END {

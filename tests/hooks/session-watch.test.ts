@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import {
   appendFileSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -346,6 +347,16 @@ describe('throttling', () => {
 });
 
 describe('switches and output shape', () => {
+  test('a disabled session writes no state file', () => {
+    const state = join(home, 'state', 'session-watch', 's1.state');
+    setContext(500_000);
+    expect(prompt({ AGENTKIT_SESSION_WATCH_ENABLED: 'false' }).stdout).toBe('');
+    expect(existsSync(state)).toBe(false);
+    spawnSync('git', ['-C', project, 'config', 'agentkit.sessionwatch.enabled', 'false']);
+    expect(prompt().stdout).toBe('');
+    expect(existsSync(state)).toBe(false);
+  });
+
   test('AGENTKIT_SKIP_HOOKS, config and env each disable it', () => {
     setContext(500_000);
     expect(prompt({ AGENTKIT_SKIP_HOOKS: 'session-watch' }).stdout).toBe('');
@@ -391,6 +402,17 @@ describe('handoff path', () => {
       expect(out).not.toContain(join(plain, '.agentkit'));
     } finally {
       rmSync(plain, { recursive: true, force: true });
+    }
+  });
+
+  test('an absolute or parent config path falls back to the default', () => {
+    mkdirSync(join(project, '.agentkit'), { recursive: true });
+    const config = join(project, '.agentkit', 'config.yaml');
+    for (const bad of ['/tmp/outside.md', '../outside.md']) {
+      writeFileSync(config, `session-watch:\n  handoff-path: ${bad}\n`);
+      const out = compactPath(project);
+      expect(out).toContain(join(project, '.agentkit', 'handoff.md'));
+      expect(out).not.toContain('outside');
     }
   });
 
@@ -460,6 +482,19 @@ describe('SessionStart handoff injection', () => {
     const capped = start('startup', { AGENTKIT_SESSION_WATCH_HANDOFF_CHARS: '99999' }).json.hookSpecificOutput
       .additionalContext as string;
     expect(capped.length).toBeLessThan(10_000);
+  });
+
+  test('a git-tracked handoff file is not injected, an untracked one still is', () => {
+    spawnSync('git', ['-C', project, 'add', '-f', '.agentkit/handoff.md']);
+    expect(start('startup').stdout).toBe('');
+    spawnSync('git', ['-C', project, 'rm', '-q', '--cached', '.agentkit/handoff.md']);
+    expect(start('startup').json.hookSpecificOutput.additionalContext).toContain('deploy pending');
+  });
+
+  test('a git-tracked file at a custom handoff path is not injected either', () => {
+    writeFileSync(join(project, 'NOTES.md'), 'committed body');
+    spawnSync('git', ['-C', project, 'add', '-f', 'NOTES.md']);
+    expect(start('startup', { AGENTKIT_HANDOFF_PATH: 'NOTES.md' }).stdout).toBe('');
   });
 
   test('no handoff file is a silent no-op, and a custom path is honoured', () => {

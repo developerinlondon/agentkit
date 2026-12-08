@@ -101,7 +101,16 @@ sw_project_root() {
 # ~/code does not scatter .agentkit directories.
 sw_handoff_path() {
 	local rel dir="${SW_CWD:-${SW_ROOT:-$PWD}}" slug
-	rel=$(sw_cfg handoff-path "" AGENTKIT_HANDOFF_PATH)
+	if [[ -n "${AGENTKIT_HANDOFF_PATH:-}" ]]; then
+		rel="$AGENTKIT_HANDOFF_PATH"
+	else
+		# A config path that is absolute or climbs with .. would leave the
+		# repo, so it is ignored.
+		rel=$(sw_cfg handoff-path "")
+		case "$rel" in
+		/* | *..*) rel="" ;;
+		esac
+	fi
 	case "$rel" in
 	/*) printf '%s' "$rel" ;;
 	"")

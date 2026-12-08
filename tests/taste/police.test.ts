@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import {
   evaluateCommand,
   MATCH_DEADLINE_MS,
+  MATCH_STARTUP_MS,
   MAX_SUBJECT_LENGTH,
 } from '../../skills/taste/scripts/police.ts';
 import { resolveTastes } from '../../skills/taste/scripts/resolve.ts';
@@ -448,6 +449,14 @@ describe('a malformed taste is loud, and never contagious', () => {
       expect(verdict.notices.join('\n')).toContain('could not be run');
     });
 
+    test('says UNCHECKED and that the command was allowed, not just that the taste was skipped', async () => {
+      const where = project({ '.agentkit/tastes/evil.md': evilTaste });
+      const notices = (await judge(feed, where)).notices.join('\n');
+
+      expect(notices).toContain('UNCHECKED: taste evil was not applied');
+      expect(notices).toContain('The command was allowed');
+    });
+
     // The failure this closes is not the hang alone: one bad pattern must not
     // become a way to switch every other blocking taste off.
     test('the tastes around it keep enforcing', async () => {
@@ -471,6 +480,97 @@ describe('a malformed taste is loud, and never contagious', () => {
 
     expect((await judge(padded, where)).decision).toBe('allow');
     expect((await judge(`${TAG_MINOR} && ${'x'.repeat(MAX_SUBJECT_LENGTH)}`, where)).decision).toBe('deny');
+  });
+});
+
+// A copy of the evaluator whose matching thread takes `delayMs` to come up, so the cost of a slow
+// start is real rather than mocked. Loaded from a copy because the delay has to live in the thread.
+async function evaluatorWithSlowThread(delayMs: number, startupCapMs?: number) {
+  return await evaluatorWithThread(
+    (source) => `await Bun.sleep(${delayMs});\n${source}`,
+    startupCapMs,
+  );
+}
+
+// Same, but the thread is up at once and then holds each posted match for `delayMs` before
+// handling it, the way a starved thread does.
+async function evaluatorWithSlowPickup(delayMs: number, startupCapMs?: number) {
+  return await evaluatorWithThread(
+    (source) =>
+      `${source}\nconst handle = self.onmessage;\n`
+      + `self.onmessage = (event) => { setTimeout(() => handle.call(self, event), ${delayMs}); };\n`,
+    startupCapMs,
+  );
+}
+
+async function evaluatorWithThread(rewrite: (source: string) => string, startupCapMs?: number) {
+  const scriptDir = sandbox({});
+  cpSync(join(repoRoot, 'skills', 'taste', 'scripts'), scriptDir, { recursive: true });
+  const thread = join(scriptDir, 'match.ts');
+  writeFileSync(thread, rewrite(readFileSync(thread, 'utf-8')));
+  if (startupCapMs !== undefined) {
+    const police = join(scriptDir, 'police.ts');
+    writeFileSync(
+      police,
+      readFileSync(police, 'utf-8').replace(
+        `MATCH_STARTUP_MS = ${MATCH_STARTUP_MS}`,
+        `MATCH_STARTUP_MS = ${startupCapMs}`,
+      ),
+    );
+  }
+  return await import(join(scriptDir, 'police.ts')) as { evaluateCommand: typeof evaluateCommand };
+}
+
+describe('starting the matching thread is not matching', () => {
+  const askFor = (where: { cwd: string; home: string }) => ({
+    command: TAG_MINOR,
+    cwd: where.cwd,
+    home: where.home,
+    env: {},
+  });
+
+  test('the startup cap is far more generous than the match deadline', () => {
+    expect(MATCH_STARTUP_MS).toBeGreaterThanOrEqual(MATCH_DEADLINE_MS * 10);
+  });
+
+  // A busy machine can also leave a posted match waiting for the thread to take it. That wait is
+  // scheduling, not the pattern backtracking, and charging it to the deadline let a refusal through.
+  const SLOW: [string, typeof evaluatorWithSlowThread, string][] = [
+    ['to start', evaluatorWithSlowThread, 'did not start within 150ms'],
+    ['to take up a match', evaluatorWithSlowPickup, 'did not take up the match within 150ms'],
+  ];
+
+  test.each(SLOW)('a thread slower than the match deadline %s still enforces', async (_how, slowed) => {
+    const slow = await slowed(MATCH_DEADLINE_MS * 3);
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    const verdict = await slow.evaluateCommand(askFor(where));
+
+    expect(verdict.decision).toBe('deny');
+    expect(verdict.reason).toContain('release-tier');
+  });
+
+  test.each(SLOW)('a thread that never gets %s is an UNCHECKED allow naming the cap, not a hang', async (_how, slowed, named) => {
+    const stuck = await slowed(3000, 150);
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    const started = performance.now();
+    const verdict = await stuck.evaluateCommand(askFor(where));
+
+    expect(performance.now() - started).toBeLessThan(2500);
+    expect(verdict.decision).toBe('allow');
+    const notices = verdict.notices.join('\n');
+    expect(notices).toContain('UNCHECKED: taste release-tier was not applied');
+    expect(notices).toContain(named);
+    expect(notices).toContain('The command was allowed');
+  });
+
+  test('the next command gets a fresh thread after one that did not start', async () => {
+    const flaky = await evaluatorWithSlowThread(0);
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    expect((await flaky.evaluateCommand(askFor(where))).decision).toBe('deny');
+    expect((await flaky.evaluateCommand(askFor(where))).decision).toBe('deny');
   });
 });
 
