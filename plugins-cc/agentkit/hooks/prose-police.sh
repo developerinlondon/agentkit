@@ -90,7 +90,7 @@ strip_code_spans() {
 extract_inline_forge_text() {
   # Cheap trigger only — segmentation below is what decides ownership, since a
   # quoted gh collapses into one token and can never be a segment head.
-  printf '%s' "$COMMAND" | grep -qE '\b(gh|glab)([[:space:]]|$)' || return 1
+  grep -qE '\b(gh|glab)([[:space:]]|$)' <<<"$COMMAND" || return 1
   command -v python3 >/dev/null 2>&1 || return 1
   COMMAND="$COMMAND" python3 -c '
 import os, shlex, sys

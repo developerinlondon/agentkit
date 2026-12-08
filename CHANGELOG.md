@@ -11,6 +11,41 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(hooks): **`selfmatch-police` refuses a `pgrep -f` or `pkill -f` that matches its own
+  shell.** The Bash tool runs a command as `bash -c '<command text>'`, so that shell's command line
+  carries the pattern and a full-command-line match always finds it. Three
+  `while pgrep -f "slot.sh 3000"; do sleep 15; done` loops ran for two days after their target
+  exited. The refusal names the bracket form (`pgrep -f '[s]lot.sh 3000'`), waiting on the PID, and
+  `wait-for --file`. Heredoc bodies, comments and quoted text are tokenised away, so a commit message
+  that mentions `pgrep -f` passes. The shell tokenizer `editor-police` used moved to
+  `hooks/claude/lib/shell-tokens.sh` so both hooks share it.
+- feat(hooks): **`session-police` warns when the session transcript passes 40 MB.** A 55 MB session
+  froze its client with the main thread pinned until it was killed. On `UserPromptSubmit` the hook
+  reads the transcript's size (never its content) and, once per 10 MB band, tells the agent to warn
+  the user and recommend `/compact` or a fresh session. `warn_mb` and `band_mb` under
+  `session-police:` in config.yaml, or `AGENTKIT_SESSION_WARN_MB` / `AGENTKIT_SESSION_BAND_MB`.
+  The size of the file keeps growing after `/compact`, so a compacted session still gets the next
+  band's warning. The warning leads with a fresh-session handoff, since `/compact` does not shrink
+  the file.
+- fix(hooks): **`review-police` no longer skips a real merge as not-a-merge under load.** Its token
+  checks piped `printf` into `grep -q` under `pipefail`; `grep -q` exits on the first match, the
+  writer got SIGPIPE, and `has pr && has merge` read false. Every hook now matches with a
+  here-string, and a test refuses any `printf|echo ... | grep -q` pipe in `hooks/claude/`.
+- fix(hooks): **`mr-police`, `issue-police`, `kubectl-police` and `git-police` no longer fail open on
+  a large command.** `x=$(... | head -1)` and `echo | sed | grep -q` under `pipefail` exit 141 once
+  the consumer leaves early, and the harness reads a non-zero exit as allow: a REST pull-request
+  POST with a heredoc body over 32 KB went through unassigned. The lookups tolerate the SIGPIPE, the
+  token matchers in `review-police` no longer need a temp file (an unwritable `$TMPDIR` made `has`
+  read false), and the static guard now scans every producer, joined continuation lines, `head -1`
+  and the plugin copies.
+- fix(hooks): **`selfmatch-police` sees through more wrappers and no longer trips on `^`.** It
+  now skips `timeout --signal`, `sudo --user`, `env -u`, `exec -a`, `stdbuf`, `setsid`, `ionice`,
+  `chrt`, `doas` and `xargs`, and allows a pattern with a `^` anchor, which grep applies per line but
+  pgrep applies to the whole command line. `issue-police` matches required labels as literal names.
+- fix(install): **the settings merge keeps other tools' `UserPromptSubmit` hooks.** It already
+  appended to `SessionStart` instead of replacing it; `UserPromptSubmit` now gets the same
+  treatment, so wiring `session-police` does not unwire a keyword detector or similar.
+
 ## v0.9.6 — 2026-12-06
 
 - feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
