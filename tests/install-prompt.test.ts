@@ -283,14 +283,11 @@ describe('global prompt installation', () => {
 // to ~/.claude/CLAUDE.md for its global prompt. Installing agentkit's opencode
 // copies on top of either makes every check fire, and every prompt load, twice.
 describe('opencode is not given what it already loads from Claude Code', () => {
-  function opencodeHome(opencodeConfig: object, extra: Record<string, string> = {}) {
+  function opencodeHome(opencodeConfig: object) {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-home-'));
     const opencodeDir = join(home, '.config', 'opencode');
     mkdirSync(join(opencodeDir, 'plugins'), { recursive: true });
     writeFileSync(join(opencodeDir, 'opencode.json'), JSON.stringify(opencodeConfig));
-    for (const [name, text] of Object.entries(extra)) {
-      writeFileSync(join(opencodeDir, name), text);
-    }
     return { home, opencodeDir };
   }
 
@@ -336,11 +333,13 @@ describe('opencode is not given what it already loads from Claude Code', () => {
   }, globalInstallTimeoutMs);
 
   test('with its Claude Code hooks switched off, every plugin is installed', () => {
-    const { home, opencodeDir } = opencodeHome(
-      { plugin: ['oh-my-openagent@latest'] },
-      { 'oh-my-openagent.jsonc': '{\n  // mine\n  "claude_code": { "hooks": false }\n}\n' },
-    );
+    const { home, opencodeDir } = opencodeHome({ plugin: ['oh-my-openagent@latest'] });
     try {
+      mkdirSync(join(home, '.omo'), { recursive: true });
+      writeFileSync(
+        join(home, '.omo', 'omo.jsonc'),
+        '{\n  // mine\n  "claude_code": { "hooks": false }\n}\n',
+      );
       const result = runGlobalInstall(home);
       expect(result.status, result.stderr.toString()).toBe(0);
       expect(installedPlugins(opencodeDir)).toContain('git-police.ts');

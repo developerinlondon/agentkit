@@ -988,7 +988,10 @@ opencode_runs_claude_hooks() {
 	local dir="$HOME/.config/opencode" f
 	jq -e '(.plugin // []) | any(.[]; type == "string" and test("^oh-my-open(agent|code)(@|$)"))' \
 		"$dir/opencode.json" >/dev/null 2>&1 || return 1
-	for f in "$dir"/oh-my-openagent.json "$dir"/oh-my-openagent.jsonc \
+	# ~/.omo is where the plugin reads its settings; the opencode-dir names are
+	# legacy files it migrates from.
+	for f in "$HOME"/.omo/omo.jsonc "$HOME"/.omo/omo.json \
+		"$dir"/oh-my-openagent.json "$dir"/oh-my-openagent.jsonc \
 		"$dir"/oh-my-opencode.json "$dir"/oh-my-opencode.jsonc; do
 		[[ -f "$f" ]] && grep -Eq '"hooks"[[:space:]]*:[[:space:]]*false' "$f" && return 1
 	done

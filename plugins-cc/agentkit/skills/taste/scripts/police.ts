@@ -16,7 +16,8 @@ export const MAX_SUBJECT_LENGTH = 4000;
 export const MATCH_DEADLINE_MS = 250;
 // Starting the matching thread is not matching. A loaded machine can take far longer than the
 // match deadline to bring a thread up, and counting that time turned a refusal into an allow, so
-// the thread's start has a cap of its own and the match deadline begins only once it is up.
+// the thread's start, and its taking up of each match, have a cap of their own; the match deadline
+// begins only once the thread has the match in hand.
 export const MATCH_STARTUP_MS = 5000;
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
@@ -103,17 +104,34 @@ class BoundedMatcher {
     const subject = command.slice(0, MAX_SUBJECT_LENGTH);
 
     return await new Promise<MatchOutcome>((resolve) => {
-      const timer = setTimeout(() => {
+      const skip = (skipped: string) => {
         this.stop();
-        resolve({
-          skipped: `its rule.match did not finish within ${MATCH_DEADLINE_MS}ms — the pattern `
-            + 'backtracks catastrophically on this command. Narrow it, or keep the taste at check',
-        });
-      }, MATCH_DEADLINE_MS);
+        resolve({ skipped });
+      };
+      let timer = setTimeout(
+        () => skip(`its rule.match thread did not take up the match within ${MATCH_STARTUP_MS}ms`),
+        MATCH_STARTUP_MS,
+      );
 
       worker.onmessage = (event: MessageEvent) => {
         clearTimeout(timer);
-        const result = event.data as { matched?: boolean; captures?: string[]; failed?: string };
+        const result = event.data as {
+          started?: boolean;
+          matched?: boolean;
+          captures?: string[];
+          failed?: string;
+        };
+        if (result.started === true) {
+          timer = setTimeout(
+            () =>
+              skip(
+                `its rule.match did not finish within ${MATCH_DEADLINE_MS}ms — the pattern `
+                  + 'backtracks catastrophically on this command. Narrow it, or keep the taste at check',
+              ),
+            MATCH_DEADLINE_MS,
+          );
+          return;
+        }
         resolve(
           result.failed === undefined
             ? { matched: result.matched === true, captures: result.captures ?? [] }
