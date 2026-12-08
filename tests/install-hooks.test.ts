@@ -377,6 +377,87 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, 2 * globalInstallTimeoutMs);
 
+  const userPoliceSettings = {
+    hooks: {
+      PreToolUse: [
+        { matcher: 'Bash', hooks: [{ type: 'command', command: '$HOME/bin/my-bash-guard.sh' }] },
+        { matcher: 'MyCustomTool', hooks: [{ type: 'command', command: '$HOME/bin/custom-guard.sh' }] },
+        {
+          matcher: 'Bash|Edit',
+          hooks: [
+            { type: 'command', command: 'node /plugins/omc/scripts/pre-tool-use.mjs' },
+            { type: 'command', command: '$HOME/.claude/hooks/git-police.sh' },
+            { type: 'command', command: '$HOME/bin/my-git-police.sh' },
+          ],
+        },
+      ],
+      PostToolUse: [{ matcher: 'Edit|Write', hooks: [{ type: 'command', command: '$HOME/bin/my-post.sh' }] }],
+      Stop: [{ hooks: [{ type: 'command', command: '$HOME/bin/my-stop.sh' }] }],
+    },
+  };
+
+  function eventCommands(settings: any, event: string): string[] {
+    return settings.hooks[event].flatMap((kit: any) => commandNames(kit.hooks));
+  }
+
+  test('keeps user and foreign PreToolUse/PostToolUse/Stop entries and never duplicates agentkit ones', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(userPoliceSettings));
+
+      let result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const first = installedSettings(claudeDir);
+      result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const settings = installedSettings(claudeDir);
+      expect(settings).toEqual(first);
+
+      const pre = settings.hooks.PreToolUse;
+      expect(pre[0]).toEqual(userPoliceSettings.hooks.PreToolUse[0]);
+      expect(pre[1]).toEqual(userPoliceSettings.hooks.PreToolUse[1]);
+      expect(pre[2].hooks.map((h: any) => h.command)).toEqual([
+        'node /plugins/omc/scripts/pre-tool-use.mjs',
+        '$HOME/bin/my-git-police.sh',
+      ]);
+      const commands = eventCommands(settings, 'PreToolUse');
+      expect(commands.filter((c) => c === 'git-police.sh')).toHaveLength(1);
+      expect(pre.filter((kit: any) => kit.matcher === 'Bash')).toHaveLength(2);
+      expect(eventCommands(settings, 'PostToolUse')).toContain('my-post.sh');
+      expect(eventCommands(settings, 'PostToolUse')).toContain('format-police.sh');
+      expect(eventCommands(settings, 'Stop')).toEqual(['my-stop.sh', 'chime.sh done', 'wait-police.sh']);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
+  test('--without neutron removes dispatch-police wiring but keeps user PreToolUse entries', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(userPoliceSettings));
+
+      let result = runGlobalInstall(home, {}, ['--with', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(eventCommands(installedSettings(claudeDir), 'PreToolUse')).toContain('dispatch-police.sh');
+
+      result = runGlobalInstall(home, {}, ['--without', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const commands = eventCommands(installedSettings(claudeDir), 'PreToolUse');
+      expect(commands).not.toContain('dispatch-police.sh');
+      expect(commands).toContain('my-bash-guard.sh');
+      expect(commands).toContain('custom-guard.sh');
+      expect(commands).toContain('pre-tool-use.mjs');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 3 * globalInstallTimeoutMs);
+
   // The strip once matched basenames as substrings, so a user's own
   // $HOME/bin/chime.sh (any name sharing text with an agentkit hook) vanished.
   test('keeps a foreign UserPromptSubmit script that merely resembles an agentkit hook name', () => {
