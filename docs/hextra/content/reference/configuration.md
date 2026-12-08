@@ -194,6 +194,28 @@ Refuses to end a turn while delegated work is still running with no bounded poll
 artefact. Repositories opt out without touching the global config:
 `git config agentkit.waitpolice.enabled false`.
 
+## `session-watch`
+
+| Key                    | Type   | Default                        |
+| ---------------------- | ------ | ------------------------------ |
+| `enabled`              | bool   | `true`                         |
+| `soft-context-tokens`  | tokens | `250k`                         |
+| `hard-context-tokens`  | tokens | `450k`                         |
+| `soft-cost-usd`        | number | `300`                          |
+| `hard-cost-usd`        | number | `1000`                         |
+| `check-every-calls`    | int    | `15`                           |
+| `check-every-seconds`  | int    | `90`                           |
+| `renag-prompts`        | int    | `5`                            |
+| `handoff-path`         | path   | `.agentkit/handoff.md`         |
+| `handoff-max-age-days` | int    | `7`                            |
+| `handoff-inject-chars` | int    | `6000` (capped at `9000`)      |
+| `auto-compact-window`  | tokens | `300000`, read by the installer |
+
+Read from the global config and from `<repo>/.agentkit/config.yaml`, the repo winning, and
+overridden by `AGENTKIT_SESSION_WATCH_*` variables. Repositories opt out with
+`git config agentkit.sessionwatch.enabled false`. See [Watch a long
+session](/cookbook/watch-a-long-session/).
+
 ## `wip`
 
 Read by the `wip` surface, the `plan-gate` checker and the `plan-police` hook.

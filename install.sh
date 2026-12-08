@@ -1160,28 +1160,33 @@ merge_claude_settings() {
 			echo "[claude] Adding hooks to existing: $settings_file"
 		fi
 
-		# Deep merge, except SessionStart: `*` replaces arrays wholesale, and
-		# other tooling legitimately wires its own SessionStart entries — those
-		# must survive, so agentkit's entry appends after its old copy is
-		# stripped. The police events stay replace-semantics on purpose: there
-		# agentkit's wiring is the single source of truth.
+		# Deep merge, except the append events: `*` replaces arrays wholesale, and
+		# other tooling legitimately wires its own SessionStart, UserPromptSubmit
+		# and PreCompact entries — those must survive, so agentkit's entries append
+		# after their old copies are stripped. The police events stay
+		# replace-semantics on purpose: there agentkit's wiring is the single
+		# source of truth.
 		echo "$existing" | jq --argjson new_hooks "$hooks_json" \
 			--argjson brainHooks "$brain_hooks_json" '
-      ($new_hooks.hooks.SessionStart // []) as $ours
-      | ((.hooks // {}).SessionStart // []) as $theirs
-      | . * ($new_hooks | del(.hooks.SessionStart))
-      | .hooks.SessionStart = (
-          ($theirs
-            | map(.hooks = ((.hooks // []) | map(select(
-                ((.command // "") as $c
-                 | ($c | contains("update-notice.sh"))
-                   or (any($brainHooks[]; . as $h | $c | contains($h))))
-                | not
-              ))))
-            | map(select((.hooks | length) > 0))
-          ) + $ours
-        )
-      | if (.hooks.SessionStart | length) == 0 then del(.hooks.SessionStart) else . end
+      ["SessionStart", "UserPromptSubmit", "PreCompact"] as $append
+      | ($new_hooks.hooks | with_entries(select(.key as $k | $append | index($k)))) as $ours
+      | . * ($new_hooks | .hooks |= with_entries(select(.key as $k | ($append | index($k)) | not)))
+      | reduce $append[] as $ev (.;
+          if (($ours[$ev] // []) | length) == 0 and ((.hooks[$ev] // []) | length) == 0 then .
+          else .hooks[$ev] = (
+            ((.hooks[$ev] // [])
+              | map(.hooks = ((.hooks // []) | map(select(
+                  ((.command // "") as $c
+                   | ($c | contains("update-notice.sh"))
+                     or ($c | contains("session-watch"))
+                     or ($c | contains("session-handoff.sh"))
+                     or (any($brainHooks[]; . as $h | $c | contains($h))))
+                  | not
+                ))))
+              | map(select((.hooks | length) > 0))
+            ) + ($ours[$ev] // [])
+          ) end
+          | if (.hooks[$ev] // [] | length) == 0 then del(.hooks[$ev]) else . end)
     ' >"${settings_file}.tmp"
 		mv "${settings_file}.tmp" "$settings_file"
 	else
@@ -1190,6 +1195,44 @@ merge_claude_settings() {
 		echo "$hooks_json" | jq '.' >"$settings_file"
 		echo "[claude] Created: $settings_file"
 	fi
+
+	if [[ "$settings_file" == "$HOME/.claude/settings.json" ]]; then
+		set_auto_compact_window "$settings_file"
+	fi
+}
+
+# session-watch keeps long sessions from re-reading a huge context every turn
+# by lowering Claude Code's auto-compaction window. Written into the user-level
+# settings env block only when the key is absent, so a value the owner set by
+# hand or with /autocompact is never replaced. AGENTKIT_AUTO_COMPACT_WINDOW or
+# session-watch.auto-compact-window in config.yaml overrides the 300000 default;
+# "off" skips it.
+set_auto_compact_window() {
+	local settings_file="$1" window config
+	config="${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/config.yaml"
+	window="${AGENTKIT_AUTO_COMPACT_WINDOW:-}"
+	if [[ -z "$window" && -f "$config" ]]; then
+		window="$(awk '
+			/^[^[:space:]#]/ { in_section = ($0 ~ /^session-watch:/); next }
+			in_section && $1 == "auto-compact-window:" {
+				sub(/^[[:space:]]*auto-compact-window:[[:space:]]*/, "")
+				sub(/[[:space:]]+#.*$/, "")
+				gsub(/["\047]/, "")
+				print
+				exit
+			}
+		' "$config")"
+	fi
+	window="${window:-300000}"
+	case "$window" in off | none | false | 0) return 0 ;; esac
+	if ! jq -e '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW' "$settings_file" >/dev/null 2>&1; then
+		jq --arg w "$window" '.env = ((.env // {}) + {CLAUDE_CODE_AUTO_COMPACT_WINDOW: $w})' \
+			"$settings_file" >"${settings_file}.tmp" && mv "${settings_file}.tmp" "$settings_file"
+		echo "[claude] Set env.CLAUDE_CODE_AUTO_COMPACT_WINDOW=$window in $settings_file"
+	else
+		echo "[claude] Kept existing env.CLAUDE_CODE_AUTO_COMPACT_WINDOW in $settings_file"
+	fi
+	return 0
 }
 
 # ─── Codex CLI: Review Gate Hook ────────────────────────────────────────────

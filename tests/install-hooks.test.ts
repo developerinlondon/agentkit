@@ -163,9 +163,10 @@ describe('Claude Code and Codex hook wiring', () => {
       );
       // The update-notice kit is core and stays; only the memory-inject kit
       // leaves with the brain kit.
-      expect(canonical.hooks.SessionStart).toHaveLength(2);
-      expect(settings.hooks.SessionStart).toHaveLength(1);
+      expect(canonical.hooks.SessionStart).toHaveLength(3);
+      expect(settings.hooks.SessionStart).toHaveLength(2);
       expect(commandNames(settings.hooks.SessionStart[0].hooks)).toEqual(['update-notice.sh']);
+      expect(commandNames(settings.hooks.SessionStart[1].hooks)).toEqual(['session-handoff.sh']);
       for (const kits of Object.values<any>(settings.hooks)) {
         for (const kit of kits) {
           for (const entry of kit.hooks) {
@@ -206,7 +207,7 @@ describe('Claude Code and Codex hook wiring', () => {
       const settings = installedSettings(claudeDir);
 
       expect(commandNames(settings.hooks.PostToolUse[0].hooks)).toContain('memory-index.sh');
-      expect(settings.hooks.SessionStart).toHaveLength(2);
+      expect(settings.hooks.SessionStart).toHaveLength(3);
       expect(commandNames(settings.hooks.SessionStart[1].hooks)).toEqual(['memory-inject.sh']);
       for (const kits of Object.values<any>(settings.hooks)) {
         for (const kit of kits) {
@@ -251,6 +252,69 @@ describe('Claude Code and Codex hook wiring', () => {
       rmSync(home, { force: true, recursive: true });
     }
   }, 2 * globalInstallTimeoutMs);
+
+  test('session-watch keeps other tools\' UserPromptSubmit and PreCompact hooks and does not duplicate on re-install', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const claudeDir = join(home, '.claude');
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(
+      join(claudeDir, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          UserPromptSubmit: [{ hooks: [{ type: 'command', command: '/opt/other/prompt-hook.sh' }] }],
+          PreCompact: [{ hooks: [{ type: 'command', command: '/opt/other/compact-hook.sh' }] }],
+        },
+      }),
+    );
+
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        const result = runGlobalInstall(home);
+        expect(result.status, result.stderr.toString()).toBe(0);
+      }
+      const settings = installedSettings(claudeDir);
+      const names = (event: string) => settings.hooks[event].flatMap((kit: any) => commandNames(kit.hooks));
+      expect(names('UserPromptSubmit')).toEqual(['prompt-hook.sh', 'session-watch.sh']);
+      expect(names('PreCompact')).toEqual(['compact-hook.sh', 'session-watch-compact.sh']);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('sets the auto-compact window once and never replaces an existing value', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const claudeDir = join(home, '.claude');
+    mkdirSync(claudeDir, { recursive: true });
+
+    try {
+      expect(runGlobalInstall(home).status).toBe(0);
+      expect(installedSettings(claudeDir).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('300000');
+
+      const settings = installedSettings(claudeDir);
+      settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '200000';
+      writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(settings));
+      expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '400000' }).status).toBe(0);
+      expect(installedSettings(claudeDir).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('the auto-compact default honours the env override and an off switch', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const other = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '500k' }).status).toBe(0);
+      expect(installedSettings(join(home, '.claude')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('500k');
+
+      expect(runGlobalInstall(other, { AGENTKIT_AUTO_COMPACT_WINDOW: 'off' }).status).toBe(0);
+      expect(installedSettings(join(other, '.claude')).env).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  }, globalInstallTimeoutMs);
 
   test('preserves existing top-level settings keys when merging hooks', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));

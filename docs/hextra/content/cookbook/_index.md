@@ -38,3 +38,4 @@ skill; `product-intelligence` needs `--with product`.
 | [Override a guard, once, on purpose](/cookbook/override-a-guard/) | core                          |
 | [Find what is half done](/cookbook/find-what-is-half-done/)       | core                          |
 | [Name the person at the keyboard](/cookbook/name-the-editor/)     | core                          |
+| [Watch a long session](/cookbook/watch-a-long-session/)           | core, plus `jq`               |

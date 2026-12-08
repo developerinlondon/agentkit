@@ -1,0 +1,389 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const repoRoot = dirname(dirname(import.meta.dir));
+const hooksDir = join(repoRoot, 'hooks', 'claude');
+const watch = join(hooksDir, 'session-watch.sh');
+const compact = join(hooksDir, 'session-watch-compact.sh');
+const handoffHook = join(hooksDir, 'session-handoff.sh');
+const fixture = join(repoRoot, 'tests', 'fixtures', 'session-watch', 'transcript.jsonl');
+
+let home: string;
+let project: string;
+let transcript: string;
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'agentkit-sw-home-'));
+  project = mkdtempSync(join(tmpdir(), 'agentkit-sw-proj-'));
+  transcript = join(project, 'transcript.jsonl');
+  writeFileSync(transcript, '');
+});
+
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+  rmSync(project, { recursive: true, force: true });
+});
+
+function usageLine(id: string, inputTokens: number, model = 'claude-opus-5-5'): string {
+  return `${JSON.stringify({
+    type: 'assistant',
+    message: {
+      id,
+      model,
+      usage: { input_tokens: inputTokens, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    },
+  })}\n`;
+}
+
+function setContext(tokens: number, id = `msg_${tokens}_${Math.random()}`) {
+  appendFileSync(transcript, usageLine(id, tokens));
+}
+
+interface Run {
+  stdout: string;
+  status: number | null;
+  json: any;
+}
+
+function exec(script: string, payload: Record<string, unknown>, env: Record<string, string> = {}): Run {
+  const result = spawnSync('bash', [script], {
+    input: JSON.stringify(payload),
+    encoding: 'utf-8',
+    env: {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      AGENTKIT_STATE_DIR: join(home, 'state'),
+      AGENTKIT_SESSION_WATCH_EVERY_CALLS: '1',
+      ...env,
+    },
+  });
+  const stdout = result.stdout ?? '';
+  return { stdout, status: result.status, json: stdout.trim().startsWith('{') ? JSON.parse(stdout) : null };
+}
+
+function prompt(env: Record<string, string> = {}, session = 's1'): Run {
+  return exec(
+    watch,
+    { session_id: session, hook_event_name: 'UserPromptSubmit', transcript_path: transcript, cwd: project },
+    env,
+  );
+}
+
+function tool(env: Record<string, string> = {}, session = 's1'): Run {
+  return exec(
+    watch,
+    { session_id: session, hook_event_name: 'PostToolUse', transcript_path: transcript, cwd: project, tool_name: 'Bash' },
+    env,
+  );
+}
+
+const text = (r: Run): string => r.json?.hookSpecificOutput?.additionalContext ?? '';
+const stateOf = (session = 's1') => readFileSync(join(home, 'state', 'session-watch', `${session}.state`), 'utf-8');
+
+describe('transcript parsing and price math', () => {
+  test('the synthetic fixture yields the last context and the deduplicated cost', () => {
+    copyFileSync(fixture, transcript);
+    expect(prompt().status).toBe(0);
+    const state = stateOf();
+    // msg_B is the last real assistant message: 2000 + 10000 + 0 context tokens.
+    expect(state).toContain('CTX=12000');
+    // msg_A final usage on opus-5-5: 1000 in, 500 out, 100000 read, 1000 5m + 1000 1h writes
+    //   = (4000 + 10000 + 20000 + 5000 + 8000) / 1e6 = 0.047; msg_B on haiku-5-5 = 0.0008.
+    // The sidechain and <synthetic> lines contribute nothing.
+    expect(state).toContain('COST=0.0478');
+  });
+
+  test('a message split across two passes is not counted twice', () => {
+    appendFileSync(transcript, usageLine('msg_X', 100_000));
+    prompt();
+    const first = stateOf();
+    appendFileSync(transcript, usageLine('msg_X', 100_000));
+    prompt();
+    expect(stateOf()).toContain(first.split('\n').find((l) => l.startsWith('COST='))!);
+  });
+
+  test('a half-written tail line is left for the next pass', () => {
+    appendFileSync(transcript, usageLine('msg_P', 1000));
+    const partial = usageLine('msg_Q', 300_000).trimEnd();
+    appendFileSync(transcript, partial.slice(0, 40));
+    expect(text(prompt())).toBe('');
+    expect(stateOf()).toContain('CTX=1000');
+    appendFileSync(transcript, `${partial.slice(40)}\n`);
+    expect(text(prompt())).toContain('session-watch: context 300k');
+  });
+
+  test('a user price table overrides the shipped one', () => {
+    const prices = join(home, 'prices.json');
+    writeFileSync(
+      prices,
+      JSON.stringify({ models: [{ match: 'default', input: 1000, output: 0, cache_read: 0, cache_write: 0, cache_write_1h: 0 }] }),
+    );
+    appendFileSync(transcript, usageLine('msg_P', 10_000));
+    prompt({ AGENTKIT_SESSION_WATCH_PRICES: prices });
+    // 10_000 tokens at $1000 per million.
+    expect(stateOf()).toContain('COST=10.0000');
+  });
+});
+
+describe('bands and nagging', () => {
+  test('below the soft threshold nothing is injected', () => {
+    setContext(100_000);
+    expect(prompt().stdout).toBe('');
+  });
+
+  test('crossing soft injects once, and the same band stays silent', () => {
+    setContext(260_000);
+    const first = prompt();
+    expect(text(first)).toContain('session-watch: context 260k tokens');
+    expect(text(first)).toContain('.agentkit/handoff.md');
+    setContext(270_000);
+    expect(prompt().stdout).toBe('');
+    expect(tool().stdout).toBe('');
+  });
+
+  test('crossing hard injects the urgent reminder with the user-facing instruction', () => {
+    setContext(260_000);
+    prompt();
+    setContext(460_000);
+    const hard = text(prompt());
+    expect(hard).toContain('URGENT');
+    expect(hard).toContain('fresh session');
+    expect(hard).toContain('/compact');
+    expect(hard).toContain('handoff.md');
+  });
+
+  test('inside the hard band it repeats only every K prompts, not on tool calls', () => {
+    setContext(460_000);
+    expect(text(prompt({ AGENTKIT_SESSION_WATCH_RENAG_PROMPTS: '3' }))).toContain('URGENT');
+    const env = { AGENTKIT_SESSION_WATCH_RENAG_PROMPTS: '3' };
+    expect(prompt(env).stdout).toBe('');
+    expect(tool(env).stdout).toBe('');
+    expect(prompt(env).stdout).toBe('');
+    expect(text(prompt(env))).toContain('URGENT');
+  });
+
+  test('falling to a lower band is silent, and rising again re-injects', () => {
+    setContext(460_000);
+    prompt();
+    setContext(260_000);
+    expect(prompt().stdout).toBe('');
+    setContext(100_000);
+    expect(prompt().stdout).toBe('');
+    setContext(300_000);
+    expect(text(prompt())).toContain('session-watch: context 300k');
+  });
+
+  test('cost alone can trigger a band', () => {
+    setContext(1000);
+    expect(text(prompt({ AGENTKIT_SESSION_WATCH_SOFT_USD: '0.001' }))).toContain('session-watch: context 1k');
+  });
+
+  test('thresholds read from the global config and the repo config, repo winning', () => {
+    mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
+    writeFileSync(
+      join(home, '.config', 'agentkit', 'config.yaml'),
+      'session-watch:\n  soft-context-tokens: 50k   # lower\n  hard-context-tokens: 900000\n',
+    );
+    setContext(60_000);
+    expect(text(prompt())).toContain('session-watch: context 60k');
+
+    rmSync(join(home, 'state'), { recursive: true });
+    mkdirSync(join(project, '.agentkit'), { recursive: true });
+    writeFileSync(join(project, '.agentkit', 'config.yaml'), 'session-watch:\n  soft-context-tokens: 80000\n');
+    expect(prompt().stdout).toBe('');
+  });
+
+  test('an env override beats the config file', () => {
+    mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
+    writeFileSync(join(home, '.config', 'agentkit', 'config.yaml'), 'session-watch:\n  soft-context-tokens: 50000\n');
+    setContext(60_000);
+    expect(prompt({ AGENTKIT_SESSION_WATCH_SOFT_TOKENS: '100k' }).stdout).toBe('');
+  });
+
+  test('sessions keep separate state', () => {
+    setContext(260_000);
+    expect(text(prompt({}, 'a'))).toContain('session-watch');
+    expect(text(prompt({}, 'b'))).toContain('session-watch');
+  });
+});
+
+describe('throttling', () => {
+  const slow = { AGENTKIT_SESSION_WATCH_EVERY_CALLS: '4', AGENTKIT_SESSION_WATCH_EVERY_SECONDS: '3600' };
+
+  test('between checks calls only count; the Nth call does the work', () => {
+    setContext(100_000);
+    expect(tool(slow).stdout).toBe('');
+    setContext(300_000);
+    expect(tool(slow).stdout).toBe('');
+    expect(tool(slow).stdout).toBe('');
+    expect(tool(slow).stdout).toBe('');
+    expect(stateOf()).toContain('CTX=100000');
+    expect(text(tool(slow))).toContain('session-watch: context 300k');
+  });
+
+  test('elapsed time also triggers a check', () => {
+    setContext(100_000);
+    tool(slow);
+    setContext(300_000);
+    expect(tool({ ...slow, AGENTKIT_SESSION_WATCH_EVERY_SECONDS: '0' }).json).not.toBeNull();
+  });
+
+  test('a throttled call is fast', () => {
+    setContext(100_000);
+    tool(slow);
+    const start = performance.now();
+    tool(slow);
+    expect(performance.now() - start).toBeLessThan(250);
+  });
+});
+
+describe('switches and output shape', () => {
+  test('AGENTKIT_SKIP_HOOKS, config and env each disable it', () => {
+    setContext(500_000);
+    expect(prompt({ AGENTKIT_SKIP_HOOKS: 'session-watch' }).stdout).toBe('');
+    expect(prompt({ AGENTKIT_SKIP_HOOKS: 'all' }).stdout).toBe('');
+    expect(prompt({ AGENTKIT_SESSION_WATCH_ENABLED: 'false' }).stdout).toBe('');
+    mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
+    writeFileSync(join(home, '.config', 'agentkit', 'config.yaml'), 'session-watch:\n  enabled: false\n');
+    expect(prompt().stdout).toBe('');
+  });
+
+  test('output is a hookSpecificOutput whose event name matches, with no decision key', () => {
+    setContext(500_000);
+    const out = tool();
+    expect(out.json.hookSpecificOutput.hookEventName).toBe('PostToolUse');
+    expect(Object.keys(out.json)).toEqual(['hookSpecificOutput']);
+    expect(text(out).length).toBeLessThan(10_000);
+    setContext(500_000);
+    rmSync(join(home, 'state'), { recursive: true });
+    expect(prompt().json.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
+  });
+
+  test('missing or unreadable transcript is a silent no-op', () => {
+    const r = exec(watch, { session_id: 's1', hook_event_name: 'UserPromptSubmit', transcript_path: '/nonexistent', cwd: project });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe('');
+  });
+});
+
+describe('PreCompact', () => {
+  test('stdout instructs the summary to keep the handoff path, work in flight and decisions', () => {
+    const r = exec(compact, { session_id: 's1', hook_event_name: 'PreCompact', trigger: 'auto', cwd: project });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain(join(project, '.agentkit', 'handoff.md'));
+    expect(r.stdout).toContain('work in flight');
+    expect(r.stdout).toContain('decision');
+    expect(r.json).toBeNull();
+  });
+
+  test('it is silent when disabled', () => {
+    const r = exec(compact, { session_id: 's1', hook_event_name: 'PreCompact', cwd: project }, { AGENTKIT_SKIP_HOOKS: 'session-watch' });
+    expect(r.stdout).toBe('');
+  });
+});
+
+describe('SessionStart handoff injection', () => {
+  const handoff = () => join(project, '.agentkit', 'handoff.md');
+  const start = (source: string, env: Record<string, string> = {}) =>
+    exec(handoffHook, { session_id: 's1', hook_event_name: 'SessionStart', source, cwd: project }, env);
+
+  beforeEach(() => {
+    mkdirSync(dirname(handoff()), { recursive: true });
+    writeFileSync(handoff(), '# Handoff\nLive state: deploy pending\n');
+  });
+
+  test.each(['startup', 'resume', 'compact'])('source %s injects the file under a one-line header', (source) => {
+    const r = start(source);
+    expect(r.json.hookSpecificOutput.hookEventName).toBe('SessionStart');
+    const body = r.json.hookSpecificOutput.additionalContext as string;
+    expect(body.split('\n')[0]).toContain(handoff());
+    expect(body).toContain('Live state: deploy pending');
+    expect(Object.keys(r.json)).toEqual(['hookSpecificOutput']);
+  });
+
+  test.each(['clear', 'fork'])('source %s injects nothing', (source) => {
+    expect(start(source).stdout).toBe('');
+  });
+
+  test('a handoff older than the age limit is not injected', () => {
+    const old = Date.now() / 1000 - 9 * 86400;
+    utimesSync(handoff(), old, old);
+    expect(start('startup').stdout).toBe('');
+    expect(start('startup', { AGENTKIT_SESSION_WATCH_HANDOFF_DAYS: '30' }).json).not.toBeNull();
+  });
+
+  test('a long handoff is truncated to fit and says so', () => {
+    writeFileSync(handoff(), `${'x'.repeat(20_000)}\nTAILMARK\n`);
+    const body = start('startup', { AGENTKIT_SESSION_WATCH_HANDOFF_CHARS: '500' }).json.hookSpecificOutput
+      .additionalContext as string;
+    expect(body.length).toBeLessThan(1000);
+    expect(body).toContain('truncated');
+    expect(body).not.toContain('TAILMARK');
+    const capped = start('startup', { AGENTKIT_SESSION_WATCH_HANDOFF_CHARS: '99999' }).json.hookSpecificOutput
+      .additionalContext as string;
+    expect(capped.length).toBeLessThan(10_000);
+  });
+
+  test('no handoff file is a silent no-op, and a custom path is honoured', () => {
+    rmSync(handoff());
+    expect(start('startup').stdout).toBe('');
+    writeFileSync(join(project, 'HANDOFF.md'), 'custom path body');
+    const r = start('startup', { AGENTKIT_SESSION_WATCH_HANDOFF: 'HANDOFF.md' });
+    expect(r.json.hookSpecificOutput.additionalContext).toContain('custom path body');
+  });
+
+  test('the skip switch disables it', () => {
+    expect(start('startup', { AGENTKIT_SKIP_HOOKS: 'session-watch' }).stdout).toBe('');
+  });
+});
+
+describe('wiring', () => {
+  const settings = JSON.parse(readFileSync(join(hooksDir, 'settings.json'), 'utf-8'));
+  const commands = (event: string) =>
+    settings.hooks[event].flatMap((g: any) => g.hooks.map((h: any) => `${g.matcher ?? ''}|${h.command.split('/').pop()}`));
+
+  test('settings.json wires all three scripts on the documented events', () => {
+    expect(commands('UserPromptSubmit')).toContain('|session-watch.sh');
+    expect(commands('PostToolUse')).toContain('|session-watch.sh');
+    expect(commands('PreCompact')).toContain('|session-watch-compact.sh');
+    expect(commands('SessionStart')).toContain('startup|resume|compact|session-handoff.sh');
+  });
+
+  test('the Claude plugin ships byte-identical copies', () => {
+    for (const file of ['session-watch.sh', 'session-watch-compact.sh', 'session-handoff.sh']) {
+      expect(readFileSync(join(repoRoot, 'plugins-cc', 'agentkit', 'hooks', file), 'utf-8')).toBe(
+        readFileSync(join(hooksDir, file), 'utf-8'),
+      );
+    }
+    for (const file of ['session-watch.sh', 'session-watch.jq', 'session-watch-prices.json']) {
+      expect(readFileSync(join(repoRoot, 'plugins-cc', 'agentkit', 'hooks', 'lib', file), 'utf-8')).toBe(
+        readFileSync(join(hooksDir, 'lib', file), 'utf-8'),
+      );
+    }
+  });
+});
+
+describe('statusline segment', () => {
+  test('prints context percent, cost and the 5h limit when present, and nothing otherwise', () => {
+    const script = join(repoRoot, 'tools', 'session-watch-statusline');
+    const run = (input: unknown) => spawnSync('bash', [script], { input: JSON.stringify(input), encoding: 'utf-8' }).stdout;
+    expect(
+      run({ context_window: { used_percentage: 61.4 }, cost: { total_cost_usd: 12.3456 }, rate_limits: { five_hour: { used_percentage: 8 } } }),
+    ).toBe('ctx 61% · $12.35 · 5h 8%\n');
+    expect(run({ context_window: { used_percentage: 5 } })).toBe('ctx 5%\n');
+    expect(run({})).toBe('\n');
+  });
+});

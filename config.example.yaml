@@ -26,6 +26,26 @@ review:
   # local-checks: affected
   # evidence-note: always
 
+# session-watch reminds the model to keep .agentkit/handoff.md current as the
+# session's context and API-equivalent cost grow. It never blocks. Every key
+# also reads AGENTKIT_SESSION_WATCH_<KEY>; a repo's .agentkit/config.yaml wins.
+session-watch:
+  enabled: true
+  soft-context-tokens: 250k
+  hard-context-tokens: 450k
+  soft-cost-usd: 300
+  hard-cost-usd: 1000
+  # Real work runs once per this many calls or seconds, whichever comes first.
+  check-every-calls: 15
+  check-every-seconds: 90
+  # Repeat the hard-band reminder every this many user prompts.
+  renag-prompts: 5
+  handoff-path: .agentkit/handoff.md
+  handoff-max-age-days: 7
+  handoff-inject-chars: 6000
+  # Written to ~/.claude/settings.json env by install.sh when absent; "off" skips.
+  auto-compact-window: 300000
+
 git-police:
   branch-protection:
     # Repos where direct commits/pushes to main/master are allowed.
