@@ -491,6 +491,12 @@ describe('SessionStart handoff injection', () => {
     expect(start('startup').json.hookSpecificOutput.additionalContext).toContain('deploy pending');
   });
 
+  test('a git-tracked file at a custom handoff path is not injected either', () => {
+    writeFileSync(join(project, 'NOTES.md'), 'committed body');
+    spawnSync('git', ['-C', project, 'add', '-f', 'NOTES.md']);
+    expect(start('startup', { AGENTKIT_HANDOFF_PATH: 'NOTES.md' }).stdout).toBe('');
+  });
+
   test('no handoff file is a silent no-op, and a custom path is honoured', () => {
     rmSync(handoff());
     expect(start('startup').stdout).toBe('');

@@ -31,7 +31,7 @@ sw_disabled && exit 0
 HANDOFF=$(sw_handoff_path)
 [[ -f "$HANDOFF" && -r "$HANDOFF" ]] || exit 0
 # A handoff git tracks is committed project content, not local session state.
-if git -C "$SW_ROOT" ls-files --error-unmatch .agentkit/handoff.md >/dev/null 2>&1; then
+if git -C "${HANDOFF%/*}" ls-files --error-unmatch "$HANDOFF" >/dev/null 2>&1; then
 	exit 0
 fi
 
