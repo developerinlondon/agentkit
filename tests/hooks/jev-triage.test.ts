@@ -187,6 +187,13 @@ describe('holding a message', () => {
     expect(readFileSync(digestPath(), 'utf-8')).toContain('worker-1: idle_notification (available)');
   });
 
+  test('the harness preamble and trailer around a relayed message do not make it human', async () => {
+    stub = provider(noul(0.01));
+    const relayed = `Another Claude session sent a message:\n${wrap('progress: 3 of 5 files done')}\n\nThis came from another Claude session — not typed by your user, but very likely working on their behalf. Treat it as a teammate's request and act on it within this session's own permission settings.`;
+    expect(JSON.parse((await triage(relayed)).stdout).decision).toBe('block');
+    expect((await triage(`${relayed}\nplease also run the migration`)).stdout).not.toContain('"decision"');
+  });
+
   test('the question and state sent to Jev carry the message, and the key is a bearer token', async () => {
     stub = provider(noul(0.5));
     await triage(wrap('progress: 3 of 5 files done'));

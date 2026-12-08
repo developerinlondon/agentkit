@@ -129,7 +129,11 @@ export const DEFAULT_TRIAGE_THRESHOLD = 0.15;
 // something, and a held question costs more than a read one.
 export const PASS_THROUGH = /ready|slot free|fail|block|error|\?|decision|approv|question|request|permission|shutdown/i;
 const WRAPPER = /<(teammate-message|agent-message)\b([^>]*)>([\s\S]*?)<\/\1>/g;
+// The text the harness puts around a relayed peer message: a heading line before
+// the wrappers and one explanatory paragraph after them. Anything else outside a
+// wrapper means a person typed it.
 const PREAMBLE = /^Another Claude session sent a message:\s*$/gm;
+const TRAILER = /^This came from another Claude session[^\n]*$/gm;
 const MAX_STATE = 4000;
 const MAX_SUMMARY = 120;
 const MAX_LISTED = 10;
@@ -144,7 +148,7 @@ interface AgentMessage {
 export function agentMessages(prompt: string): AgentMessage[] | undefined {
   const blocks = [...prompt.matchAll(WRAPPER)];
   if (blocks.length === 0) return undefined;
-  const rest = prompt.replace(WRAPPER, '').replace(PREAMBLE, '').trim();
+  const rest = prompt.replace(WRAPPER, '').replace(PREAMBLE, '').replace(TRAILER, '').trim();
   if (rest !== '') return undefined;
   return blocks.map((block) => ({
     from: /(?:teammate_id|from)="([^"]+)"/.exec(block[2] as string)?.[1] ?? 'agent',
