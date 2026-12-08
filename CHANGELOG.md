@@ -11,6 +11,14 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(taste): **a loaded machine no longer turns a blocking taste's refusal into an allow.** The
+  250ms match deadline started before the matching thread had, so on a slow start the match was
+  skipped as "did not finish" and the command ran. The deadline now starts only once the thread
+  has reported it is up, and the start has its own 5s cap. A taste that still cannot be applied,
+  because its pattern outruns the deadline or the thread cannot start, is reported as `UNCHECKED:
+  ... The command was allowed`, the wording used for every other unknown. Tests delay the thread's
+  start past the deadline and past the cap and fail against the old behaviour.
+
 ## v0.9.6 — 2026-12-06
 
 - feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
