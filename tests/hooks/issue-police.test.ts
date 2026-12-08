@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -286,6 +286,56 @@ describe('issue-police: required metadata', () => {
     expect(
       withConfig('issue-police:\n  require: milestone,assignee\n', `${bare} --milestone "Aug" --assignee sam`),
     ).toBe(false);
+  });
+});
+
+describe('issue-police: required labels are matched as literal names', () => {
+  // The project defines the labels `bug` and `-x`. A label is a name, not a
+  // glob and not a grep option: `*` must not expand to a file called `bug`
+  // in the working directory, and `-x` must be found, not read as a flag.
+  function labelled(label: string): string {
+    const dir = mkdtempSync(join(tmpdir(), 'agentkit-labels-'));
+    try {
+      mkdirSync(join(dir, 'bin'));
+      mkdirSync(join(dir, 'work'));
+      writeFileSync(join(dir, 'work', 'bug'), '');
+      writeFileSync(
+        join(dir, 'bin', 'glab'),
+        `#!/usr/bin/env bash\n[[ "$1 $2" == "label list" ]] && echo '[{"name":"bug"},{"name":"-x"}]'\nexit 0\n`,
+      );
+      chmodSync(join(dir, 'bin', 'glab'), 0o755);
+      mkdirSync(join(dir, 'cfg', 'agentkit'), { recursive: true });
+      writeFileSync(join(dir, 'cfg', 'agentkit', 'config.yaml'), 'issue-police:\n  require: labels\n');
+      const command =
+        `glab issue create -R o/r -t x --description "${DISPOSITION} and the detail" --label '${label}'`;
+      const res = spawnSync('bash', [HOOK], {
+        cwd: join(dir, 'work'),
+        input: JSON.stringify({ tool_input: { command } }),
+        encoding: 'utf-8',
+        env: {
+          ...process.env,
+          PATH: `${join(dir, 'bin')}:${process.env.PATH}`,
+          XDG_CONFIG_HOME: join(dir, 'cfg'),
+          AGENTKIT_FORGE_CACHE_ROOT: join(dir, 'cache'),
+          CLAUDE_PROJECT_DIR: join(dir, 'work'),
+        },
+      });
+      return res.stdout ?? '';
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  }
+
+  test('a known label passes', () => {
+    expect(labelled('bug')).not.toContain('"deny"');
+  });
+
+  test('a glob is an unknown label, not a list of the files beside it', () => {
+    expect(labelled('*')).toContain('does not exist');
+  });
+
+  test('a label that looks like a grep option is found', () => {
+    expect(labelled('-x')).not.toContain('"deny"');
   });
 });
 

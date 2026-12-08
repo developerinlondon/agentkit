@@ -11,6 +11,11 @@ RE_FLOW_LIST='^repos:[[:space:]]*\[(.*)\][[:space:]]*$'
 
 # shellcheck source=lib/hook-input.sh
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
+SHELL_TOKENS_LIB="${BASH_SOURCE[0]%/*}/lib/shell-tokens.sh"
+if [[ -r "$SHELL_TOKENS_LIB" ]]; then
+	# shellcheck source=lib/shell-tokens.sh
+	source "$SHELL_TOKENS_LIB"
+fi
 agentkit_slurp_input
 
 # The gate needs jq to read its input and awk to read the command. Missing
@@ -95,99 +100,15 @@ deny_budget() {
 	deny_unchecked "This command is larger than the gate can check inside its time budget ($1). Split it up, or write it to a script file and run that."
 }
 command_bytes() { local LC_ALL=C; BYTES=${#COMMAND}; }
+[[ -r "$SHELL_TOKENS_LIB" || "$COMMAND" != *commit* ]] || deny_unchecked "lib/shell-tokens.sh is missing or unreadable, so this commit could not be checked. Reinstall agentkit hooks, then retry."
 command_bytes
 ((BYTES <= MAX_BYTES)) || deny_budget "more than $MAX_BYTES bytes"
 # The tokenizer's own record and field markers; bash treats them as ordinary
 # characters, so one inside the command would desynchronise the parse.
 [[ "$COMMAND" != *[$'\001\002\003\004\005\006\007']* ]] || deny_unchecked "This command contains a control character (0x01-0x07) the gate cannot parse. Remove it, or write the command to a script file and run that."
 
-# Which repo each commit targets is resolved from the command the way git-police
-# does it, not pattern-matched over the raw text. One linear awk pass splits the
-# command into simple segments on ; & && | || ( ) { } and unquoted newlines and
-# tokenises each with shell quoting honoured and nothing expanded, so an
-# unexpanded $(…) stays the literal text it is. Segments arrive \002-terminated
-# with tokens \003-separated. A comment runs from an unquoted # at a token
-# boundary to the end of its line. A substitution, `…` or $(…), opens a new
-# segment even inside double quotes, since bash runs it. A heredoc body is data, not code: bash does not
-# quote-parse it, so on << the delimiter is noted and the body lines are
-# swallowed at the next unquoted newline. A segment still inside an open quote
-# at the end is marked with a leading \005 and skipped, because bash refuses
-# such a command outright. More separators than the budget allows yields a lone
-# \006 record before any tokenising. A BSD awk measures the whole string on
-# every substr and copies it on every concatenation, so characters are read
-# from a split array and output is collected in one, never grown in place.
 glob_to_regex() { local g="$1"; g="${g//./\\.}"; g="${g//\*/[^/]+}"; printf '%s' "$g"; }
 
-tokenize() {
-	LC_ALL=C awk -v maxsep="$MAX_SEPARATORS" '
-	function put(x) { buf[++nb] = x }
-	function endtok() { if (intok) { put("\003"); intok = 0 } }
-	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
-	BEGIN { RS = "\001" }
-	{
-		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0
-		if (gsub(/[;&|(){}`\n]|<</, "&", s) > maxsep) { printf "\006\002"; exit }
-		for (i = 1; i <= n; i++) {
-			c = ch[i]
-			if (q == "" && c == "#" && !intok) {
-				while (i < n && ch[i + 1] != "\n") i++
-				continue
-			}
-			if (q == "" && c == "<" && ch[i + 1] == "<" && ch[i + 2] == "<") {
-				endtok(); i += 2; continue
-			}
-			if (q == "" && c == "<" && ch[i + 1] == "<") {
-				endtok()
-				i += 2; if (ch[i] == "-") i++
-				while (ch[i] == " " || ch[i] == "\t") i++
-				for (j = i; j <= n; j++) {
-					c = ch[j]
-					if (c == " " || c == "\t" || c == "\n" || c == ";" || c == "|" || c == "&" || c == ")") break
-				}
-				d = substr(s, i, j - i); gsub(/[\047"\\]/, "", d)
-				hd[++nhd] = d; i = j - 1; continue
-			}
-			if (q == "" && c == "\n" && nhd > 0) {
-				endtok(); flush("")
-				for (h = 1; h <= nhd; h++) {
-					while (i <= n) {
-						for (j = i + 1; j <= n && ch[j] != "\n"; j++) ;
-						line = substr(s, i + 1, j - i - 1); i = j
-						t = line; sub(/^\t+/, "", t)
-						if (t == hd[h]) break
-					}
-				}
-				nhd = 0; i--; continue
-			}
-			if (q != "") {
-				if (c == q) { q = "" }
-				else if (q == "\"" && (c == "`" || (c == "$" && ch[i + 1] == "("))) {
-					endtok(); flush(""); q = ""; reopen = 1
-					if (c == "$") i++
-				}
-				else if (q == "\"" && c == "\\" && ch[i + 1] == "\n") { i++ }
-				else if (q == "\"" && c == "\\") { i++; put(ch[i]) }
-				else { put(c) }
-				intok = 1; continue
-			}
-			if (c == "\047" || c == "\"") { q = c; intok = 1; continue }
-			if (c == "\\" && ch[i + 1] == "\n") { i++; continue }
-			if (c == "\\") { i++; put(ch[i]); intok = 1; continue }
-			if (c == " " || c == "\t") { endtok(); continue }
-			if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}" || c == "`" || c == "\n") {
-				endtok(); flush("")
-				if (reopen && (c == "`" || c == ")")) { q = "\""; reopen = 0; intok = 1; continue }
-				d = ch[i + 1]
-				if ((c == "&" && d == "&") || (c == "|" && d == "|")) i++
-				continue
-			}
-			put(c); intok = 1
-		}
-		endtok()
-		flush(q != "" ? "\005" : "")
-	}
-	END { printf "\007\002" }'
-}
 
 abs_path() {
 	local d="${1/#\~/$HOME}"
@@ -369,7 +290,7 @@ Add exactly this to the git commit that targets $root:
   --trailer=\"$TRAILER\"
 If someone else is editing now, first run: wiki-editor set <name> --session $SESSION"
 		exit 0
-	done < <(printf '%s' "$1" | tokenize)
+	done < <(printf '%s' "$1" | agentkit_tokenize "$MAX_SEPARATORS")
 	# A tokenizer that died part-way has said nothing, and nothing reads as allow.
 	((ended)) || deny_unchecked "The gate's parser stopped before the end of this command, so it could not be checked. Check that awk works (LC_ALL=C awk), then retry."
 }
