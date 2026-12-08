@@ -109,7 +109,7 @@ esac
 
 # Skip generated/lock files
 case "$FILE_PATH" in
-  *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|yarn.lock|pnpm-lock.yaml)
+  *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|pnpm-lock.yaml)
     exit 0 ;;
 esac
 
@@ -405,7 +405,7 @@ check_monolith_directory() {
       *) continue ;;
     esac
     case "$entry" in
-      *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|yarn.lock|pnpm-lock.yaml) continue ;;
+      *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|pnpm-lock.yaml) continue ;;
     esac
 
     excluded=false
