@@ -121,7 +121,7 @@ done
 [[ -f "$FILE_PATH" ]] || exit 0
 
 # Generated files carry a header saying so; the limits apply to their generator, not to them.
-head -n 5 "$FILE_PATH" | grep -qiE '@generated|this file was generated|do not edit (it )?manually' && exit 0
+grep -qiE '@generated|this file was generated|do not edit (it )?manually' <<<"$(head -n 5 "$FILE_PATH")" && exit 0
 
 VIOLATIONS=()
 
