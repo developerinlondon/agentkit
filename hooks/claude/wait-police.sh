@@ -143,7 +143,7 @@ EVENTS=$(
 LIVE=$(printf '%s\n' "$EVENTS" | awk -F'\t' '
 	$1 == "CMD" && $2 != "" { cmd[$2] = $3; next }
 	$1 == "BGSTART" && $2 != "" { task[$2] = $3; next }
-	$1 == "BGEND" && $2 != "" { delete task[$2]; if ($2 in byid) delete agent[byid[$2]]; next }
+	$1 == "BGEND" && $2 != "" { delete task[$2]; delete agent[$2]; if ($2 in byid) delete agent[byid[$2]]; next }
 	$1 == "SPAWN" && $2 != "" { agent[$2] = 1; if ($3 != "") spawned[$3] = $2; next }
 	$1 == "AGENTID" && $2 != "" && ($3 in spawned) { byid[$2] = spawned[$3]; next }
 	$1 == "FGDONE" && ($2 in spawned) { delete agent[spawned[$2]]; next }
