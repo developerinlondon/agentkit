@@ -194,6 +194,27 @@ Refuses to end a turn while delegated work is still running with no bounded poll
 artefact. Repositories opt out without touching the global config:
 `git config agentkit.waitpolice.enabled false`.
 
+## `selfmatch-police`
+
+| Key       | Type | Default |
+| --------- | ---- | ------- |
+| `enabled` | bool | `true`  |
+
+Refuses `pgrep -f` and `pkill -f` with a pattern that matches the shell running it. Repositories opt
+out with `git config agentkit.selfmatchpolice.enabled false`.
+
+## `session-police`
+
+| Key       | Type    | Default |
+| --------- | ------- | ------- |
+| `enabled` | bool    | `true`  |
+| `warn_mb` | integer | `40`    |
+| `band_mb` | integer | `10`    |
+
+Warns when the session transcript passes `warn_mb` megabytes, then again every `band_mb` above it.
+`AGENTKIT_SESSION_WARN_MB` and `AGENTKIT_SESSION_BAND_MB` override both for one session. Repositories
+opt out with `git config agentkit.sessionpolice.enabled false`.
+
 ## `wip`
 
 Read by the `wip` surface, the `plan-gate` checker and the `plan-police` hook.

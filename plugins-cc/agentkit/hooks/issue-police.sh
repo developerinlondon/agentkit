@@ -34,13 +34,13 @@ STRIPPED=$(echo "$COMMAND" |
 CREATION_KIND=""
 
 is_creation() {
-	echo "$STRIPPED" | grep -qiE '\b(gh|glab)[[:space:]]+issue[[:space:]]+create\b' && {
+	grep -qiE '\b(gh|glab)[[:space:]]+issue[[:space:]]+create\b' <<<"$STRIPPED" && {
 		CREATION_KIND="issue"
 		return 0
 	}
 
-	echo "$STRIPPED" | grep -qiE '\b(gh|glab)[[:space:]]+api\b' || return 1
-	echo "$STRIPPED" | grep -qiE '(--method|-X)[[:space:]=]+POST\b' || return 1
+	grep -qiE '\b(gh|glab)[[:space:]]+api\b' <<<"$STRIPPED" || return 1
+	grep -qiE '(--method|-X)[[:space:]=]+POST\b' <<<"$STRIPPED" || return 1
 
 	# STRIPPED has emptied the quoted URL, so the path is read from the original,
 	# truncated at the first body flag: an issues URL quoted inside a description
@@ -48,13 +48,13 @@ is_creation() {
 	url_part=$(echo "$COMMAND" |
 		sed -E 's/[[:space:]](--field|--raw-field|-f|--input|--body|--body-file)[[:space:]=].*//')
 	# Trailing segment only — /issues/7/notes and /issues_statistics create nothing.
-	echo "$url_part" | grep -qE '/issues([^/[:alnum:]_]|$)' && {
+	grep -qE '/issues([^/[:alnum:]_]|$)' <<<"$url_part" && {
 		CREATION_KIND="issue"
 		return 0
 	}
 	# Epics are work items with the same board obligations, and were the gap
 	# through which a bare epic reached the board unremarked.
-	echo "$url_part" | grep -qE '/epics([^/[:alnum:]_]|$)' && {
+	grep -qE '/epics([^/[:alnum:]_]|$)' <<<"$url_part" && {
 		CREATION_KIND="epic"
 		return 0
 	}
@@ -71,7 +71,7 @@ deny() {
 # A body file is as much the issue text as an inline --body is. Relative paths
 # resolve against a `cd <path>` prefix when the command carries one, since that
 # is the directory the forge CLI itself would run in.
-TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1)
+TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1 || true)
 TARGET_DIR="${TARGET_DIR/#\~/$HOME}"
 
 # glab issue create has no file-based --description equivalent (verified
@@ -229,9 +229,9 @@ strip_quoted() {
 has_unfilled_skeleton() {
 	local prose
 	prose="$(printf '%s' "$1" | strip_quoted)"
-	echo "$prose" | grep -qE '^[[:space:]]*<!--' && return 0
-	echo "$prose" | grep -qE '^[[:space:]]*-[[:space:]]*\[[ xX]?\][[:space:]]*$' && return 0
-	echo "$prose" | grep -qE '^[[:space:]]*/(milestone|label|assign)[[:space:]]*%?[[:space:]]*$' && return 0
+	grep -qE '^[[:space:]]*<!--' <<<"$prose" && return 0
+	grep -qE '^[[:space:]]*-[[:space:]]*\[[ xX]?\][[:space:]]*$' <<<"$prose" && return 0
+	grep -qE '^[[:space:]]*/(milestone|label|assign)[[:space:]]*%?[[:space:]]*$' <<<"$prose" && return 0
 	return 1
 }
 
@@ -294,11 +294,11 @@ Answer each section, delete the ones that genuinely do not apply (and say why), 
 }
 
 forge_cli() {
-	echo "$STRIPPED" | grep -qiE '\bglab\b' && {
+	grep -qiE '\bglab\b' <<<"$STRIPPED" && {
 		printf 'glab'
 		return 0
 	}
-	echo "$STRIPPED" | grep -qiE '\bgh\b' && {
+	grep -qiE '\bgh\b' <<<"$STRIPPED" && {
 		printf 'gh'
 		return 0
 	}
@@ -343,9 +343,10 @@ LABELS_WANTED=""
 
 labels_all_known() {
 	local known="$1" label
-	for label in $(echo "$LABELS_WANTED" | tr ',' ' '); do
-		echo "$known" | grep -qxF "$label" || return 1
-	done
+	while IFS= read -r label; do
+		[[ -z "$label" ]] && continue
+		grep -qxF -- "$label" < <(printf '%s\n' "$known") || return 1
+	done < <(printf '%s\n' "$LABELS_WANTED" | tr ',' '\n')
 	return 0
 }
 
@@ -432,7 +433,7 @@ fi
 DISPOSITION_SOURCE="$EFFECTIVE_BODY"
 [[ -z "$EFFECTIVE_BODY" && -z "$BODY_FILES" ]] && DISPOSITION_SOURCE="$TEXT"
 
-if ! printf '%s\n' "$DISPOSITION_SOURCE" | strip_quoted | grep -qE "$DISPOSITION_RE"; then
+if ! grep -qE "$DISPOSITION_RE" <<<"$(strip_quoted <<<"$DISPOSITION_SOURCE")"; then
 	deny "BLOCKED: this issue does not say why it is being filed rather than fixed.
 
 An issue is not a way to end a lane. Fix the finding in the current change, or file it only for work
