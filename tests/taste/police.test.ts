@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import {
   evaluateCommand,
   MATCH_DEADLINE_MS,
+  MATCH_STARTUP_MS,
   MAX_SUBJECT_LENGTH,
 } from '../../skills/taste/scripts/police.ts';
 import { resolveTastes } from '../../skills/taste/scripts/resolve.ts';
@@ -448,6 +449,14 @@ describe('a malformed taste is loud, and never contagious', () => {
       expect(verdict.notices.join('\n')).toContain('could not be run');
     });
 
+    test('says UNCHECKED and that the command was allowed, not just that the taste was skipped', async () => {
+      const where = project({ '.agentkit/tastes/evil.md': evilTaste });
+      const notices = (await judge(feed, where)).notices.join('\n');
+
+      expect(notices).toContain('UNCHECKED: taste evil was not applied');
+      expect(notices).toContain('The command was allowed');
+    });
+
     // The failure this closes is not the hang alone: one bad pattern must not
     // become a way to switch every other blocking taste off.
     test('the tastes around it keep enforcing', async () => {
@@ -471,6 +480,72 @@ describe('a malformed taste is loud, and never contagious', () => {
 
     expect((await judge(padded, where)).decision).toBe('allow');
     expect((await judge(`${TAG_MINOR} && ${'x'.repeat(MAX_SUBJECT_LENGTH)}`, where)).decision).toBe('deny');
+  });
+});
+
+// A copy of the evaluator whose matching thread takes `delayMs` to come up, so the cost of a slow
+// start is real rather than mocked. Loaded from a copy because the delay has to live in the thread.
+async function evaluatorWithSlowThread(delayMs: number, startupCapMs?: number) {
+  const scriptDir = sandbox({});
+  cpSync(join(repoRoot, 'skills', 'taste', 'scripts'), scriptDir, { recursive: true });
+  const thread = join(scriptDir, 'match.ts');
+  writeFileSync(thread, `await Bun.sleep(${delayMs});\n${readFileSync(thread, 'utf-8')}`);
+  if (startupCapMs !== undefined) {
+    const police = join(scriptDir, 'police.ts');
+    writeFileSync(
+      police,
+      readFileSync(police, 'utf-8').replace(
+        `MATCH_STARTUP_MS = ${MATCH_STARTUP_MS}`,
+        `MATCH_STARTUP_MS = ${startupCapMs}`,
+      ),
+    );
+  }
+  return await import(join(scriptDir, 'police.ts')) as { evaluateCommand: typeof evaluateCommand };
+}
+
+describe('starting the matching thread is not matching', () => {
+  const askFor = (where: { cwd: string; home: string }) => ({
+    command: TAG_MINOR,
+    cwd: where.cwd,
+    home: where.home,
+    env: {},
+  });
+
+  test('the startup cap is far more generous than the match deadline', () => {
+    expect(MATCH_STARTUP_MS).toBeGreaterThanOrEqual(MATCH_DEADLINE_MS * 10);
+  });
+
+  test('a thread that takes longer than the match deadline to start still enforces', async () => {
+    const slow = await evaluatorWithSlowThread(MATCH_DEADLINE_MS * 3);
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    const verdict = await slow.evaluateCommand(askFor(where));
+
+    expect(verdict.decision).toBe('deny');
+    expect(verdict.reason).toContain('release-tier');
+  });
+
+  test('a thread that never comes up in time is an UNCHECKED allow naming the cap, not a hang', async () => {
+    const stuck = await evaluatorWithSlowThread(3000, 150);
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    const started = performance.now();
+    const verdict = await stuck.evaluateCommand(askFor(where));
+
+    expect(performance.now() - started).toBeLessThan(2500);
+    expect(verdict.decision).toBe('allow');
+    const notices = verdict.notices.join('\n');
+    expect(notices).toContain('UNCHECKED: taste release-tier was not applied');
+    expect(notices).toContain('did not start within 150ms');
+    expect(notices).toContain('The command was allowed');
+  });
+
+  test('the next command gets a fresh thread after one that did not start', async () => {
+    const flaky = await evaluatorWithSlowThread(0);
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    expect((await flaky.evaluateCommand(askFor(where))).decision).toBe('deny');
+    expect((await flaky.evaluateCommand(askFor(where))).decision).toBe('deny');
   });
 });
 
