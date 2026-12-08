@@ -273,6 +273,36 @@ describe('wait-police clears a foreground subagent that has returned', () => {
   });
 });
 
+// SendMessage to a returned agent resumes it in the background, addressed by its
+// raw agentId; its task-notification later carries that same id as task-id.
+describe('wait-police clears an agent resumed with SendMessage once it notifies', () => {
+  const id = 'a63a78c9274d29197';
+
+  test('a resumed agent whose task notification arrived is not live', () => {
+    expect(run([...spawnForegroundAgent('reply alpha', id), sendMessage(id), bgDone(id)])).toBe('');
+  });
+
+  test('a resumed agent with no notification yet still blocks', () => {
+    const out = run([...spawnForegroundAgent('reply alpha', id), sendMessage(id)]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain(id);
+  });
+
+  test('a notification for one resumed agent does not clear another', () => {
+    const other = 'a714fcbd651aca0a2';
+    const out = run([
+      ...spawnForegroundAgent('reply alpha', id),
+      ...spawnForegroundAgent('reply gamma', other),
+      sendMessage(id),
+      sendMessage(other),
+      bgDone(id),
+    ]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain(other);
+    expect(reason(out)).not.toContain(id);
+  });
+});
+
 describe('wait-police finds notifications relayed inside a tool_result', () => {
   test('an idle notification relayed as a tool_result string clears the subagent', () => {
     const out = run([
