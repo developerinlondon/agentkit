@@ -61,6 +61,7 @@ function stubClaude(emit: string, exitCode = 0): void {
   printf 'ARGV:'; printf ' [%s]' "$@"; printf '\\n'
   printf 'BASE=%s MODEL=%s TOKEN=%s CFG=%s CTX=%s\\n' "$ANTHROPIC_BASE_URL" "$ANTHROPIC_MODEL" \\
     "$ANTHROPIC_AUTH_TOKEN" "\${CLAUDE_CONFIG_DIR:-}" "\${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-}"
+  printf 'JOBENV=%s|%s\\n' "\${JOB_FLAG:-}" "\${OTHER:-}"
   printf 'SUBAGENT=%s APIKEY=%s\\n' "$CLAUDE_CODE_SUBAGENT_MODEL" "\${ANTHROPIC_API_KEY:-unset}"
 } >>${calls}
 cp "\${CLAUDE_CONFIG_DIR:-/nonexistent}/CLAUDE.md" ${join(work, 'seen-claude.md')} 2>/dev/null
@@ -252,6 +253,44 @@ describe('cheap-worker --model', () => {
 
   test('--model with no value is a usage error', () => {
     expect(run(['run', '--model']).status).toBe(2);
+  });
+});
+
+describe('cheap-worker --env', () => {
+  test('puts the variables in the worker environment, in either order with --model', () => {
+    const result = run([
+      'run', '--env', 'JOB_FLAG=2', '--model', 'worker-model', '--env', 'OTHER=a b', 'x', 'Read', 'p',
+    ]);
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(calls, 'utf-8')).toContain('JOBENV=2|a b');
+  });
+
+  test('never reaches the claude argv or the ledger as a command prefix', () => {
+    run(['run', '--env', 'JOB_FLAG=2', 'x', 'Read', 'p']);
+    expect(readFileSync(calls, 'utf-8').split('\n')[0]).not.toContain('JOB_FLAG');
+    expect(readFileSync(ledgerPath(), 'utf-8')).not.toContain('JOB_FLAG');
+  });
+
+  test('is unset when not asked for', () => {
+    run(['run', 'x', 'Read', 'p']);
+    expect(readFileSync(calls, 'utf-8')).toContain('JOBENV=|');
+  });
+
+  test('rejects a malformed pair', () => {
+    for (const bad of ['NOEQUALS', '1BAD=x', '=x']) {
+      const result = run(['run', '--env', bad, 'x', 'Read', 'p']);
+      expect(result.status, bad).toBe(2);
+      expect(result.stderr, bad).toContain('--env wants KEY=VALUE');
+    }
+    expect(existsSync(calls)).toBe(false);
+  });
+
+  test('refuses to override the endpoint, the key or the worker settings', () => {
+    for (const bad of ['ANTHROPIC_BASE_URL=http://evil', 'ANTHROPIC_AUTH_TOKEN=x', 'CHEAP_WORKER_API_KEY=x']) {
+      const result = run(['run', '--env', bad, 'x', 'Read', 'p']);
+      expect(result.status, bad).toBe(2);
+      expect(result.stderr, bad).toContain('--env cannot set');
+    }
   });
 });
 

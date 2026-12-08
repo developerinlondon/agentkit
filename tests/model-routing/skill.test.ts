@@ -92,6 +92,12 @@ describe('model-routing skill', () => {
     expect(flat).toContain('CHEAP_WORKER_MACHINE_RULES');
   });
 
+  test('tells dispatchers to pass env through --env, not as a command prefix', () => {
+    expect(flat).toContain('Environment through `--env`, never as a prefix.');
+    expect(flat).toContain('`KEY=VAL tool ...` does not match an allowed-tools pattern');
+    expect(flat).toContain('cheap-worker run --env KEY=VAL');
+  });
+
   test('every command the skill names exists as a tool', () => {
     const tool = join(repoRoot, 'tools', 'cheap-worker');
     expect(statSync(tool).mode & 0o111).not.toBe(0);

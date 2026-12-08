@@ -133,13 +133,17 @@ A worker has none of your context. Write the brief so that it could be handed to
 - **Allowed tools, listed explicitly**, narrowest that works: `Bash(git:*),Read,Edit`, not a blanket.
 - **One command per Bash call.** No `&&` or `;` chains. Permission modes that deny unlisted
   commands deny chains too.
+- **Environment through `--env`, never as a prefix.** A command written `KEY=VAL tool ...` does not
+  match an allowed-tools pattern such as `Bash(tool:*)`, so the worker is blocked. Pass what the job
+  needs in the worker's environment: `cheap-worker run --env KEY=VAL ...`, repeatable. It cannot set
+  `ANTHROPIC_*` or `CHEAP_WORKER_*`.
 - **Stop conditions**: on any block, stop and report; never retry a variant to get around a hook.
 - **What not to do**: no merge to protected branches, no force push, no amend, no file outside scope.
 
 Run it with `cheap-worker`:
 
 ```bash
-cheap-worker run merge-main 'Bash(git:*),Read' "$(cat brief.md)"
+cheap-worker run --env MY_LIMIT=2 merge-main 'Bash(git:*),Read' "$(cat brief.md)"
 ```
 
 ## Set up the worker tier

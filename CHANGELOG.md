@@ -24,7 +24,9 @@ pin the diagrams module.
   model per job and prices it from a per-model table; a model with no price is ledgered as
   unpriced and left out of the savings totals, never counted as free. Every launch refreshes a
   managed block in the worker's `CLAUDE.md` with machine rules and `@`-imports of every agentkit
-  rules file, so a cheap worker follows the same rules as the main agent.
+  rules file, so a cheap worker follows the same rules as the main agent. `run --env KEY=VALUE`
+  passes variables through the worker's environment, since an env-prefixed command never matches
+  an allowed-tools pattern.
 
 ## v0.9.6 — 2026-12-06
 

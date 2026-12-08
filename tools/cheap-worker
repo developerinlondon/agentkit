@@ -20,7 +20,7 @@ die() {
 usage() {
 	printf '%s\n' \
 		'usage: cheap-worker claude [ARGS...]' \
-		'       cheap-worker run [--model ID] LABEL ALLOWED_TOOLS PROMPT' \
+		'       cheap-worker run [--model ID] [--env KEY=VALUE]... LABEL ALLOWED_TOOLS PROMPT' \
 		'       cheap-worker init [--force]' \
 		'       cheap-worker savings [LEDGER]' \
 		'' \
@@ -242,12 +242,21 @@ LEDGER_FILTER='
      result: ((.result // "") | .[0:300])}'
 
 cmd_run() {
-	local model="${CHEAP_WORKER_MODEL:-}"
-	if [[ "${1:-}" == --model ]]; then
+	local model="${CHEAP_WORKER_MODEL:-}" job_env=() pair
+	while [[ "${1:-}" == --model || "${1:-}" == --env ]]; do
 		[[ $# -ge 2 && -n "$2" ]] || usage
-		model="$2"
+		if [[ "$1" == --model ]]; then
+			model="$2"
+		else
+			pair="$2"
+			[[ "$pair" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "--env wants KEY=VALUE, got '$pair'"
+			case "$pair" in
+			ANTHROPIC_* | CHEAP_WORKER_*) die "--env cannot set ${pair%%=*}: it would redirect the worker or its key" ;;
+			esac
+			job_env+=("$pair")
+		fi
 		shift 2
-	fi
+	done
 	[[ $# -eq 3 ]] || usage
 	local label="$1" tools="$2" prompt="$3" out rc price p
 	validate_env_prices
@@ -260,7 +269,7 @@ cmd_run() {
 	[[ "$p" != null ]] || printf 'cheap-worker: no price for model %s; the ledger will mark this job unpriced\n' "$model" >&2
 	mkdir -p "$STATE_DIR"
 	out=$(mktemp "$STATE_DIR/run.XXXXXX.json")
-	CHEAP_WORKER_MODEL="$model" "$0" claude --permission-mode dontAsk --allowedTools "$tools" -p "$prompt
+	env CHEAP_WORKER_MODEL="$model" ${job_env[@]+"${job_env[@]}"} "$0" claude --permission-mode dontAsk --allowedTools "$tools" -p "$prompt
 
 Run one command per Bash call (no && or ; chains). If a hook or guard blocks an action, stop and report the block; never retry a variant to get around it." \
 		--output-format json >"$out" 2>"$out.err"
