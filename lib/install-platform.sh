@@ -44,6 +44,15 @@ artifact_supports_platform() {
 	return 1
 }
 
+# The kit a tool belongs to, or nothing for a core tool.
+tool_kit() {
+	case "$1" in
+	review-gate | review-profile) printf 'adversarial-review' ;;
+	cheap-worker) printf 'routing' ;;
+	esac
+	return 0
+}
+
 install_tools() {
 	local tools_dir="$1"
 	mkdir -p "$tools_dir"
@@ -53,20 +62,18 @@ install_tools() {
 		local name
 		name="$(basename "$tool_file")"
 		# Callers without kit selection (tests sourcing this lib directly)
-		# get the default: review excluded.
-		case "$name" in
-		review-gate | review-profile)
-			if ! declare -F kit_selected >/dev/null || ! kit_selected adversarial-review; then
-				if [[ -e "$tools_dir/$name" || -L "$tools_dir/$name" ]]; then
-					rm -f "$tools_dir/$name"
-					echo "[tools] Removing (adversarial-review kit not selected): $name"
-				else
-					echo "[tools] Skipping (adversarial-review kit — add --with adversarial-review): $name"
-				fi
-				continue
+		# get the default: kit tools excluded.
+		local owning_kit
+		owning_kit="$(tool_kit "$name")"
+		if [[ -n "$owning_kit" ]] && { ! declare -F kit_selected >/dev/null || ! kit_selected "$owning_kit"; }; then
+			if [[ -e "$tools_dir/$name" || -L "$tools_dir/$name" ]]; then
+				rm -f "$tools_dir/$name"
+				echo "[tools] Removing ($owning_kit kit not selected): $name"
+			else
+				echo "[tools] Skipping ($owning_kit kit — add --with $owning_kit): $name"
 			fi
-			;;
-		esac
+			continue
+		fi
 		# shellcheck disable=SC2153 # PLATFORM comes from the sourcing installer, not the local `platform`.
 		if ! artifact_supports_platform "$tool_file" "$PLATFORM"; then
 			if [[ -e "$tools_dir/$name" || -L "$tools_dir/$name" ]]; then
@@ -98,19 +105,16 @@ install_tools() {
 
 reconcile_tool_links() {
 	local tools_dir="$1"
-	local tool_file name
+	local tool_file name owning_kit
 	for tool_file in "$REPO_DIR"/tools/*; do
 		[[ -f "$tool_file" ]] || continue
 		name="$(basename "$tool_file")"
 		if artifact_supports_platform "$tool_file" "$PLATFORM"; then
-			case "$name" in
-			review-gate | review-profile)
-				if declare -F kit_selected >/dev/null && kit_selected adversarial-review; then
-					continue
-				fi
-				;;
-			*) continue ;;
-			esac
+			owning_kit="$(tool_kit "$name")"
+			[[ -n "$owning_kit" ]] || continue
+			if declare -F kit_selected >/dev/null && kit_selected "$owning_kit"; then
+				continue
+			fi
 		fi
 		[[ -e "$tools_dir/$name" || -L "$tools_dir/$name" ]] && rm -f "$tools_dir/$name"
 	done

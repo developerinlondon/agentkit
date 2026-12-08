@@ -251,6 +251,37 @@ describe('skill kit selection', () => {
     expect(skillsInKit(manifest, repoRoot, 'core')).not.toContain('content-creator');
   });
 
+  test('the routing kit and its tool stay out of a default install and land with --with', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
+    const pathTool = join(home, '.local', 'bin', 'cheap-worker');
+
+    try {
+      expect(install(home).status).toBe(0);
+      expect(existsSync(canonSkill(home, 'model-routing')), 'skill withheld by default').toBe(false);
+      expect(existsSync(pathTool), 'tool withheld by default').toBe(false);
+
+      expect(install(home, ['--with', 'routing']).status).toBe(0);
+      expect(existsSync(join(canonSkill(home, 'model-routing'), 'SKILL.md'))).toBe(true);
+      expect(existsSync(pathTool), 'tool installed with the kit').toBe(true);
+
+      const without = install(home, ['--without', 'routing']);
+      expect(without.status, without.stderr).toBe(0);
+      expect(existsSync(canonSkill(home, 'model-routing')), 'skill removed with the kit').toBe(false);
+      expect(existsSync(pathTool), 'tool removed with the kit').toBe(false);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs * 3);
+
+  test('model-routing is recorded in the routing kit, not in core', () => {
+    const manifest = readSkillKits(repoRoot);
+    const routing = manifest.kits.find((kit) => kit.id === 'routing');
+
+    expect(routing, 'routing kit declared').toBeDefined();
+    expect(skillsInKit(manifest, repoRoot, 'routing')).toEqual(['model-routing']);
+    expect(skillsInKit(manifest, repoRoot, 'core')).not.toContain('model-routing');
+  });
+
   test('a literal --with installs an explicit kit; deselecting it removes the skills', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
 
