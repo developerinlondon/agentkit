@@ -146,6 +146,24 @@
       ]
     },
     {
+      "name": "selfmatch",
+      "mechanisms": [
+        "hook"
+      ],
+      "claudePlugins": [
+        "agentkit"
+      ]
+    },
+    {
+      "name": "session",
+      "mechanisms": [
+        "hook"
+      ],
+      "claudePlugins": [
+        "agentkit"
+      ]
+    },
+    {
       "name": "taste",
       "mechanisms": [
         "hook",
@@ -284,6 +302,20 @@
       "matcher": "Bash",
       "timeout": 60,
       "failClosedBudget": 45
+    },
+    {
+      "unit": "selfmatch",
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "timeout": 10,
+      "failClosedBudget": null
+    },
+    {
+      "unit": "session",
+      "event": "UserPromptSubmit",
+      "matcher": "",
+      "timeout": 5,
+      "failClosedBudget": null
     },
     {
       "unit": "taste",
@@ -704,7 +736,7 @@
     "resource-police.rules"
   ],
   "counts": {
-    "units": 18,
+    "units": 20,
     "skills": 31,
     "coreSkills": 20,
     "kits": 9,
@@ -713,6 +745,6 @@
     "instructions": 7,
     "plugins": 9,
     "codexPolicies": 6,
-    "wiring": 18
+    "wiring": 20
   }
 }
