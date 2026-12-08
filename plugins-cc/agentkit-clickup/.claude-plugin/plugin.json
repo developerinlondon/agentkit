@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin.json",
   "name": "agentkit-clickup",
   "version": "0.3.1",
-  "description": "ClickUp task and sprint lifecycle for teams that track work in ClickUp",
+  "description": "DEPRECATED, replaced by the neutron kit: ClickUp task and sprint lifecycle for teams that still track work in ClickUp",
   "author": {
     "name": "developerinlondon",
     "url": "https://github.com/developerinlondon"

@@ -41,6 +41,7 @@ export const TEST_SLICES = {
     'tests/hook-supervisor.test.ts',
     'tests/hooks-unbound-vars.test.ts',
     'tests/hooks/branch-wip-cap.test.ts',
+    'tests/hooks/dispatch-police.test.ts',
     'tests/hooks/editor-police.test.ts',
     'tests/hooks/issue-police.test.ts',
     'tests/hooks/pipefail-early-exit.test.ts',

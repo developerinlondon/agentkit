@@ -44,7 +44,13 @@
     {
       "name": "agentkit-clickup",
       "source": "./plugins-cc/agentkit-clickup",
-      "description": "ClickUp task and sprint lifecycle for teams that track work in ClickUp",
+      "description": "DEPRECATED, replaced by the neutron kit: ClickUp task and sprint lifecycle for teams that still track work in ClickUp",
+      "version": "0.3.1"
+    },
+    {
+      "name": "agentkit-neutron",
+      "source": "./plugins-cc/agentkit-neutron",
+      "description": "Neutron work-item lifecycle: every piece of work and every agent dispatch runs against an item with an estimate",
       "version": "0.3.1"
     },
     {

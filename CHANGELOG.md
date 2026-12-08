@@ -11,6 +11,23 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
+  estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an
+  item (`NC-135`, `#12`, `owner/repo#12`) and carry an `Estimate: $X` or `Budget: about $X` line.
+  It warns by default, telling the agent to create or name the item and log `work_estimate` first;
+  `mode: refuse`, or a `refuse_from` date that has arrived, makes it a refusal. No refusal date ships:
+  the example config sets `mode: warn`. It ships in the opt-in `neutron` kit and acts only where a
+  Neutron project is named. Fails open, including on an invalid `ref_pattern`. Off with
+  `AGENTKIT_SKIP_HOOKS=dispatch-police`, `enabled: false` under `dispatch-police:`, or
+  `git config agentkit.dispatchpolice.enabled false`. New `agentkit_hook_string` helper in
+  `hooks/claude/lib/hook-switches.sh` reads free-text config values.
+- feat(skills): **`neutron-work-lifecycle`**, in a new opt-in `neutron` kit (`--with neutron`):
+  work runs against a Neutron item through the `work_*` tools, the estimate is written before
+  dispatch, runs are logged, items close with a verification note. Inert unless
+  `agentkit.neutron.project` or the global config names a project.
+- chore(skills): **`clickup-task-lifecycle` is deprecated** in favour of `neutron-work-lifecycle`.
+  It stays in the opt-in `clickup` kit (it was never in core) until ClickUp is cancelled.
+
 - feat(hooks): **`selfmatch-police` refuses a `pgrep -f` or `pkill -f` that matches its own
   shell.** The Bash tool runs a command as `bash -c '<command text>'`, so that shell's command line
   carries the pattern and a full-command-line match always finds it. Three
