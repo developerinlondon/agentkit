@@ -60,6 +60,12 @@
       "version": "0.3.1"
     },
     {
+      "name": "agentkit-routing",
+      "source": "./plugins-cc/agentkit-routing",
+      "description": "Model routing: send mechanical work to a cheaper worker model behind quality gates, with a cost ledger; the worker's endpoint is a third party",
+      "version": "0.3.1"
+    },
+    {
       "name": "agentkit-adversarial-review",
       "source": "./plugins-cc/agentkit-adversarial-review",
       "description": "Adversarial review: independent refutation lane + evidence records + hard merge gate (explicit opt-in)",

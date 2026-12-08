@@ -1,0 +1,436 @@
+#!/usr/bin/env bash
+# cheap-worker — run Claude Code against a cheaper Anthropic-compatible model, and keep a cost ledger.
+#   cheap-worker claude [ARGS...]                            claude on the worker endpoint
+#   cheap-worker run [--model ID] [--env K=V]... LABEL TOOLS PROMPT   one headless job, one ledger line
+#   cheap-worker savings [LEDGER]                            sum the ledger against the reference tier
+#   cheap-worker init [--force]                              write the worker's CLAUDE.md, print its path
+#   cheap-worker prune [DAYS]                                delete run output older than DAYS (default 14)
+# Exit: 0 ok, 1 runtime failure, 2 bad usage or missing configuration.
+set -uo pipefail
+
+CONFIG_KEYS=(
+	BASE_URL MODEL API_KEY KEY_CMD PRICE_IN PRICE_CACHE PRICE_CACHE_WRITE PRICE_OUT
+	REF_PRICE_IN REF_PRICE_CACHE REF_PRICE_CACHE_WRITE REF_PRICE_OUT REF_LABEL
+	STATE_DIR CONFIG_DIR MCP_CONFIG MAX_CONTEXT FULL CLAUDE_BIN PRICES_FILE RULES_DIR
+	MACHINE_RULES ALLOW_NO_HOOKS
+)
+NUMBER='^[0-9]+(\.[0-9]+)?$'
+JOB_ENV=()
+
+die() {
+	printf 'cheap-worker: %s\n' "$1" >&2
+	exit "${2:-2}"
+}
+
+usage() {
+	printf '%s\n' \
+		'usage: cheap-worker claude [ARGS...]' \
+		'       cheap-worker run [--model ID] [--env KEY=VALUE]... LABEL ALLOWED_TOOLS PROMPT' \
+		'       cheap-worker savings [LEDGER]' \
+		'       cheap-worker init [--force]' \
+		'       cheap-worker prune [DAYS]' \
+		'' \
+		'Configuration comes from CHEAP_WORKER_* environment variables, or KEY=VALUE lines in' \
+		'the file named by CHEAP_WORKER_CONFIG (default ~/.config/agentkit/cheap-worker.env).' \
+		'The environment wins. Keys, without the CHEAP_WORKER_ prefix in the file:' \
+		'' \
+		'  BASE_URL      Anthropic-compatible endpoint (required)' \
+		'  MODEL         default model id served there (required)' \
+		'  API_KEY       the key; or KEY_CMD, a command that prints it (one of the two is required)' \
+		'  PRICE_IN, PRICE_CACHE, PRICE_CACHE_WRITE, PRICE_OUT' \
+		'                USD per million tokens for MODEL; set all four or none' \
+		'  PRICES_FILE   one line per model: ID IN CACHE CACHE_WRITE OUT' \
+		'                (default ~/.config/agentkit/cheap-worker-prices.txt). A model with no' \
+		'                price, or a job with no usage data, is ledgered as unpriced, never free.' \
+		'  REF_PRICE_IN, REF_PRICE_CACHE, REF_PRICE_CACHE_WRITE, REF_PRICE_OUT' \
+		'                the tier the job would otherwise have used; defaults 2 / 0.10 / 2.50 / 10,' \
+		'                Claude Sonnet 5.5 list prices: set them to yours' \
+		'  REF_LABEL     name of that tier, shown in the ledger and savings (default claude-sonnet-5.5)' \
+		'  STATE_DIR     ledger and run output (default ~/.local/state/cheap-worker)' \
+		'  CONFIG_DIR    slim Claude config dir (default ~/.config/agentkit/cheap-worker/claude)' \
+		'  RULES_DIR     house rules imported into the worker CLAUDE.md (default ~/.agentkit/rules)' \
+		'  MACHINE_RULES file whose text replaces the built-in machine-rules section' \
+		'  ALLOW_NO_HOOKS  1: let run start although the config dir has no PreToolUse hooks' \
+		'  MCP_CONFIG    MCP config JSON or file for the worker (default: none)' \
+		'  MAX_CONTEXT   CLAUDE_CODE_MAX_CONTEXT_TOKENS for the worker' \
+		'  FULL          non-empty: use your normal Claude config instead of the slim dir' \
+		'  CLAUDE_BIN    the claude executable (default claude)' >&2
+	exit "${1:-2}"
+}
+
+# The config file is parsed, never sourced: only known keys, no expansion, no code. A line that is
+# not KEY=VALUE is reported by number, never echoed, since a malformed line may be the secret.
+load_config() {
+	local file="${CHEAP_WORKER_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/cheap-worker.env}"
+	local line key value var n=0 first last
+	if [[ -f "$file" ]]; then
+		while IFS= read -r line || [[ -n "$line" ]]; do
+			n=$((n + 1))
+			line="${line%$'\r'}"
+			[[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+			[[ "$line" == *=* ]] || die "$file line $n: expected KEY=VALUE"
+			key="${line%%=*}"
+			value="${line#*=}"
+			key="${key//[[:space:]]/}"
+			key="${key#CHEAP_WORKER_}"
+			if [[ ${#value} -ge 2 ]]; then
+				first="${value:0:1}"
+				last="${value: -1}"
+				if [[ "$first" == "$last" && ( "$first" == '"' || "$first" == "'" ) ]]; then
+					value="${value:1:${#value}-2}"
+				fi
+			fi
+			case " ${CONFIG_KEYS[*]} " in
+			*" $key "*)
+				var="CHEAP_WORKER_$key"
+				[[ -n "${!var:-}" ]] || printf -v "$var" '%s' "$value"
+				;;
+			*) die "$file line $n: unknown key '$key'" ;;
+			esac
+		done <"$file"
+	fi
+	: "${CHEAP_WORKER_REF_PRICE_IN:=2}" "${CHEAP_WORKER_REF_PRICE_CACHE:=0.10}"
+	: "${CHEAP_WORKER_REF_PRICE_CACHE_WRITE:=2.50}" "${CHEAP_WORKER_REF_PRICE_OUT:=10}"
+	: "${CHEAP_WORKER_REF_LABEL:=claude-sonnet-5.5}"
+	STATE_DIR="${CHEAP_WORKER_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/cheap-worker}"
+	CLAUDE_BIN="${CHEAP_WORKER_CLAUDE_BIN:-claude}"
+}
+
+# Prints the key. Called once per command: a key command is never run a second time.
+resolve_key() {
+	local key
+	if [[ -n "${CHEAP_WORKER_API_KEY:-}" ]]; then
+		printf '%s' "$CHEAP_WORKER_API_KEY"
+		return 0
+	fi
+	[[ -n "${CHEAP_WORKER_KEY_CMD:-}" ]] ||
+		die 'no API key: set CHEAP_WORKER_API_KEY, or CHEAP_WORKER_KEY_CMD to a command that prints it'
+	key=$(bash -c "$CHEAP_WORKER_KEY_CMD" 2>/dev/null) || die 'CHEAP_WORKER_KEY_CMD failed' 1
+	[[ -n "$key" && "$key" != null ]] || die 'CHEAP_WORKER_KEY_CMD printed no key' 1
+	printf '%s' "$key"
+}
+
+worker_config_dir() {
+	printf '%s' "${CHEAP_WORKER_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/cheap-worker/claude}"
+}
+
+MARK_START='<!-- cheap-worker:start (managed: regenerated on every launch) -->'
+MARK_END='<!-- cheap-worker:end -->'
+
+# shellcheck disable=SC2016
+DEFAULT_MACHINE_RULES='## Machine rules
+
+- **Identity.** Commit with the identity the repository already has configured, signed if the
+  repository requires signing. Never override it with `-c`, and add no AI-attribution trailers.
+- **Git workflow.** Never commit to the default branch. Work on a `fix/`, `feat/`, `chore/` or
+  `docs/` branch in a worktree, because other agents share the clones. Never amend, rebase or
+  force-push; update a branch by merging the base into it.
+- **Secrets.** Use only the credentials your brief names. Never print a secret or put one in argv,
+  a file, an issue or a merge request.
+- **Heavy work.** Run builds, tests, installs and linters through the host'"'"'s resource wrapper
+  (`bounded-run`) when one is installed. If it refuses, wait and retry; never bypass it.
+- **Production.** No deploys, applies, restarts or live-infrastructure changes unless the brief
+  explicitly says so.
+- **Tests.** Never weaken an assertion to make a test pass. If a test'"'"'s expectation changes, the
+  report must say why the old expectation was wrong.
+- **Report back:** what changed, commit shas, check results, and anything you skipped and why.'
+
+managed_block() {
+	local rules_dir="${CHEAP_WORKER_RULES_DIR:-${AGENTKIT_HOME:-$HOME/.agentkit}/rules}" f
+	printf '%s\n' "$MARK_START" '# Cheap-tier worker' '' \
+		'You get fully specified jobs. If a job needs judgment the brief does not settle, stop and' \
+		'report; do not guess. You are held to the same rules as the main agent, no fewer.' '' \
+		'Safety hooks run on every Bash and Edit/Write call and are authoritative. When one blocks a' \
+		'command, fix the command; never route around the hook. The repository'"'"'s own AGENTS.md and' \
+		'CLAUDE.md also apply: read them before changing anything.' ''
+	if [[ -n "${CHEAP_WORKER_MACHINE_RULES:-}" ]]; then
+		cat "$CHEAP_WORKER_MACHINE_RULES" || return 1
+	else
+		printf '%s\n' "$DEFAULT_MACHINE_RULES"
+	fi
+	printf '\n'
+	if [[ -d "$rules_dir" ]]; then
+		for f in "$rules_dir"/*.md; do
+			[[ -e "$f" ]] || continue
+			printf '@%s\n' "$f"
+		done
+	fi
+	printf '%s\n' "$MARK_END"
+}
+
+# Creates CLAUDE.md, or refreshes its managed block in place. A file with no markers is the
+# owner's own and is left alone unless FORCE is non-empty; one marker without the other is an error.
+write_instructions() {
+	local file="$1" force="$2" block tmp first last has_start=0 has_end=0
+	[[ -z "${CHEAP_WORKER_MACHINE_RULES:-}" || -r "$CHEAP_WORKER_MACHINE_RULES" ]] ||
+		die "CHEAP_WORKER_MACHINE_RULES is not a readable file: $CHEAP_WORKER_MACHINE_RULES"
+	block=$(managed_block) || die 'could not build the worker instructions' 1
+	if [[ ! -e "$file" || -n "$force" ]]; then
+		printf '%s\n' "$block" >"$file"
+		return 0
+	fi
+	grep -qF "$MARK_START" "$file" && has_start=1
+	grep -qF "$MARK_END" "$file" && has_end=1
+	if [[ $has_start -eq 0 && $has_end -eq 0 ]]; then
+		printf 'cheap-worker: %s has no managed block, so the house rules are only what it says itself\n' "$file" >&2
+		return 0
+	fi
+	first=$(grep -nF "$MARK_START" "$file" | head -n 1 | cut -d: -f1)
+	last=$(grep -nF "$MARK_END" "$file" | head -n 1 | cut -d: -f1)
+	[[ -n "$first" && -n "$last" && "$last" -gt "$first" ]] ||
+		die "$file has only one of the cheap-worker start and end markers, or them out of order; fix it or run: cheap-worker init --force" 1
+	tmp=$(mktemp "$file.XXXXXX") || return 1
+	{
+		head -n $((first - 1)) "$file"
+		printf '%s\n' "$block"
+		tail -n +$((last + 1)) "$file"
+	} >"$tmp" || {
+		rm -f "$tmp"
+		return 1
+	}
+	# Rewrite in place so the file keeps its mode and owner.
+	cat "$tmp" >"$file" || {
+		rm -f "$tmp"
+		return 1
+	}
+	rm -f "$tmp"
+}
+
+cmd_init() {
+	local force="" dir
+	case "${1:-}" in
+	"") ;;
+	--force) force=1 ;;
+	*) usage ;;
+	esac
+	[[ $# -le 1 ]] || usage
+	dir=$(worker_config_dir)
+	mkdir -p "$dir"
+	write_instructions "$dir/CLAUDE.md" "$force" || exit $?
+	printf '%s\n' "$dir/CLAUDE.md"
+}
+
+# Prints "IN CACHE CACHE_WRITE OUT" for a model, or nothing when the model has no price.
+price_for() {
+	local model="$1" file id in cache cwrite out v
+	if [[ "$model" == "${CHEAP_WORKER_MODEL:-}" && -n "${CHEAP_WORKER_PRICE_IN:-}" ]]; then
+		printf '%s %s %s %s' "$CHEAP_WORKER_PRICE_IN" "$CHEAP_WORKER_PRICE_CACHE" \
+			"$CHEAP_WORKER_PRICE_CACHE_WRITE" "$CHEAP_WORKER_PRICE_OUT"
+		return 0
+	fi
+	file="${CHEAP_WORKER_PRICES_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/cheap-worker-prices.txt}"
+	[[ -f "$file" ]] || return 0
+	while read -r id in cache cwrite out _; do
+		[[ -n "$id" && "$id" != \#* && "$id" == "$model" ]] || continue
+		for v in "$in" "$cache" "$cwrite" "$out"; do
+			[[ "$v" =~ $NUMBER ]] || die "$file: price for $model must be four numbers (IN CACHE CACHE_WRITE OUT), got '$v'"
+		done
+		printf '%s %s %s %s' "$in" "$cache" "$cwrite" "$out"
+		return 0
+	done <"$file"
+	return 0
+}
+
+validate_prices() {
+	local name var set=0
+	for name in PRICE_IN PRICE_CACHE PRICE_CACHE_WRITE PRICE_OUT; do
+		var="CHEAP_WORKER_$name"
+		[[ -z "${!var:-}" ]] || set=$((set + 1))
+		[[ -z "${!var:-}" || "${!var}" =~ $NUMBER ]] || die "$var must be a non-negative number, got '${!var}'"
+	done
+	[[ $set -eq 0 || $set -eq 4 ]] ||
+		die 'set all of CHEAP_WORKER_PRICE_IN, _CACHE, _CACHE_WRITE and _OUT, or none'
+	for name in REF_PRICE_IN REF_PRICE_CACHE REF_PRICE_CACHE_WRITE REF_PRICE_OUT; do
+		var="CHEAP_WORKER_$name"
+		[[ "${!var}" =~ $NUMBER ]] || die "$var must be a non-negative number, got '${!var}'"
+	done
+}
+
+# Variables a job may not set: they redirect the worker, its key or its traffic, change what it
+# trusts, or steer the shell, loader or runtime it runs in. Matched in upper case, so a lower-case
+# proxy variable is refused too.
+env_name_blocked() {
+	local name
+	name=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')
+	case "$name" in
+	ANTHROPIC_* | CHEAP_WORKER_* | CLAUDE_* | XDG_* | LD_* | DYLD_* | NODE_* | BUN_*) return 0 ;;
+	HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | SSL_CERT_* | *_CA_*) return 0 ;;
+	BASH_ENV | ENV | PATH | HOME | IFS | PS4 | SHELLOPTS | BASHOPTS) return 0 ;;
+	esac
+	return 1
+}
+
+# Chooses the config dir, writes its CLAUDE.md, and in slim mode insists on guard hooks.
+prepare_worker_dir() {
+	local settings
+	if [[ -n "${CHEAP_WORKER_FULL:-}" ]]; then
+		WORKER_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+	else
+		WORKER_DIR=$(worker_config_dir)
+		mkdir -p "$WORKER_DIR"
+		write_instructions "$WORKER_DIR/CLAUDE.md" "" || exit $?
+	fi
+	[[ "${1:-}" == --require-hooks ]] || return 0
+	[[ "${CHEAP_WORKER_ALLOW_NO_HOOKS:-}" != 1 ]] || return 0
+	settings="$WORKER_DIR/settings.json"
+	jq -e '(.hooks.PreToolUse // []) | length > 0' "$settings" >/dev/null 2>&1 ||
+		die "$settings has no PreToolUse hooks. A worker runs unattended, so put the guards you rely on (git, secrets, production) there first. Guards that come only from plugins are not counted: if that is your setup, set CHEAP_WORKER_ALLOW_NO_HOOKS=1 and accept that nothing but the allowed tools and those plugins limit it."
+}
+
+# Exports the worker environment in this process, then execs claude. Used inside a subshell by
+# `run` and directly by `claude`, so the job's variables never reach the tool's own process.
+launch_worker() {
+	local key="$1" v pair
+	shift
+	unset CHEAP_WORKER_API_KEY CHEAP_WORKER_KEY_CMD
+	for v in "${!ANTHROPIC_@}" "${!CLAUDE_CODE_USE_@}"; do
+		unset "$v"
+	done
+	export ANTHROPIC_BASE_URL="$CHEAP_WORKER_BASE_URL"
+	export ANTHROPIC_AUTH_TOKEN="$key"
+	export ANTHROPIC_MODEL="$CHEAP_WORKER_MODEL"
+	export ANTHROPIC_DEFAULT_OPUS_MODEL="$CHEAP_WORKER_MODEL"
+	export ANTHROPIC_DEFAULT_SONNET_MODEL="$CHEAP_WORKER_MODEL"
+	export ANTHROPIC_DEFAULT_HAIKU_MODEL="$CHEAP_WORKER_MODEL"
+	export CLAUDE_CODE_SUBAGENT_MODEL="$CHEAP_WORKER_MODEL"
+	# Without this the worker's Bash subprocesses inherit ANTHROPIC_AUTH_TOKEN and can print it.
+	export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+	[[ -z "${CHEAP_WORKER_MAX_CONTEXT:-}" ]] || export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$CHEAP_WORKER_MAX_CONTEXT"
+	for pair in ${JOB_ENV[@]+"${JOB_ENV[@]}"}; do
+		export "${pair?}"
+	done
+	if [[ -n "${CHEAP_WORKER_FULL:-}" ]]; then
+		exec "$CLAUDE_BIN" "$@"
+	fi
+	export CLAUDE_CONFIG_DIR="$WORKER_DIR"
+	local mcp="${CHEAP_WORKER_MCP_CONFIG:-}"
+	[[ -n "$mcp" ]] || mcp='{"mcpServers":{}}'
+	exec "$CLAUDE_BIN" --strict-mcp-config --mcp-config "$mcp" "$@"
+}
+
+cmd_claude() {
+	local key
+	[[ -n "${CHEAP_WORKER_BASE_URL:-}" ]] || die 'CHEAP_WORKER_BASE_URL is not set'
+	[[ -n "${CHEAP_WORKER_MODEL:-}" ]] || die 'CHEAP_WORKER_MODEL is not set'
+	key=$(resolve_key) || exit $?
+	prepare_worker_dir
+	launch_worker "$key" "$@"
+}
+
+# shellcheck disable=SC2016
+LEDGER_FILTER='
+  def total(f): map(f // 0) | add // 0;
+  (.modelUsage // {} | to_entries | map(.value)) as $m
+  | (if ($m | length) > 0 then
+       {i: ($m | total(.inputTokens)), c: ($m | total(.cacheReadInputTokens)),
+        w: ($m | total(.cacheCreationInputTokens)), o: ($m | total(.outputTokens))}
+     elif (.usage | type) == "object" then
+       {i: (.usage.input_tokens // 0), c: (.usage.cache_read_input_tokens // 0),
+        w: (.usage.cache_creation_input_tokens // 0), o: (.usage.output_tokens // 0)}
+     else null end) as $u
+  | {ts: (now | todate), label: $label, model: $model, cwd: $cwd, rc: $rc,
+     turns: (.num_turns // 0), api_ms: (.duration_api_ms // 0), reference_tier: $tier,
+     in: ($u.i // 0), cache: ($u.c // 0), cache_write: ($u.w // 0), out: ($u.o // 0),
+     priced: ($p != null and $u != null), usage_missing: ($u == null),
+     worker_usd: (if $p == null or $u == null then null
+       else (($u.i * $p[0] + $u.c * $p[1] + $u.w * $p[2] + $u.o * $p[3]) / 1e6) end),
+     reference_usd: (if $u == null then null
+       else (($u.i * $r[0] + $u.c * $r[1] + $u.w * $r[2] + $u.o * $r[3]) / 1e6) end),
+     result: ((.result // "") | .[0:300])}'
+
+cmd_run() {
+	local model="${CHEAP_WORKER_MODEL:-}" pair name
+	while [[ "${1:-}" == --model || "${1:-}" == --env ]]; do
+		[[ $# -ge 2 && -n "$2" ]] || usage
+		if [[ "$1" == --model ]]; then
+			model="$2"
+		else
+			pair="$2"
+			[[ "$pair" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || die "--env wants KEY=VALUE, got '${pair%%=*}'"
+			name="${pair%%=*}"
+			env_name_blocked "$name" && die "--env cannot set $name: it would redirect the worker, its key or its shell"
+			JOB_ENV+=("$pair")
+		fi
+		shift 2
+	done
+	[[ $# -eq 3 ]] || usage
+	local label="$1" tools="$2" prompt="$3" out rc price p key line
+	command -v jq >/dev/null 2>&1 || die 'jq is required (the ledger is built with it) and was not found on PATH'
+	command -v "$CLAUDE_BIN" >/dev/null 2>&1 || die "$CLAUDE_BIN was not found on PATH; set CHEAP_WORKER_CLAUDE_BIN"
+	validate_prices
+	[[ -n "${CHEAP_WORKER_BASE_URL:-}" && -n "$model" ]] ||
+		die 'CHEAP_WORKER_BASE_URL and a model (CHEAP_WORKER_MODEL or --model) must be set'
+	key=$(resolve_key) || exit $?
+	prepare_worker_dir --require-hooks
+	price=$(price_for "$model") || exit $?
+	p=null
+	[[ -z "$price" ]] || p="[${price// /, }]"
+	[[ "$p" != null ]] || printf 'cheap-worker: no price for model %s; the ledger will mark this job unpriced\n' "$model" >&2
+	umask 077
+	mkdir -p "$STATE_DIR"
+	out=$(mktemp "$STATE_DIR/run.XXXXXX") || exit 1
+	mv "$out" "$out.json"
+	out="$out.json"
+	(
+		CHEAP_WORKER_MODEL="$model"
+		launch_worker "$key" --permission-mode dontAsk --allowedTools "$tools" -p "$prompt
+
+Run one command per Bash call (no && or ; chains). If a hook or guard blocks an action, stop and report the block; never retry a variant to get around it." \
+			--output-format json
+	) >"$out" 2>"$out.err"
+	rc=$?
+	if ! jq -e . "$out" >/dev/null 2>&1; then
+		printf 'cheap-worker: worker exited %s and produced no JSON result; see %s.err\n' "$rc" "$out" >&2
+		[[ "$rc" -ne 0 ]] || rc=1
+		exit "$rc"
+	fi
+	line=$(jq -c --arg label "$label" --arg model "$model" --arg cwd "$PWD" --argjson rc "$rc" \
+		--arg tier "$CHEAP_WORKER_REF_LABEL" --argjson p "$p" \
+		--argjson r "[$CHEAP_WORKER_REF_PRICE_IN, $CHEAP_WORKER_REF_PRICE_CACHE, $CHEAP_WORKER_REF_PRICE_CACHE_WRITE, $CHEAP_WORKER_REF_PRICE_OUT]" \
+		"$LEDGER_FILTER" "$out") || die "could not build the ledger line from $out" 1
+	printf '%s\n' "$line" >>"$STATE_DIR/ledger.jsonl" || die "could not append to $STATE_DIR/ledger.jsonl" 1
+	printf '%s\n' "$line"
+	exit "$rc"
+}
+
+# A failed job still cost money, so it is reported on its own and never offset against savings.
+cmd_savings() {
+	local ledger="${1:-$STATE_DIR/ledger.jsonl}"
+	[[ -s "$ledger" ]] || die "no ledger at $ledger: no worker job has run yet" 1
+	jq -s '
+		def total(f): map(f) | add // 0;
+		map(select(.worker_usd != null)) as $priced
+		| ($priced | map(select(.rc == 0))) as $ok
+		| ($priced | map(select(.rc != 0))) as $failed
+		| {jobs: length, ok: (map(select(.rc == 0)) | length),
+		   priced_jobs: ($priced | length), unpriced_jobs: (length - ($priced | length)),
+		   unpriced_models: (map(select(.worker_usd == null) | .model) | unique),
+		   reference_tiers: (map(.reference_tier // "unlabelled") | unique),
+		   worker_usd: ($priced | total(.worker_usd)),
+		   ok_worker_usd: ($ok | total(.worker_usd)),
+		   ok_reference_usd: ($ok | total(.reference_usd)),
+		   failed_worker_usd: ($failed | total(.worker_usd))}
+		| .saved_usd = (.ok_reference_usd - .ok_worker_usd)
+		| .net_saved_usd = (.saved_usd - .failed_worker_usd)' "$ledger"
+}
+
+cmd_prune() {
+	local days="${1:-14}"
+	[[ "$days" =~ ^[0-9]+$ && $# -le 1 ]] || usage
+	[[ -d "$STATE_DIR" ]] || die "no state directory at $STATE_DIR" 1
+	find "$STATE_DIR" -maxdepth 1 -type f -name 'run.*' -mtime "+$days" -print -delete
+}
+
+[[ $# -ge 1 ]] || usage
+load_config
+sub="$1"
+shift
+case "$sub" in
+claude) cmd_claude "$@" ;;
+run) cmd_run "$@" ;;
+savings) cmd_savings "$@" ;;
+init) cmd_init "$@" ;;
+prune) cmd_prune "$@" ;;
+-h | --help) usage 0 ;;
+*) usage ;;
+esac

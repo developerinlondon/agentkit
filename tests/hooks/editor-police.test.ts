@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -718,5 +718,27 @@ describe('wiki-editor: the tool behind the gate', () => {
     tool('clear', '--session', SESSION);
     expect(tool('get', '--session', SESSION).status).toBe(1);
     expect(runHook(WIKI_COMMIT)).toContain('EDITOR UNKNOWN');
+  });
+});
+
+describe('editor-police: a missing tokenizer lib fails closed', () => {
+  test('a commit is refused as unchecked, other commands pass', () => {
+    writeConfig(CONFIG);
+    const copy = mkdtempSync(join(root, 'nolib-'));
+    cpSync(join(repoRoot, 'hooks', 'claude', 'editor-police.sh'), join(copy, 'editor-police.sh'));
+    mkdirSync(join(copy, 'lib'));
+    cpSync(join(repoRoot, 'hooks', 'claude', 'lib', 'hook-input.sh'), join(copy, 'lib', 'hook-input.sh'));
+    const run = (command: string) =>
+      spawnSync('bash', [join(copy, 'editor-police.sh')], {
+        cwd: root,
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, session_id: SESSION, cwd: root }),
+        encoding: 'utf-8',
+        env: env(),
+      });
+    const commit = run(WIKI_COMMIT);
+    expect(commit.status).toBe(0);
+    expect(denied(commit.stdout)).toBe(true);
+    expect(commit.stdout).toContain('EDITOR GATE UNCHECKED');
+    expect(run('ls -la').stdout).toBe('');
   });
 });

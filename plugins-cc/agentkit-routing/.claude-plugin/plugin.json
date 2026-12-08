@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin.json",
+  "name": "agentkit-routing",
+  "version": "0.3.1",
+  "description": "Model routing: send mechanical work to a cheaper worker model behind quality gates, with a cost ledger; the worker's endpoint is a third party",
+  "author": {
+    "name": "developerinlondon",
+    "url": "https://github.com/developerinlondon"
+  },
+  "skills": "./skills/"
+}

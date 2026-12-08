@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -80,6 +80,23 @@ describe('wait-for exits on the predicate', () => {
     const result = run(['--cap', '20', '--every', '1', '--pr-checks', 'owner/repo', '437']);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('concluded (gh exit 1)');
+  });
+
+  test('pr-checks keeps waiting while gh reports no checks yet, then stops on a verdict', () => {
+    const counter = join(work, 'calls');
+    stub(
+      'gh',
+      `n=$(cat "${counter}" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "${counter}"; [ "$n" -ge 3 ] && { echo "1 failing check"; exit 1; }; echo "no checks reported on the 'x' branch" >&2; exit 1`,
+    );
+    const result = run(['--cap', '20', '--every', '1', '--pr-checks', 'owner/repo', '437']);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('concluded (gh exit 1)');
+    expect(readFileSync(counter, 'utf-8').trim()).toBe('3');
+  });
+
+  test('pr-checks that never registers a check reaches the cap', () => {
+    stub('gh', `echo "no checks reported on the 'x' branch" >&2; exit 1`);
+    expect(run(['--cap', '2', '--every', '1', '--pr-checks', 'owner/repo', '437']).status).toBe(3);
   });
 
   test('pr-checks that stays pending reaches the cap', () => {

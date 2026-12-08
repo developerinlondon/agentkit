@@ -196,7 +196,11 @@ for tool in review-gate review-profile; do
 	chmod +x "$REVIEW_PLUGIN_DIR/tools/$tool"
 	rm -f "$PLUGIN_DIR/tools/$tool"
 done
-echo "[sync] portable hook tools -> core (bounded-run) + review plugin (gate, profile)"
+ROUTING_PLUGIN_DIR="$REPO_DIR/plugins-cc/$(kit_plugin_id routing)"
+mkdir -p "$ROUTING_PLUGIN_DIR/tools"
+cp "$REPO_DIR/tools/cheap-worker" "$ROUTING_PLUGIN_DIR/tools/cheap-worker"
+chmod +x "$ROUTING_PLUGIN_DIR/tools/cheap-worker"
+echo "[sync] portable hook tools -> core (bounded-run) + review plugin (gate, profile) + routing plugin (cheap-worker)"
 
 # Fail loudly if the result is an invalid plugin (best-effort: needs claude CLI).
 if command -v claude &>/dev/null; then

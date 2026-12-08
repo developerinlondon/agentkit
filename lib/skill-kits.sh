@@ -14,7 +14,7 @@ explicit_kits() {
 }
 
 kit_explicit() {
-	explicit_kits | grep -Fxq "$1"
+	grep -Fxq -- "$1" < <(explicit_kits)
 }
 
 kit_description() {
@@ -24,7 +24,7 @@ kit_description() {
 }
 
 kit_declared() {
-	declared_kits | grep -Fxq "$1"
+	grep -Fxq -- "$1" < <(declared_kits)
 }
 
 skill_kit() {
