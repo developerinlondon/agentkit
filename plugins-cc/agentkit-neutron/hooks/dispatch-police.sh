@@ -66,7 +66,7 @@ default_ref() {
 	grep -qE -e '/(issues|pull|merge_requests)/[0-9]+' <<<"$TEXT" 2>/dev/null && return 0
 	while IFS= read -r m; do
 		m="${m#"${m%%[![:space:]]*}"}"
-		w="${m,,}"
+		w="$(printf "%s" "$m" | tr "[:upper:]" "[:lower:]")"
 		[[ "$w" =~ $NOT_A_NUMBERED ]] && continue
 		return 0
 	done < <(grep -oE -e '(^|[[:space:]])([A-Za-z]+[[:space:]]+)?#[1-9][0-9]{0,4}([^A-Za-z0-9]|$)' <<<"$TEXT" 2>/dev/null)

@@ -321,6 +321,10 @@ describe('shipped config and skill', () => {
     expect(skill).toContain('cost_project');
   });
 
+  test('the hook stays bash 3.2 safe: no case-modifying expansions, which macOS bash rejects and fails open on', () => {
+    expect(readFileSync(hook, 'utf-8')).not.toMatch(/\$\{[^}]*(,,|\^\^)/);
+  });
+
   test('the plugin copies of the skill and hook match the sources', () => {
     const pluginSkill = join(repoRoot, 'plugins-cc', 'agentkit-neutron', 'skills', 'neutron-work-lifecycle', 'SKILL.md');
     expect(readFileSync(pluginSkill, 'utf-8')).toBe(skill);
