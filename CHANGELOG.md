@@ -25,7 +25,12 @@ pin the diagrams module.
   the user and recommend `/compact` or a fresh session. `warn_mb` and `band_mb` under
   `session-police:` in config.yaml, or `AGENTKIT_SESSION_WARN_MB` / `AGENTKIT_SESSION_BAND_MB`.
   The size of the file keeps growing after `/compact`, so a compacted session still gets the next
-  band's warning.
+  band's warning. The warning leads with a fresh-session handoff, since `/compact` does not shrink
+  the file.
+- fix(hooks): **`review-police` no longer skips a real merge as not-a-merge under load.** Its token
+  checks piped `printf` into `grep -q` under `pipefail`; `grep -q` exits on the first match, the
+  writer got SIGPIPE, and `has pr && has merge` read false. Every hook now matches with a
+  here-string, and a test refuses any `printf|echo ... | grep -q` pipe in `hooks/claude/`.
 - fix(install): **the settings merge keeps other tools' `UserPromptSubmit` hooks.** It already
   appended to `SessionStart` instead of replacing it; `UserPromptSubmit` now gets the same
   treatment, so wiring `session-police` does not unwire a keyword detector or similar.

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -56,6 +56,14 @@ describe('selfmatch-police denies patterns that match their own shell', () => {
     ['a path and a wrapper in front', 'sudo /usr/bin/pkill -9 -f slot.sh'],
     ['a command substitution inside double quotes', 'while [ -n "$(pgrep -f slot.sh)" ]; do sleep 1; done'],
     ['until-loops', 'until ! pgrep -f slot.sh; do sleep 1; done'],
+    ['a bracket that is a quantifier, not an escape: x.*[0-9]', "pgrep -f 'zzqq.*[0-9]'"],
+    ['a bracket after a star: x[0-9]*', "pgrep -f 'zzqq[0-9]*'"],
+    ['a bracket on one alternative only', "pgrep -f 'foo|[b]ar'"],
+    ['the older-than option consuming a value', 'pgrep -O 30 -f slot.sh'],
+    ['the long older option consuming a value', 'pgrep --older 30 -f slot.sh'],
+    ['sudo with a user before the tool', 'sudo -u root pkill -f foo'],
+    ['timeout with a signal before the tool', 'timeout -s KILL 5 pgrep -f foo'],
+    ['nice with an adjustment before the tool', 'nice -n 5 pgrep -f foo'],
   ])('%s', (_label, command) => {
     expect(denied(command)).toBe(true);
   });
@@ -66,6 +74,9 @@ describe('selfmatch-police denies patterns that match their own shell', () => {
     expect(reason).toContain("pgrep -f '[s]lot.sh 3000'");
     expect(reason).toContain('tail --pid=');
     expect(reason).toContain('kill -0');
+    expect(reason).toContain("pgrep -A -f 'slot.sh 3000'");
+    expect(reason).toContain('GNU only: tail --pid=');
+    expect(reason.indexOf('kill -0')).toBeLessThan(reason.indexOf('tail --pid='));
     expect(reason).toContain('wait-for');
     expect(reason).toContain('AGENTKIT_SKIP_HOOKS=selfmatch-police');
   });
@@ -82,8 +93,32 @@ describe('selfmatch-police allows what cannot self-match', () => {
     ['an echo of the text', "echo 'pgrep -f slot.sh'"],
     ['a comment', 'ls # pgrep -f slot.sh'],
     ['pgrep -l, whose l is not f', 'pgrep -l slot'],
+    ['a bracket expression that matches the process only: [s]lot.sh', "pgrep -f '[s]lot.sh'"],
+    ['a bracket expression in the middle', "pgrep -f 'node [s]erver.js'"],
+    ['procps-ng -A, which skips the wrapper shell', "pgrep -A -f 'slot.sh 3000'"],
+    ['procps-ng -A inside a cluster', 'pgrep -Aaf slot.sh'],
+    ['procps-ng --ignore-ancestors', 'pgrep --ignore-ancestors -f slot.sh'],
+    ['an unmatched regex, which pgrep would reject too', "pgrep -f 'foo[('"],
   ])('%s', (_label, command) => {
     expect(denied(command)).toBe(false);
+  });
+});
+
+describe('selfmatch-police on macOS and FreeBSD', () => {
+  // BSD pgrep leaves out itself and its ancestors unless -a is given, so the
+  // wrapper shell is only found with -a.
+  test.each(['Darwin', 'FreeBSD'])('%s: pgrep -f alone does not self-match', (uname) => {
+    expect(denied('pgrep -f slot.sh', { AGENTKIT_UNAME: uname })).toBe(false);
+    expect(denied(INCIDENT, { AGENTKIT_UNAME: uname })).toBe(false);
+  });
+
+  test.each(['Darwin', 'FreeBSD'])('%s: pgrep -af and pkill -a -f do', (uname) => {
+    expect(denied('pgrep -af slot.sh', { AGENTKIT_UNAME: uname })).toBe(true);
+    expect(denied('pkill -a -f slot.sh', { AGENTKIT_UNAME: uname })).toBe(true);
+  });
+
+  test('Linux keeps denying plain pgrep -f', () => {
+    expect(denied('pgrep -f slot.sh', { AGENTKIT_UNAME: 'Linux' })).toBe(true);
   });
 });
 
@@ -115,6 +150,40 @@ describe('selfmatch-police off switches', () => {
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toBe('');
+  });
+});
+
+describe('selfmatch-police fails open loudly', () => {
+  test('a missing lib prints a DISABLED notice instead of exiting silently', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agentkit-selfmatch-nolib-'));
+    try {
+      writeFileSync(join(dir, 'selfmatch-police.sh'), readFileSync(hook));
+      const result = spawnSync('bash', [join(dir, 'selfmatch-police.sh')], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command: INCIDENT } }),
+        env: { ...process.env, HOME: home },
+        encoding: 'utf-8',
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('selfmatch-police: DISABLED');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a command past the separator budget is allowed with a notice', () => {
+    const result = spawnSync('bash', [hook], {
+      input: JSON.stringify({
+        tool_name: 'Bash',
+        tool_input: { command: `pgrep -f slot.sh${'; true'.repeat(12_100)}` },
+        cwd: workdir,
+      }),
+      env: { ...process.env, HOME: home, AGENTKIT_SKIP_HOOKS: '' },
+      encoding: 'utf-8',
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('NOT checked');
   });
 });
 

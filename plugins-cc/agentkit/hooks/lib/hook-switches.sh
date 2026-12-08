@@ -4,6 +4,7 @@
 # succeeds when the session (AGENTKIT_SKIP_HOOKS=<hook-name> or all), the
 # global config (enabled: false under <hook-name>: in config.yaml) or the repo
 # (git config <git-config-key> false) turns the hook off.
+# Meant for new hooks; migrating the older ones onto it is optional.
 
 agentkit_hook_off() {
 	local name="$1" key="$2" dir="${3:-}" skip flag

@@ -283,6 +283,47 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, 2 * globalInstallTimeoutMs);
 
+  // The strip once matched basenames as substrings, so a user's own
+  // $HOME/bin/chime.sh (any name sharing text with an agentkit hook) vanished.
+  test('keeps a foreign UserPromptSubmit script that merely resembles an agentkit hook name', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(
+        join(claudeDir, 'settings.json'),
+        JSON.stringify({
+          hooks: {
+            UserPromptSubmit: [
+              {
+                hooks: [
+                  { type: 'command', command: '$HOME/bin/chime.sh' },
+                  { type: 'command', command: '$HOME/bin/my-session-police.sh' },
+                  { type: 'command', command: '$HOME/.claude/hooks/session-police.sh' },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+
+      for (let pass = 0; pass < 2; pass++) {
+        const result = runGlobalInstall(home);
+        expect(result.status, result.stderr.toString()).toBe(0);
+      }
+
+      const commands = installedSettings(claudeDir).hooks.UserPromptSubmit.flatMap((kit: any) =>
+        kit.hooks.map((hook: any) => hook.command),
+      );
+      expect(commands).toContain('$HOME/bin/chime.sh');
+      expect(commands).toContain('$HOME/bin/my-session-police.sh');
+      expect(commands.filter((command: string) => command.endsWith('/hooks/session-police.sh'))).toHaveLength(1);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
   test('preserves existing top-level settings keys when merging hooks', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
 

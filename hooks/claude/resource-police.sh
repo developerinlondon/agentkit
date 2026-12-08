@@ -220,8 +220,7 @@ COMMAND=$(agentkit_command)
 # inline assignments never reach the hook process, so honor them from the text
 # (same treatment as AGENTKIT_ALLOW_STALE_PUSH in git-police).
 DELEGATED_OK="${AGENTKIT_ALLOW_DELEGATED:-0}"
-if printf '%s' "$COMMAND" \
-	| grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DELEGATED=1([[:space:];&|]|$)'; then
+if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DELEGATED=1([[:space:];&|]|$)' <<<"$COMMAND"; then
 	DELEGATED_OK=1
 fi
 

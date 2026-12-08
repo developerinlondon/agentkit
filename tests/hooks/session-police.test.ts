@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -65,6 +65,32 @@ describe('session-police', () => {
     expect(message).toContain('/compact');
     expect(message).toContain('fresh session');
     expect(message).toContain('Tell the user');
+  });
+
+  test('leads with a fresh-session handoff and says /compact does not shrink the transcript', () => {
+    sizeTo(55);
+    const message = warning() as string;
+    expect(message.indexOf('fresh session')).toBeLessThan(message.indexOf('/compact'));
+    expect(message).toContain('does not reduce the file size');
+  });
+
+  test('a prompt under the threshold spawns neither git nor awk', () => {
+    const shims = join(home, 'shims');
+    const marker = join(home, 'spawned');
+    mkdirSync(shims);
+    for (const tool of ['git', 'awk']) {
+      writeFileSync(join(shims, tool), `#!/bin/sh\necho ${tool} >>'${marker}'\n`);
+      chmodSync(join(shims, tool), 0o755);
+    }
+    sizeTo(10);
+    expect(warning({ PATH: `${shims}:${process.env.PATH}` })).toBeNull();
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test('leaves no temp file behind in the state directory', () => {
+    sizeTo(45);
+    expect(warning()).not.toBeNull();
+    expect(readdirSync(join(home, '.agentkit', 'session-police'))).toEqual(['s1']);
   });
 
   test('warns once per 10 MB band, not on every prompt', () => {

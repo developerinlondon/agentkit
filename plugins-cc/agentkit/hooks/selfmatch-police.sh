@@ -7,7 +7,9 @@ set -uo pipefail
 
 AGENTKIT_HOOK_LIB="${BASH_SOURCE[0]%/*}/lib"
 for lib in hook-input.sh hook-switches.sh shell-tokens.sh; do
-	[[ -r "$AGENTKIT_HOOK_LIB/$lib" ]] || exit 0
+	[[ -r "$AGENTKIT_HOOK_LIB/$lib" ]] && continue
+	printf 'selfmatch-police: DISABLED — %s not found. pgrep -f / pkill -f patterns are NOT being checked.\n' "$lib" >&2
+	exit 0
 done
 # shellcheck source=lib/hook-input.sh
 source "$AGENTKIT_HOOK_LIB/hook-input.sh"
@@ -30,14 +32,18 @@ agentkit_hook_off selfmatch-police agentkit.selfmatchpolice.enabled "$(agentkit_
 [[ "$COMMAND" != *[$'\001\002\003\004\005\006\007']* ]] || exit 0
 
 MAX_SEPARATORS=12000
-RE_BRACKET='\[[^]]+\]'
 PATTERN=""
+ANCESTORS=0
+LISTED=0
 
 # Sets PATTERN when the arguments select full-command-line matching (-f,
-# --full, or f inside a short-option cluster) and name a pattern.
+# --full, or f inside a short-option cluster) and name a pattern. Sets
+# ANCESTORS when pgrep is told to skip its own ancestors (-A, procps-ng) and
+# LISTED when -a is given (on BSD, -a includes the ancestors in the match).
 full_match_pattern() {
 	local t c j full=0 expect=0 opts_done=0
 	PATTERN=""
+	ANCESTORS=0 LISTED=0
 	for t in "$@"; do
 		if ((expect)); then
 			expect=0
@@ -50,16 +56,19 @@ full_match_pattern() {
 		case "$t" in
 		--) opts_done=1 ;;
 		--full) full=1 ;;
+		--ignore-ancestors) ANCESTORS=1 ;;
 		--*=*) ;;
 		--delimiter | --pgroup | --group | --parent | --session | --terminal | --euid | --uid | \
-			--pidfile | --signal | --runstates | --ns | --nslist | --env | --cgroup) expect=1 ;;
+			--pidfile | --signal | --runstates | --ns | --nslist | --env | --cgroup | --older) expect=1 ;;
 		--*) ;;
 		*)
 			for ((j = 1; j < ${#t}; j++)); do
 				c="${t:j:1}"
 				case "$c" in
 				f) full=1 ;;
-				[dgGPstuUFr])
+				A) ANCESTORS=1 ;;
+				a) LISTED=1 ;;
+				[dgGPstuUFrO])
 					((j == ${#t} - 1)) && expect=1
 					break
 					;;
@@ -71,12 +80,20 @@ full_match_pattern() {
 	((full)) && [[ -n "$PATTERN" ]]
 }
 
-# A pattern built at run time ($VAR, $(…), `…`) is not in the command text as
-# written, so whether it matches its own shell cannot be told from here.
+# Whether the pattern matches the command text as the wrapper shell will hold
+# it. A pattern built at run time ($VAR, $(…), `…`) is not in the command text
+# as written, so whether it matches its own shell cannot be told from here.
+# A here-string, not a pipe into grep -q: grep exiting early SIGPIPEs the writer.
 self_matching() {
-	[[ "$PATTERN" =~ $RE_BRACKET ]] && return 1
 	[[ "$PATTERN" == *'$'* || "$PATTERN" == *'`'* ]] && return 1
-	return 0
+	grep -qE -e "$PATTERN" <<<"$COMMAND" 2>/dev/null
+}
+
+# macOS and FreeBSD pgrep leave out the process itself and its ancestors (the
+# wrapper shell) unless -a is given, so only pgrep -a / pkill -a self-matches.
+bsd_pgrep() {
+	case "${AGENTKIT_UNAME:-$(uname -s 2>/dev/null)}" in Darwin | FreeBSD) return 0 ;; esac
+	return 1
 }
 
 bracketed() {
@@ -98,16 +115,25 @@ deny() {
 	agentkit_deny_json "SELF-MATCHING PATTERN (selfmatch-police)
 \`$tool -f '$PATTERN'\` matches its own shell. The Bash tool runs a command as bash -c '<the whole command text>', so the shell running it has '$PATTERN' in its own command line, and $tool -f matches against full command lines. It always finds that shell: a while-$tool loop never ends, and pkill -f kills the shell it runs in.
 Use one of:
+  - wait on the PID: while kill -0 <pid> 2>/dev/null; do sleep 5; done (GNU only: tail --pid=<pid> -f /dev/null)
   - a bracket expression, which matches the process but not its own text: $tool -f '$(bracketed)'
-  - wait on the PID: tail --pid=<pid> -f /dev/null, or: while kill -0 <pid> 2>/dev/null; do sleep 5; done
+  - procps-ng only: pgrep -A -f '$PATTERN' skips its own ancestors, the wrapper shell
   - wait on what the process produces: wait-for --cap 1800 --every 30 --file <path>
 Off for this session: AGENTKIT_SKIP_HOOKS=selfmatch-police"
 	exit 0
 }
 
 TOKS=()
+ended=0
 while IFS= read -r -d $'\002' rec || [[ -n "$rec" ]]; do
-	[[ "$rec" == $'\006' || "$rec" == $'\007' ]] && exit 0
+	if [[ "$rec" == $'\006' ]]; then
+		printf 'selfmatch-police: command has more than %s statement separators; pgrep -f / pkill -f patterns in it were NOT checked.\n' "$MAX_SEPARATORS" >&2
+		exit 0
+	fi
+	if [[ "$rec" == $'\007' ]]; then
+		ended=1
+		continue
+	fi
 	[[ -z "$rec" || "$rec" == $'\005'* ]] && continue
 	set -f
 	IFS=$'\003'
@@ -115,8 +141,17 @@ while IFS= read -r -d $'\002' rec || [[ -n "$rec" ]]; do
 	TOKS=($rec)
 	IFS=$' \t\n'
 	set +f
-	i=0
+	i=0 wrapper=""
 	while ((i < ${#TOKS[@]})); do
+		case "$wrapper:${TOKS[i]}" in
+		sudo:-[ugT] | timeout:-[sk] | nice:-n)
+			i=$((i + 2))
+			continue
+			;;
+		esac
+		case "${TOKS[i]}" in
+		sudo | timeout | nice) wrapper="${TOKS[i]}" ;;
+		esac
 		case "${TOKS[i]}" in
 		if | then | elif | else | do | while | until | '!' | '{' | env | sudo | command | exec | nice | \
 			time | nohup | timeout | -- | -* | *=* | [0-9]*) i=$((i + 1)) ;;
@@ -127,7 +162,10 @@ while IFS= read -r -d $'\002' rec || [[ -n "$rec" ]]; do
 	tool="${TOKS[i]##*/}"
 	[[ "$tool" == pgrep || "$tool" == pkill ]] || continue
 	full_match_pattern "${TOKS[@]:i+1}" || continue
+	((ANCESTORS)) && continue
+	bsd_pgrep && ((!LISTED)) && continue
 	self_matching && deny "$tool"
 done < <(printf '%s' "$COMMAND" | agentkit_tokenize "$MAX_SEPARATORS")
+((ended)) || printf 'selfmatch-police: the parser stopped before the end of the command; pgrep -f / pkill -f patterns in it were NOT checked.\n' >&2
 
 exit 0

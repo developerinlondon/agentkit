@@ -178,7 +178,7 @@ skip_trace() {
 # --- MCP merge tools: no Bash to inspect, so refuse outright ---------------
 # These bypass every command-shaped check. The CLI path is the reviewed path.
 if [[ -n "$TOOL" && "$TOOL_FAMILY" != "Bash" ]]; then
-	if echo "$TOOL" | grep -qiE 'merge_(pull_request|request)|pull_request_merge|mr_merge'; then
+	if grep -qiE 'merge_(pull_request|request)|pull_request_merge|mr_merge' <<<"$TOOL"; then
 		deny "BLOCKED: merging through an MCP tool bypasses the review gate.
 
 Use the CLI (\`glab mr merge\` / \`gh pr merge\`) so the merge is checked against
@@ -195,7 +195,7 @@ fi
 # Token predicates. `has tok` is an EXACT token match, which is the whole point
 # of tokenising: the word `push` inside a commit message is one token of prose,
 # never the command word.
-has() { printf '%s' "$COMMAND" | grep -qxF -- "$1"; }
+has() { grep -qxF -- "$1" <<<"$COMMAND"; }
 # Match a command name by basename too: an absolute `.../glab` reaches the same
 # forge as `glab` and must not evade a name-only detector.
 has_basename() {
@@ -208,7 +208,7 @@ has_basename() {
 	'
 }
 # Any token matching a regex (URLs keep their value through tokenisation).
-tok_match() { printf '%s' "$COMMAND" | grep -qiE -- "$1"; }
+tok_match() { grep -qiE -- "$1" <<<"$COMMAND"; }
 
 # `gh api graphql` can take its request body from a file or stdin. The mutation
 # name then never appears in RAW_COMMAND/COMMAND, and inspecting the current
@@ -325,7 +325,7 @@ if has pr && has merge; then is_merge=1; fi
 # literal token or an exact variable assignment is not safely classifiable as
 # ordinary work. Route it to the strict parser; that parser rejects
 # interpolation rather than letting this path fall silent.
-if echo "$RAW_COMMAND" | grep -q '\$'; then
+if grep -q '\$' <<<"$RAW_COMMAND"; then
 	if has merge || tok_match '^[[:alpha:]_][[:alnum:]_]*=merge$'; then is_merge=1; fi
 fi
 # The merge path IS the attempt, whatever calls it: any caller allowlist leaves
@@ -372,8 +372,8 @@ fi
 # prose is not an interpolation — `$(…)`, backticks, `$1` and a string built
 # inside an interpreter all lack one — but ADJACENCY: an assembled path has
 # something joined to /merge, while English puts a space before it.
-if echo "$RAW_COMMAND" | grep -qiE 'merge_requests?|/pulls?/' &&
-	echo "$RAW_COMMAND" | grep -qE '[^[:space:]]/merge\b'; then
+if grep -qiE 'merge_requests?|/pulls?/' <<<"$RAW_COMMAND" &&
+	grep -qE '[^[:space:]]/merge\b' <<<"$RAW_COMMAND"; then
 	is_merge=1
 	direct_api_merge=1
 fi
@@ -381,7 +381,7 @@ fi
 # conservative: a pull/MR endpoint, a variable whose exact assigned value is
 # `merge`, and a variable interpolation immediately after `/` together form a
 # merge-shaped endpoint even though the literal `/merge` never appears.
-if echo "$RAW_COMMAND" | grep -qiE 'merge_requests?|/pulls?/' &&
+if grep -qiE 'merge_requests?|/pulls?/' <<<"$RAW_COMMAND" &&
 	tok_match '^[[:alpha:]_][[:alnum:]_]*=merge$' &&
 	tok_match '/\$\{?[[:alpha:]_]'; then
 	is_merge=1

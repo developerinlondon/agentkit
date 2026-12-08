@@ -115,6 +115,7 @@ export const TEST_SLICES = {
     'tests/review-police/bypasses.test.ts',
     'tests/review-police/fail-closed.test.ts',
     'tests/review-police/forge-binding.test.ts',
+    'tests/review-police/pipe-early-exit.test.ts',
     'tests/review-police/police-hooks-parse.test.ts',
     'tests/review-police/probe-diagnostics.test.ts',
     'tests/review-police/probe-table.test.ts',

@@ -1179,7 +1179,7 @@ merge_claude_settings() {
           .hooks[$e] = (
             (($before[$e] // [])
               | map(.hooks = ((.hooks // []) | map(select(
-                  ((.command // "") as $c | any($ourScripts[]; . as $h | $c | contains($h))) | not
+                  ((.command // "") as $c | any($ourScripts[]; . as $h | $c | test("/hooks/" + ($h | gsub("\\."; "\\.")) + "( |$)"))) | not
                 ))))
               | map(select((.hooks | length) > 0))
             ) + ($new_hooks.hooks[$e] // [])

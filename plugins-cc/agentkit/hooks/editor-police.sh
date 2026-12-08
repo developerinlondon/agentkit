@@ -11,8 +11,11 @@ RE_FLOW_LIST='^repos:[[:space:]]*\[(.*)\][[:space:]]*$'
 
 # shellcheck source=lib/hook-input.sh
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
-# shellcheck source=lib/shell-tokens.sh
-source "${BASH_SOURCE[0]%/*}/lib/shell-tokens.sh"
+SHELL_TOKENS_LIB="${BASH_SOURCE[0]%/*}/lib/shell-tokens.sh"
+if [[ -r "$SHELL_TOKENS_LIB" ]]; then
+	# shellcheck source=lib/shell-tokens.sh
+	source "$SHELL_TOKENS_LIB"
+fi
 agentkit_slurp_input
 
 # The gate needs jq to read its input and awk to read the command. Missing
@@ -97,6 +100,7 @@ deny_budget() {
 	deny_unchecked "This command is larger than the gate can check inside its time budget ($1). Split it up, or write it to a script file and run that."
 }
 command_bytes() { local LC_ALL=C; BYTES=${#COMMAND}; }
+[[ -r "$SHELL_TOKENS_LIB" || "$COMMAND" != *commit* ]] || deny_unchecked "lib/shell-tokens.sh is missing or unreadable, so this commit could not be checked. Reinstall agentkit hooks, then retry."
 command_bytes
 ((BYTES <= MAX_BYTES)) || deny_budget "more than $MAX_BYTES bytes"
 # The tokenizer's own record and field markers; bash treats them as ordinary
