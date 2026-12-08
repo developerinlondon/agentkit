@@ -122,7 +122,8 @@ sw_mtime() {
 
 # 300k / 1m / 300000 -> integer tokens
 sw_tokens() {
-	local v="${1,,}"
+	local v
+	v=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
 	case "$v" in
 	*k) echo $((${v%k} * 1000)) ;;
 	*m) echo $((${v%m} * 1000000)) ;;

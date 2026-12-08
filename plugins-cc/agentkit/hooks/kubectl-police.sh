@@ -21,11 +21,11 @@ deny() {
 }
 
 # Check for kubectl create/apply on Kargo CRDs
-if echo "$COMMAND" | grep -qiE '\bkubectl\b.*\b(create|apply)\b'; then
+if grep -qiE '\bkubectl\b.*\b(create|apply)\b' <<<"$COMMAND"; then
   KARGO_CRDS="promotion|promotions|stage|stages|freight|freights|warehouse|warehouses"
-  if echo "$COMMAND" | grep -qiE "\b(${KARGO_CRDS})\b"; then
+  if grep -qiE "\b(${KARGO_CRDS})\b" <<<"$COMMAND"; then
     # Extract which CRD was matched
-    CRD=$(echo "$COMMAND" | grep -oiE "\b(${KARGO_CRDS})\b" | head -1 | tr '[:upper:]' '[:lower:]')
+    CRD=$(echo "$COMMAND" | grep -oiE "\b(${KARGO_CRDS})\b" | head -1 | tr '[:upper:]' '[:lower:]' || true)
     deny "BLOCKED: Creating/applying Kargo ${CRD} via kubectl is forbidden. kubectl-created Kargo resources poison the stage state machine: Promotions get custom names that break lexicographic sorting, currentPromotion not set. Stages become orphaned state that ArgoCD can't reconcile. Use instead: Kargo UI or auto-promotion for promotions, GitOps (git push) for stage/warehouse/freight changes, kubectl DELETE (not create) to recover from corrupted state."
   fi
 fi

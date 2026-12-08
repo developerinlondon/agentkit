@@ -19,15 +19,15 @@ deny() {
 # Writes must go through publish.ts: it lints figures, caps size, and commits
 # canonical history. A raw PUT with the bearer token skips all three. Reads
 # (GET/HEAD) stay allowed.
-if echo "$COMMAND" | grep -qE '/api/pages'; then
+if grep -qE '/api/pages' <<<"$COMMAND"; then
   API_WRITE=0
-  if echo "$COMMAND" | grep -qiE '\b(curl|wget)\b' \
-    && echo "$COMMAND" | grep -qiE '((-X|--request|--method)[[:space:]=]*(PUT|POST|DELETE)|--upload-file|[[:space:]]-T[[:space:]]|--data|--json|--form|[[:space:]]-d[[:space:]])'; then
+  if grep -qiE '\b(curl|wget)\b' <<<"$COMMAND" \
+    && grep -qiE '((-X|--request|--method)[[:space:]=]*(PUT|POST|DELETE)|--upload-file|[[:space:]]-T[[:space:]]|--data|--json|--form|[[:space:]]-d[[:space:]])' <<<"$COMMAND"; then
     API_WRITE=1
   fi
   # httpie/xh take the method as a bare word: `http PUT …/api/pages/x`.
-  if echo "$COMMAND" | grep -qE '(^|[[:space:];&|"'"'"'])(http|xh)[[:space:]]' \
-    && echo "$COMMAND" | grep -qE '\b(PUT|POST|DELETE)\b'; then
+  if grep -qE '(^|[[:space:];&|"'"'"'])(http|xh)[[:space:]]' <<<"$COMMAND" \
+    && grep -qE '\b(PUT|POST|DELETE)\b' <<<"$COMMAND"; then
     API_WRITE=1
   fi
   if [[ "$API_WRITE" == "1" ]]; then
@@ -37,9 +37,9 @@ fi
 
 # --allow-bare-svg skips the figure lint; that is a user decision, not an
 # agent convenience. Same override convention as AGENTKIT_ALLOW_PKG.
-if echo "$COMMAND" | grep -qE -- '--allow-bare-svg'; then
+if grep -qE -- '--allow-bare-svg' <<<"$COMMAND"; then
   BARE_OK="${AGENTKIT_ALLOW_BARE_SVG:-0}"
-  if echo "$COMMAND" | grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_BARE_SVG=1([[:space:];&|]|$)'; then
+  if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_BARE_SVG=1([[:space:];&|]|$)' <<<"$COMMAND"; then
     BARE_OK=1
   fi
   if [[ "$BARE_OK" != "1" ]]; then

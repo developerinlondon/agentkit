@@ -49,4 +49,4 @@ THRESHOLD="${AGENTKIT_JEV_TRIAGE_THRESHOLD:-$(jev_cfg threshold)}"
 ARGS=(triage)
 [[ -n "$THRESHOLD" ]] && ARGS+=(--threshold "$THRESHOLD")
 
-exec "$TOOL" "${ARGS[@]}"
+exec "$TOOL" "${ARGS[@]+"${ARGS[@]}"}"

@@ -475,6 +475,20 @@ describe('SessionStart handoff injection', () => {
   });
 });
 
+describe('portability', () => {
+  // macOS ships bash 3.2: case-modifying expansions are a syntax error there.
+  test('the scripts use no bash 4 case-modification expansions', () => {
+    for (const file of ['session-watch.sh', 'session-watch-compact.sh', 'session-handoff.sh', join('lib', 'session-watch.sh')]) {
+      expect(readFileSync(join(hooksDir, file), 'utf-8'), file).not.toMatch(/\$\{[A-Za-z_0-9]+(,,|\^\^|,|\^)\}/);
+    }
+  });
+
+  test('a mixed-case suffix is read as a token count', () => {
+    setContext(60_000);
+    expect(text(prompt({ AGENTKIT_SESSION_WATCH_SOFT_TOKENS: '50K' }))).toContain('session-watch: context 60k');
+  });
+});
+
 describe('wiring', () => {
   const settings = JSON.parse(readFileSync(join(hooksDir, 'settings.json'), 'utf-8'));
   const commands = (event: string) =>
