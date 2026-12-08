@@ -28,6 +28,9 @@ self.onmessage = (event: MessageEvent) => {
     subject: string;
     capture?: boolean;
   };
+  // Sent before the pattern runs, so the deadline measures the match and not how long a busy
+  // machine took to hand it over. A backtracking pattern still blocks the thread after this.
+  postMessage({ started: true });
   try {
     postMessage(
       capture === true
