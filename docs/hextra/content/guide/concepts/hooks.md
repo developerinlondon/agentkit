@@ -31,7 +31,7 @@ shapes at once, so a single script blocks in either:
 
 ```json
 {
-  "decision": "deny",
+  "decision": "block",
   "reason": "BLOCKED: 'bun install' — this project uses npm (package-lock.json). Use 'npm add'. Override (only when the user approves): prefix with AGENTKIT_ALLOW_PKG=1.",
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",

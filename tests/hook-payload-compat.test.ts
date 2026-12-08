@@ -39,7 +39,7 @@ writeFileSync(
 function isDeny(stdout: string): boolean {
   try {
     const j = JSON.parse(stdout);
-    if (j.decision === 'deny') return true;
+    if (j.decision === 'deny' || j.decision === 'block') return true;
     if (j.hookSpecificOutput?.permissionDecision === 'deny') return true;
   } catch {
     // non-JSON is not a deny
@@ -47,11 +47,11 @@ function isDeny(stdout: string): boolean {
   return false;
 }
 
-function hasDualDenyShape(stdout: string): boolean {
+function hasDualDenyShape(stdout: string, topLevel: 'deny' | 'block'): boolean {
   try {
     const j = JSON.parse(stdout);
     return (
-      j.decision === 'deny' &&
+      j.decision === topLevel &&
       typeof j.reason === 'string' &&
       j.hookSpecificOutput?.permissionDecision === 'deny' &&
       typeof j.hookSpecificOutput?.permissionDecisionReason === 'string'
@@ -88,7 +88,29 @@ describe('hook payload compat (Claude + Grok)', () => {
 
   test('git-police dual-emits Claude and Grok deny shapes', () => {
     const { stdout } = runHook('git-police.sh', grokForce);
-    expect(hasDualDenyShape(stdout)).toBe(true);
+    expect(hasDualDenyShape(stdout, 'deny')).toBe(true);
+  });
+
+  // Claude Code validates a top-level decision as approve|block; any other
+  // value is logged as a hook error and the command RUNS.
+  function acceptedByClaude(stdout: string): boolean {
+    const j = JSON.parse(stdout);
+    const top = j.decision === undefined || ['approve', 'block'].includes(j.decision);
+    return top && j.hookSpecificOutput?.permissionDecision === 'deny';
+  }
+
+  test('git-police deny validates against the shape Claude Code accepts', () => {
+    const { stdout } = runHook('git-police.sh', claudeForce);
+    expect(acceptedByClaude(stdout)).toBe(true);
+    expect(hasDualDenyShape(stdout, 'block')).toBe(true);
+  });
+
+  test('pkg-police deny validates against the shape Claude Code accepts', () => {
+    const { stdout } = runHook('pkg-police.sh', {
+      tool_name: 'Bash',
+      tool_input: { command: 'npm install lodash' },
+    });
+    expect(acceptedByClaude(stdout)).toBe(true);
   });
 
   test('pkg-police denies npm install on Grok camelCase', () => {
@@ -148,7 +170,7 @@ describe('hook payload compat (Claude + Grok)', () => {
       sessionId: 'test-grok',
     });
     expect(isDeny(stdout)).toBe(true);
-    expect(hasDualDenyShape(stdout)).toBe(true);
+    expect(hasDualDenyShape(stdout, 'deny')).toBe(true);
   });
 
   test('pages-police denies a raw Pages API write on Grok camelCase', () => {

@@ -4,8 +4,7 @@
 set -u
 
 deny_supervisor() {
-	local decision="deny"
-	[[ "${AGENTKIT_HOOK_TARGET:-}" == "codex" ]] && decision="block"
+	local decision="block"
 	printf '{"decision":"%s","reason":"BLOCKED: fail-closed hook supervisor could not complete policy evaluation.","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"BLOCKED: fail-closed hook supervisor could not complete policy evaluation."}}\n' "$decision"
 	exit 0
 }
@@ -22,10 +21,11 @@ import json, os, signal, subprocess, sys
 
 REASON = "BLOCKED: fail-closed hook supervisor could not complete policy evaluation."
 CODEX_TARGET = os.environ.get("AGENTKIT_HOOK_TARGET") == "codex"
+GROK_PAYLOAD = False
 
 def deny():
     body = {
-        "decision": "block" if CODEX_TARGET else "deny",
+        "decision": "deny" if GROK_PAYLOAD else "block",
         "reason": REASON,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -39,6 +39,7 @@ def deny():
 deadline = int(sys.argv[1])
 command = sys.argv[2:]
 payload = sys.stdin.buffer.read()
+GROK_PAYLOAD = b"\x22toolName\x22" in payload and not CODEX_TARGET
 
 try:
     process = subprocess.Popen(
@@ -98,7 +99,7 @@ if not isinstance(parsed, dict):
 
 specific = parsed.get("hookSpecificOutput")
 specific_deny = isinstance(specific, dict) and specific.get("permissionDecision") == "deny"
-if parsed.get("decision") != "deny" and not specific_deny:
+if parsed.get("decision") not in ("deny", "block") and not specific_deny:
     deny()
 
 if CODEX_TARGET:
