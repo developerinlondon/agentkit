@@ -7,16 +7,19 @@ A lead session that coordinates teammates spends turns on messages that need not
 "still working", "3 of 5 files done", an idle notice. `jev-triage` holds those in a digest, so the
 turn goes to messages that need a decision. It is **off by default**.
 
-Jev, the TypeSafe System One model, supplies one judgment: the probability that a message needs a
-decision, approval or action from the lead. Code makes every decision from it, in
+Jev, the TypeSafe System One model, supplies one judgment: the probability that a message contains
+an unresolved failure or blocker, a decision or approval request, or a question that requires the
+lead to act now. Reports of completed work, passing tests, status repeats and acknowledgements do not. Code makes every decision from it, in
 `tools/agentkit`.
 
 ```text
 UserPromptSubmit
   a human prompt, or anything not purely teammate-message wrappers ----> pass
-  wrapper carrying ready, slot free, fail*, block*, error, ?, decision,
-    approv*, question, request, permission, shutdown ------------------> pass
-  otherwise ask Jev: p = needs a decision, approval or action
+  wrapper carrying an exact marker: "ready !<digits>", "slot free", "GO",
+    a line ending in "?" that addresses you or the lead, "need your decision",
+    "approve", "permission" -------------------------------------------> pass
+  otherwise ask Jev: p = unresolved failure or blocker, decision or approval
+    request, or a question the lead must act on now
       p >= threshold (default 0.15) ----> pass
       p <  threshold ----> {"decision":"block"} and append to the digest
   no key, a failed call, an unusable answer ----> pass, log UNCHECKED
@@ -37,8 +40,9 @@ jev-triage:
 `TYPESAFE_API_KEY`, or the file `~/.config/agentkit/typesafe-token`. A held message's text goes to
 `~/.agentkit/state/jev-triage/<session>.digest.jsonl`; failures are in `audit.log` beside it.
 
-What leaves the machine: the text of an agent message that passed the word list, up to 4000
-characters, and nothing from a human prompt.
+What leaves the machine: the text of an agent message that carried no exact marker, up to 4000
+characters, and nothing from a human prompt. The markers are narrow on purpose: a wide word list
+(fail, ready, question) passed 51 of 53 real messages and left nothing for Jev to judge.
 
 ## Audit a worker's report
 

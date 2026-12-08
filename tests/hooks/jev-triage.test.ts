@@ -116,26 +116,39 @@ describe('what is never held', () => {
   });
 
   test.each([
-    'worker is ready for the next task',
-    'slot free on the box',
-    'the build failed on step 3',
-    'a failure in the deploy',
-    'I am blocked on the key',
-    'got an error from the API',
-    'should I continue?',
-    'need a decision on the schema',
+    'ready !330',
+    'build-import: slot free.',
+    'GO',
+    'merging now, GO when you are',
+    'is the migration order right for you?',
+    'should the lead pick the branch?',
+    'I need your decision on the schema',
     'please approve the plan',
-    'one question about scope',
-  ])('pass-through word: %s', async (body) => {
+    'asking permission to restart the service',
+  ])('exact marker passes through unsent: %s', async (body) => {
     stub = provider(noul(0));
     const r = await triage(wrap(body));
     expect(r.stdout).toBe('');
     expect(stub.requests).toHaveLength(0);
   });
 
+  test.each([
+    'the build failed on step 3',
+    'worker is ready for the next task',
+    'got an error from the API',
+    'one question about scope',
+    'go ahead and review',
+    'is the build done?',
+    'tests pass, 3 of 5 files done',
+  ])('no marker, so Jev is asked: %s', async (body) => {
+    stub = provider(noul(0.9));
+    await triage(wrap(body));
+    expect(stub.requests).toHaveLength(1);
+  });
+
   test('one pass-through message among several keeps the whole batch', async () => {
     stub = provider(noul(0));
-    const r = await triage(`${wrap('still working')}\n${wrap('it failed', 'worker-2')}`);
+    const r = await triage(`${wrap('still working')}\n${wrap('slot free', 'worker-2')}`);
     expect(r.stdout).toBe('');
     expect(stub.requests).toHaveLength(0);
   });
@@ -201,7 +214,8 @@ describe('holding a message', () => {
     expect(request.auth).toBe('Bearer test-key');
     expect(request.body.model).toBe('jev-latest');
     expect(request.body.state.message).toContain('3 of 5 files done');
-    expect(JSON.stringify(request.body.questions)).toContain('decision, approval or action');
+    expect(request.body.questions.needs_lead.instructions).toContain('unresolved failure or blocker, a decision or approval request, or a question that requires the lead to act now');
+    expect(request.body.questions.needs_lead.instructions).toContain('Reports of completed work, passing tests, status repeats and acknowledgements do not');
   });
 
   test('the next real turn is told what was held, once', async () => {

@@ -125,9 +125,20 @@ async function audit(task: string, report: string, env: Env): Promise<number> {
 // ── triage ─────────────────────────────────────────────────────────────
 
 export const DEFAULT_TRIAGE_THRESHOLD = 0.15;
-// Never held. A message carrying any of these may be asking the lead for
-// something, and a held question costs more than a read one.
-export const PASS_THROUGH = /ready|slot free|fail|block|error|\?|decision|approv|question|request|permission|shutdown/i;
+// Never held, and never sent to Jev: exact markers a lead acts on at once. Anything
+// else goes to Jev, whose question separates a blocker or a request from a report.
+const LEAD_QUESTION = /^.*\b(you|your|lead)\b.*\?\s*$/im;
+const PASS_MARKERS: readonly RegExp[] = [
+  /\bready\s+!\d+/i,
+  /\bslot free\b/i,
+  /\bGO\b/,
+  LEAD_QUESTION,
+  /\bneed your decision\b/i,
+  /\bapprove\b/i,
+  /\bpermission\b/i,
+];
+export const passesThrough = (text: string): boolean => PASS_MARKERS.some((marker) => marker.test(text));
+export const TRIAGE_QUESTION = 'Does `message` contain an unresolved failure or blocker, a decision or approval request, or a question that requires the lead to act now? Reports of completed work, passing tests, status repeats and acknowledgements do not.';
 const WRAPPER = /<(teammate-message|agent-message)\b([^>]*)>([\s\S]*?)<\/\1>/g;
 // The text the harness puts around a relayed peer message: a heading line before
 // the wrappers and one explanatory paragraph after them. Anything else outside a
@@ -212,10 +223,10 @@ export async function triage(opts: TriageOptions): Promise<string> {
   const messages = agentMessages(opts.prompt);
   if (messages !== undefined) {
     const joined = messages.map((m) => m.body).join('\n');
-    if (!PASS_THROUGH.test(joined)) {
+    if (!passesThrough(joined)) {
       const asked = await ask(
         { from: messages.map((m) => m.from).join(', '), message: joined.slice(0, MAX_STATE) },
-        { needs_lead: { type: 'noul', instructions: 'Does `message` need a decision, approval or action from the lead who receives it?' } },
+        { needs_lead: { type: 'noul', instructions: TRIAGE_QUESTION } },
         opts.env,
       );
       const needs = asked.ok ? noulOf(asked.answers, 'needs_lead') : undefined;
