@@ -1043,8 +1043,20 @@ hook_kit() {
 	case "$1" in
 	review-police.sh | fail-closed-hook.sh) printf 'adversarial-review' ;;
 	memory-inject.sh | memory-index.sh) printf 'brain' ;;
+	dispatch-police.sh) printf 'neutron' ;;
 	*) printf 'core' ;;
 	esac
+}
+
+# The hook scripts a kit owns, as a JSON array of file names.
+kit_hook_names_json() {
+	local kit="$1" hook_file name
+	for hook_file in "$REPO_DIR"/hooks/claude/*.sh; do
+		name="$(basename "$hook_file")"
+		if [[ "$(hook_kit "$name")" == "$kit" ]]; then
+			printf '%s\n' "$name"
+		fi
+	done | jq -R . | jq -s .
 }
 
 # Install hook scripts into the shared root (canon), then optionally symlink
@@ -1166,28 +1178,28 @@ merge_claude_settings() {
 	local review_selected=true
 	kit_selected adversarial-review || review_selected=false
 
-	# The brain strip list derives from hook_kit so it cannot drift from
+	# The kit strip lists derive from hook_kit so they cannot drift from
 	# ownership. Wiring follows the selected set exactly; deselected scripts
 	# were removed above before this canonical settings merge.
-	local brain_hooks_json hook_name
-	brain_hooks_json="$(for hook_file in "$REPO_DIR"/hooks/claude/*.sh; do
-		hook_name="$(basename "$hook_file")"
-		if [[ "$(hook_kit "$hook_name")" == brain ]]; then
-			printf '%s\n' "$hook_name"
-		fi
-	done | jq -R . | jq -s .)"
-	local brain_wired=false
+	local brain_hooks_json neutron_hooks_json
+	brain_hooks_json="$(kit_hook_names_json brain)"
+	neutron_hooks_json="$(kit_hook_names_json neutron)"
+	local brain_wired=false neutron_wired=false
 	kit_selected brain && brain_wired=true
+	kit_selected neutron && neutron_wired=true
 
 	local hooks_json
 	hooks_json=$(jq --arg dir "$hooks_dir" \
 		--argjson review "$review_selected" --argjson brain "$brain_wired" \
-		--argjson brainHooks "$brain_hooks_json" '
+		--argjson brainHooks "$brain_hooks_json" \
+		--argjson neutron "$neutron_wired" --argjson neutronHooks "$neutron_hooks_json" '
     {hooks: (.hooks | with_entries(
       .value |= (map(.hooks |= map(
         select($review or ((.command // "") | contains("review-police") | not))
         | select($brain or ((.command // "") as $c
             | (any($brainHooks[]; . as $h | $c | contains($h))) | not))
+        | select($neutron or ((.command // "") as $c
+            | (any($neutronHooks[]; . as $h | $c | contains($h))) | not))
         | .command |= gsub("\\$HOME/\\.claude/hooks"; $dir)
       )) | map(select((.hooks | length) > 0)))
     ) | with_entries(select((.value | length) > 0)))}
