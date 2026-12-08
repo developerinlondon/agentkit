@@ -20,7 +20,11 @@ pin the diagrams module.
   ledger against the tier the job would have used (`savings`). Endpoint, model, key and prices come
   from `CHEAP_WORKER_*` variables or `~/.config/agentkit/cheap-worker.env`; the key is an
   environment variable, or the output of a command you name, so any secret store works. Worker
-  prices have no defaults and a missing key or price fails before the worker starts.
+  prices have no defaults and a missing key fails before the worker starts. `run --model ID` picks the
+  model per job and prices it from a per-model table; a model with no price is ledgered as
+  unpriced and left out of the savings totals, never counted as free. Every launch refreshes a
+  managed block in the worker's `CLAUDE.md` with machine rules and `@`-imports of every agentkit
+  rules file, so a cheap worker follows the same rules as the main agent.
 
 ## v0.9.6 — 2026-12-06
 

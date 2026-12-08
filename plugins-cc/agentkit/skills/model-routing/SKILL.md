@@ -56,6 +56,28 @@ work is writing it correctly.
 If you are unsure between two tiers, take the higher one. The failure the rubric guards against is
 a cheap tier making a judgment call nobody notices it made.
 
+## Choose the model per job
+
+Inside the worker tier the models are not interchangeable. Pick by the work, not by the price tag,
+and pass it with `--model`:
+
+| Work                                                                  | Model class                 | Example ids (illustrative) |
+| --------------------------------------------------------------------- | --------------------------- | -------------------------- |
+| Mechanical, short-context jobs: merges, renames, CI waits, test fixes | A small, fast "flash" model | `deepseek-v4.1-flash`      |
+| Reading a lot before acting: long logs, large diffs, many-file triage | A larger long-context model | `kimi-k3.1-pro`, `glm-5.3` |
+
+```bash
+cheap-worker run --model kimi-k3.1-pro triage-parked-mrs 'Read,Bash(gh:*)' "$(cat brief.md)"
+```
+
+The ids above are examples; what your endpoint serves decides. Route on cost and difficulty only: a
+model that fails a job gets the job escalated up the tiers, never the same job handed sideways to
+another worker model for a different answer.
+
+Every model you use needs a price in `~/.config/agentkit/cheap-worker-prices.txt`, one line each:
+`<model-id> <input> <cache-read> <output>`, USD per million tokens. A model with no price is
+recorded as unpriced in the ledger and left out of the savings totals; it is never counted as free.
+
 ## Escalate, do not retry
 
 Move the task up one tier when any of these happens:
@@ -83,6 +105,22 @@ Cheap output reaches a shared branch only through all four:
    the tier that reviewed.
 4. **The brief is the whole spec.** If a decision is not in the brief, the worker was not asked to
    make it. Anything the worker decided anyway is a review finding.
+
+## Workers obey the same rules
+
+A cheap worker gets the same house rules as the main agent, no fewer. Cheap must not mean unruly:
+a worker that ignores the commit-identity, branch, secrets, heavy-work or production rules costs
+more to clean up than it saved.
+
+`cheap-worker` builds the worker's `CLAUDE.md` for you. On every launch it refreshes a managed block
+holding a short machine-rules section (identity, branch workflow, secrets, heavy-work wrapper, no
+production without an explicit brief, never weaken a test) and an `@`-import of every file in your
+agentkit rules directory (`~/.agentkit/rules`, or `CHEAP_WORKER_RULES_DIR`). Put your own machine
+rules in a file and point `CHEAP_WORKER_MACHINE_RULES` at it to replace the built-in section. Text
+you add outside the block is kept; a `CLAUDE.md` with no block is yours and is never touched. Run
+`cheap-worker init` to see the path, and check it before the first job.
+
+Hooks do not substitute for this: they stop a violation, the rules prevent the attempt.
 
 ## Brief a worker
 
@@ -118,8 +156,9 @@ export CHEAP_WORKER_API_KEY=...            # or CHEAP_WORKER_KEY_CMD='your-vault
 export CHEAP_WORKER_PRICE_IN=0.06 CHEAP_WORKER_PRICE_CACHE=0.003 CHEAP_WORKER_PRICE_OUT=0.24
 ```
 
-Prices are your provider's USD per million tokens and have no defaults: a guessed price turns the
-savings figure into fiction. The reference prices (what the job would have cost on the tier you
+The three prices cover the default model; others come from the prices file above. Prices are your
+provider's USD per million tokens and have no defaults: a guessed price turns the savings figure
+into fiction, so an unpriced job is flagged instead. The reference prices (what the job would have cost on the tier you
 would otherwise have used) default to 2 / 0.10 / 10; set `CHEAP_WORKER_REF_PRICE_*` to match.
 
 The slim directory has none of your guard hooks unless you copy them into its `settings.json`. Do
@@ -134,7 +173,7 @@ retries. A cheaper model that needs two escalations costs more than a dearer one
 
 Report numbers from the tools, never estimates:
 
-- `cheap-worker savings`: jobs, how many succeeded, worker spend, reference spend, saved.
+- `cheap-worker savings`: jobs, how many succeeded, how many were unpriced and on which models, worker spend, reference spend, saved.
 - The ledger itself: `~/.local/state/cheap-worker/ledger.jsonl`, one JSON line per job with tokens,
   both costs, exit code and the first 300 characters of the result.
 - `ccusage` (`bunx ccusage daily`, `bunx ccusage blocks --active`) for what the premium tiers

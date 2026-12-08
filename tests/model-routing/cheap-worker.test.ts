@@ -63,6 +63,7 @@ function stubClaude(emit: string, exitCode = 0): void {
     "$ANTHROPIC_AUTH_TOKEN" "\${CLAUDE_CONFIG_DIR:-}" "\${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-}"
   printf 'SUBAGENT=%s APIKEY=%s\\n' "$CLAUDE_CODE_SUBAGENT_MODEL" "\${ANTHROPIC_API_KEY:-unset}"
 } >>${calls}
+cp "\${CLAUDE_CONFIG_DIR:-/nonexistent}/CLAUDE.md" ${join(work, 'seen-claude.md')} 2>/dev/null
 ${emit}
 exit ${exitCode}
 `,
@@ -161,13 +162,18 @@ describe('cheap-worker run', () => {
     expect(existsSync(ledgerPath())).toBe(false);
   });
 
-  test('refuses to run without worker prices', () => {
+  test('marks a job unpriced, never free, when its model has no price', () => {
     const env = baseEnv();
-    delete (env as Record<string, string | undefined>).CHEAP_WORKER_PRICE_OUT;
+    for (const k of ['PRICE_IN', 'PRICE_CACHE', 'PRICE_OUT']) {
+      delete (env as Record<string, string | undefined>)[`CHEAP_WORKER_${k}`];
+    }
     const result = run(['run', 'x', 'Bash(git:*)', 'p'], env);
-    expect(result.status).toBe(2);
-    expect(result.stderr).toContain('CHEAP_WORKER_PRICE_OUT is not set');
-    expect(existsSync(calls)).toBe(false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain('no price for model worker-model');
+    const [line] = ledgerLines();
+    expect(line.priced).toBe(false);
+    expect(line.worker_usd).toBeNull();
+    expect(line.reference_usd).toBeCloseTo(7.2, 9);
   });
 
   test('rejects a price that is not a number', () => {
@@ -179,10 +185,73 @@ describe('cheap-worker run', () => {
     expect(result.stderr).toContain('CHEAP_WORKER_PRICE_IN must be a non-negative number');
   });
 
+  test('rejects a partly set price triple', () => {
+    const env = baseEnv();
+    delete (env as Record<string, string | undefined>).CHEAP_WORKER_PRICE_OUT;
+    const result = run(['run', 'x', 'Bash(git:*)', 'p'], env);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('set all of CHEAP_WORKER_PRICE_IN');
+  });
+
   test('never writes the key to the ledger or the claude arguments', () => {
     run(['run', 'x', 'Bash(git:*)', 'p']);
     expect(readFileSync(ledgerPath(), 'utf-8')).not.toContain(SECRET);
     expect(readFileSync(calls, 'utf-8').split('\n')[0]).not.toContain(SECRET);
+  });
+});
+
+describe('cheap-worker --model', () => {
+  const pricesFile = () => join(work, 'prices.txt');
+
+  test('runs the job on the named model and prices it from the table', () => {
+    writeFileSync(pricesFile(), '# id in cache out\nbig-model 1 0.5 4\n');
+    const result = run(['run', '--model', 'big-model', 'read', 'Read', 'p'], {
+      ...baseEnv(),
+      CHEAP_WORKER_PRICES_FILE: pricesFile(),
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(calls, 'utf-8')).toContain('MODEL=big-model');
+    const [line] = ledgerLines();
+    expect(line.model).toBe('big-model');
+    expect(line.priced).toBe(true);
+    // 1M*1 + 2M*0.5 + 0.5M*4
+    expect(line.worker_usd).toBeCloseTo(4, 9);
+  });
+
+  test('the environment price belongs to the default model only', () => {
+    const result = run(['run', '--model', 'other-model', 'x', 'Read', 'p']);
+    expect(result.status, result.stderr).toBe(0);
+    expect(ledgerLines()[0].priced).toBe(false);
+    expect(ledgerLines()[0].worker_usd).toBeNull();
+  });
+
+  test('without the flag the configured model and its price apply', () => {
+    run(['run', 'x', 'Read', 'p']);
+    expect(readFileSync(calls, 'utf-8')).toContain('MODEL=worker-model');
+    expect(ledgerLines()[0].worker_usd).toBeCloseTo(0.186, 9);
+  });
+
+  test('a model absent from the table stays unpriced', () => {
+    writeFileSync(pricesFile(), 'big-model 1 0.5 4\n');
+    run(['run', '--model', 'mystery', 'x', 'Read', 'p'], {
+      ...baseEnv(),
+      CHEAP_WORKER_PRICES_FILE: pricesFile(),
+    });
+    expect(ledgerLines()[0].priced).toBe(false);
+  });
+
+  test('rejects a malformed table price', () => {
+    writeFileSync(pricesFile(), 'big-model 1 free 4\n');
+    const result = run(['run', '--model', 'big-model', 'x', 'Read', 'p'], {
+      ...baseEnv(),
+      CHEAP_WORKER_PRICES_FILE: pricesFile(),
+    });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("must be numbers, got 'free'");
+  });
+
+  test('--model with no value is a usage error', () => {
+    expect(run(['run', '--model']).status).toBe(2);
   });
 });
 
@@ -273,6 +342,101 @@ describe('cheap-worker claude', () => {
   });
 });
 
+describe('cheap-worker house rules', () => {
+  let rules: string;
+  const slimDir = () => join(work, 'slim');
+  const claudeMd = () => join(slimDir(), 'CLAUDE.md');
+  const env = () => ({
+    ...baseEnv(),
+    CHEAP_WORKER_CONFIG_DIR: slimDir(),
+    CHEAP_WORKER_RULES_DIR: rules,
+  });
+
+  beforeEach(() => {
+    rules = join(work, 'rules');
+    mkdirSync(rules, { recursive: true });
+    writeFileSync(join(rules, 'coding-standards.md'), '# coding\n');
+    writeFileSync(join(rules, 'issue-tracking.md'), '# issues\n');
+    writeFileSync(join(rules, 'notes.txt'), 'not a rule\n');
+  });
+
+  test('the worker starts with every installed rule imported into its instructions', () => {
+    expect(run(['claude'], env()).status).toBe(0);
+    const seen = readFileSync(join(work, 'seen-claude.md'), 'utf-8');
+    expect(seen).toContain(`@${join(rules, 'coding-standards.md')}`);
+    expect(seen).toContain(`@${join(rules, 'issue-tracking.md')}`);
+    expect(seen).not.toContain('notes.txt');
+    for (const line of seen.split('\n').filter((l) => l.startsWith('@'))) {
+      expect(existsSync(line.slice(1)), line).toBe(true);
+    }
+  });
+
+  test('carries the machine rules a worker must not drop', () => {
+    run(['claude'], env());
+    const text = readFileSync(claudeMd(), 'utf-8').replace(/\s+/g, ' ');
+    for (const rule of [
+      'same rules as the main agent, no fewer',
+      '**Identity.**',
+      '**Git workflow.** Never commit to the default branch',
+      '**Secrets.**',
+      '**Heavy work.**',
+      '**Production.** No deploys',
+      'Never weaken an assertion',
+      'never route around the hook',
+    ]) {
+      expect(text, rule).toContain(rule);
+    }
+  });
+
+  test('picks up a rule installed after the first launch and keeps the owner text around the block', () => {
+    run(['claude'], env());
+    writeFileSync(claudeMd(), `${readFileSync(claudeMd(), 'utf-8')}\nOWNER TAIL\n`);
+    writeFileSync(join(rules, 'writing-discipline.md'), '# prose\n');
+    run(['claude'], env());
+    const text = readFileSync(claudeMd(), 'utf-8');
+    expect(text).toContain(`@${join(rules, 'writing-discipline.md')}`);
+    expect(text).toContain('OWNER TAIL');
+    expect(text.match(/cheap-worker:start/g)?.length).toBe(1);
+  });
+
+  test('leaves a hand-written CLAUDE.md without markers alone', () => {
+    mkdirSync(slimDir(), { recursive: true });
+    writeFileSync(claudeMd(), 'my own rules\n');
+    run(['claude'], env());
+    expect(readFileSync(claudeMd(), 'utf-8')).toBe('my own rules\n');
+  });
+
+  test('init --force rewrites it and prints the path', () => {
+    mkdirSync(slimDir(), { recursive: true });
+    writeFileSync(claudeMd(), 'my own rules\n');
+    const result = run(['init', '--force'], env());
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe(claudeMd());
+    expect(readFileSync(claudeMd(), 'utf-8')).toContain('cheap-worker:start');
+  });
+
+  test('a machine-rules file replaces the built-in section', () => {
+    writeFileSync(join(work, 'mine.md'), '## Machine rules\n\n- Sign commits as Example Owner.\n');
+    run(['claude'], { ...env(), CHEAP_WORKER_MACHINE_RULES: join(work, 'mine.md') });
+    const text = readFileSync(claudeMd(), 'utf-8');
+    expect(text).toContain('Sign commits as Example Owner.');
+    expect(text).not.toContain('**Heavy work.**');
+    expect(text).toContain(`@${join(rules, 'coding-standards.md')}`);
+  });
+
+  test('an unreadable machine-rules file stops the worker before it starts', () => {
+    const result = run(['claude'], { ...env(), CHEAP_WORKER_MACHINE_RULES: join(work, 'gone.md') });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('CHEAP_WORKER_MACHINE_RULES is not a readable file');
+    expect(existsSync(calls)).toBe(false);
+  });
+
+  test('FULL leaves the owner config alone and writes nothing', () => {
+    run(['claude'], { ...env(), CHEAP_WORKER_FULL: '1' });
+    expect(existsSync(claudeMd())).toBe(false);
+  });
+});
+
 describe('cheap-worker config file', () => {
   const configFile = () => join(work, 'cheap-worker.env');
   const bare = () => ({ CHEAP_WORKER_CONFIG: configFile() });
@@ -323,9 +487,22 @@ describe('cheap-worker savings', () => {
     const sum = JSON.parse(result.stdout);
     expect(sum.jobs).toBe(3);
     expect(sum.ok).toBe(2);
+    expect(sum.unpriced_jobs).toBe(0);
     expect(sum.worker_usd).toBeCloseTo(0.186 * 3, 9);
     expect(sum.reference_usd).toBeCloseTo(7.2 * 3, 9);
     expect(sum.saved_usd).toBeCloseTo((7.2 - 0.186) * 3, 9);
+  });
+
+  test('keeps unpriced jobs out of the dollar totals and names their models', () => {
+    run(['run', 'a', 'Read', 'p']);
+    run(['run', '--model', 'mystery', 'b', 'Read', 'p']);
+    const sum = JSON.parse(run(['savings']).stdout);
+    expect(sum.jobs).toBe(2);
+    expect(sum.priced_jobs).toBe(1);
+    expect(sum.unpriced_jobs).toBe(1);
+    expect(sum.unpriced_models).toEqual(['mystery']);
+    expect(sum.worker_usd).toBeCloseTo(0.186, 9);
+    expect(sum.reference_usd).toBeCloseTo(7.2, 9);
   });
 
   test('fails loudly when there is no ledger yet', () => {

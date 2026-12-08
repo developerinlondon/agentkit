@@ -68,10 +68,34 @@ describe('model-routing skill', () => {
     expect(flat).toContain('never estimates');
   });
 
+  test('picks the worker model per job and keeps the list illustrative', () => {
+    expect(flat).toContain('## Choose the model per job');
+    expect(flat).toContain('cheap-worker run --model');
+    expect(flat).toContain('small, fast "flash" model');
+    expect(flat).toContain('larger long-context model');
+    expect(flat).toContain('kimi-k3.1-pro');
+    expect(flat).toContain('glm-5.3');
+    expect(flat).toContain('The ids above are examples');
+    expect(flat).toContain('recorded as unpriced');
+    expect(flat).toContain('never counted as free');
+  });
+
+  test('routes on cost and difficulty only', () => {
+    expect(flat).toContain('Route on cost and difficulty only');
+    expect(flat).not.toMatch(/abliterat|uncensor|jailbreak|refus/i);
+  });
+
+  test('tells the dispatcher a worker gets the same rules, no fewer', () => {
+    expect(flat).toContain('same house rules as the main agent, no fewer');
+    expect(flat).toContain('Cheap must not mean unruly');
+    expect(flat).toContain('`@`-import of every file in your agentkit rules directory');
+    expect(flat).toContain('CHEAP_WORKER_MACHINE_RULES');
+  });
+
   test('every command the skill names exists as a tool', () => {
     const tool = join(repoRoot, 'tools', 'cheap-worker');
     expect(statSync(tool).mode & 0o111).not.toBe(0);
-    for (const sub of ['run', 'savings', 'claude']) {
+    for (const sub of ['run', 'savings', 'claude', 'init']) {
       expect(readFileSync(tool, 'utf-8')).toContain(`${sub})`);
     }
   });
@@ -90,6 +114,10 @@ describe('model-routing skill', () => {
       '.claude-os',
       'claude-os',
       'os-task',
+      'developerinlondon',
+      'wizardsupreme',
+      '11F993',
+      '@gmail',
     ]) {
       expect(shipped, leak).not.toContain(leak);
     }
