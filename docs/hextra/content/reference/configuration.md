@@ -194,6 +194,46 @@ Refuses to end a turn while delegated work is still running with no bounded poll
 artefact. Repositories opt out without touching the global config:
 `git config agentkit.waitpolice.enabled false`.
 
+## `selfmatch-police`
+
+| Key       | Type | Default |
+| --------- | ---- | ------- |
+| `enabled` | bool | `true`  |
+
+Refuses `pgrep -f` and `pkill -f` with a pattern that matches the shell running it. Repositories opt
+out with `git config agentkit.selfmatchpolice.enabled false`.
+
+## `session-police`
+
+| Key       | Type    | Default |
+| --------- | ------- | ------- |
+| `enabled` | bool    | `true`  |
+| `warn_mb` | integer | `40`    |
+| `band_mb` | integer | `10`    |
+
+Warns when the session transcript passes `warn_mb` megabytes, then again every `band_mb` above it.
+`AGENTKIT_SESSION_WARN_MB` and `AGENTKIT_SESSION_BAND_MB` override both for one session. Repositories
+opt out with `git config agentkit.sessionpolice.enabled false`.
+
+## `dispatch-police`
+
+| Key            | Type   | Default                        |
+| -------------- | ------ | ------------------------------ |
+| `enabled`      | bool   | `true`                         |
+| `mode`         | string | `warn` (or `refuse`)           |
+| `refuse_from`  | date   | unset (`YYYY-MM-DD`, UTC)      |
+| `ref_pattern`  | ERE    | Neutron key, `owner/repo#N`, `#N` |
+
+Warns when an `Agent` or `Task` spawn lacks a work item reference or an `Estimate: $X` line;
+`mode: refuse`, or `refuse_from` once its day arrives (on or after), makes that a refusal. The
+hook acts only where a Neutron project is named (`git config agentkit.neutron.project` or
+`neutron-work: project:`); `neutron-work: cost_project:` names where cost is logged. `ref_pattern`
+replaces the default reference pattern; single-quote ERE values so backslashes survive, and an
+ERE grep rejects is ignored. `AGENTKIT_DISPATCH_MODE`, `AGENTKIT_DISPATCH_REFUSE_FROM` and
+`AGENTKIT_DISPATCH_REF_PATTERN` override the keys for one session; `AGENTKIT_DISPATCH_TODAY` is a
+test-only clock override. Repositories opt out with
+`git config agentkit.dispatchpolice.enabled false`.
+
 ## `wip`
 
 Read by the `wip` surface, the `plan-gate` checker and the `plan-police` hook.

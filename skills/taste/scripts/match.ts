@@ -16,6 +16,9 @@ function captured(pattern: string, subject: string): { matched: boolean; capture
   return { matched: captures.length > 0, captures };
 }
 
+// Tells the caller the thread is up, so the time spent starting it is not charged to the match.
+// Posted after the handler below is installed: a message sent earlier would be dropped.
+
 // One rule's pattern against one command, on a thread that can be terminated.
 // A regular expression cannot be interrupted once it starts backtracking, so the
 // only way to bound it is to run it somewhere abandonable.
@@ -25,6 +28,9 @@ self.onmessage = (event: MessageEvent) => {
     subject: string;
     capture?: boolean;
   };
+  // Sent before the pattern runs, so the deadline measures the match and not how long a busy
+  // machine took to hand it over. A backtracking pattern still blocks the thread after this.
+  postMessage({ started: true });
   try {
     postMessage(
       capture === true
@@ -35,3 +41,5 @@ self.onmessage = (event: MessageEvent) => {
     postMessage({ failed: (error as Error).message });
   }
 };
+
+postMessage({ ready: true });

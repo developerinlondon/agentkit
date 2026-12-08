@@ -166,6 +166,143 @@ describe('wait-police detects live delegated work', () => {
   });
 });
 
+function spawnBackgroundAgent(description: string, agentId: string): Entry[] {
+  const toolUseId = `toolu_bg_${agentId}`;
+  return [
+    assistant({ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description, prompt: 'work' } }),
+    user({
+      type: 'tool_result',
+      tool_use_id: toolUseId,
+      content: [{
+        type: 'text',
+        text:
+          `Async agent launched successfully.\nagentId: ${agentId} (internal ID - do not mention to user.)\nThe agent is working in the background.`,
+      }],
+    }),
+  ];
+}
+
+function taskStopped(id: string, label: string): Entry[] {
+  const toolUseId = `toolu_stop_${id}`;
+  return [
+    assistant({ type: 'tool_use', id: toolUseId, name: 'TaskStop', input: { task_id: id } }),
+    user({
+      type: 'tool_result',
+      tool_use_id: toolUseId,
+      content: JSON.stringify({ message: `Successfully stopped task: ${id} (${label})`, task_id: id }),
+    }),
+  ];
+}
+
+describe('wait-police clears background work that ended without an idle notification', () => {
+  test('a background agent still running blocks, naming it', () => {
+    const out = run(spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'));
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain('build the map');
+  });
+
+  test('a background agent whose task notification arrived is not live', () => {
+    expect(run([...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'), bgDone('a1111c4bcf04d1a06')])).toBe('');
+  });
+
+  test('a background agent stopped with TaskStop is not live', () => {
+    expect(run([...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'), ...taskStopped('a1111c4bcf04d1a06', 'build the map')]))
+      .toBe('');
+  });
+
+  test('a background Bash task stopped with TaskStop is not live', () => {
+    expect(run([...bgStart('bxyz123', 'bun run build'), ...taskStopped('bxyz123', 'bun run build')])).toBe('');
+  });
+
+  test('stopping one background agent does not clear another', () => {
+    const out = run([
+      ...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'),
+      ...spawnBackgroundAgent('write the search', 'a714fcbd651aca0a2'),
+      ...taskStopped('a1111c4bcf04d1a06', 'build the map'),
+    ]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain('write the search');
+    expect(reason(out)).not.toContain('build the map');
+  });
+});
+
+// A foreground agent's tool_result is its final report: the harness only writes
+// the trailing usage block once the agent has finished, so the result itself is
+// the completion signal. No task-notification or idle_notification follows it.
+function spawnForegroundAgent(description: string, agentId: string): Entry[] {
+  const toolUseId = `toolu_fg_${agentId}`;
+  return [
+    assistant({
+      type: 'tool_use',
+      id: toolUseId,
+      name: 'Agent',
+      input: { description, subagent_type: 'general-purpose', run_in_background: false, prompt: 'work' },
+    }),
+    user({
+      type: 'tool_result',
+      tool_use_id: toolUseId,
+      content: [{
+        type: 'text',
+        text: `Renamed the function; all 4 tests pass.\nagentId: ${agentId} (use SendMessage with to: '${agentId}', `
+          + `summary: '<5-10 word recap>' to continue this agent)\n<usage>subagent_tokens: 31419\ntool_uses: 12\n`
+          + 'duration_ms: 20264</usage>',
+      }],
+    }),
+  ];
+}
+
+describe('wait-police clears a foreground subagent that has returned', () => {
+  test('a foreground agent whose report came back is not live', () => {
+    expect(run(spawnForegroundAgent('rename and fix', 'abdfc43108fbc36cc'))).toBe('');
+  });
+
+  test('a returned foreground agent does not clear a background agent still running', () => {
+    const out = run([
+      ...spawnBackgroundAgent('build the map', 'a1111c4bcf04d1a06'),
+      ...spawnForegroundAgent('rename and fix', 'abdfc43108fbc36cc'),
+    ]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain('build the map');
+    expect(reason(out)).not.toContain('rename and fix');
+  });
+
+  test('a returned foreground agent does not clear a teammate with no idle notification', () => {
+    const out = run([...spawnAgent('lane-a'), ...spawnForegroundAgent('rename and fix', 'abdfc43108fbc36cc')]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain('lane-a');
+  });
+});
+
+// SendMessage to a returned agent resumes it in the background, addressed by its
+// raw agentId; its task-notification later carries that same id as task-id.
+describe('wait-police clears an agent resumed with SendMessage once it notifies', () => {
+  const id = 'a63a78c9274d29197';
+
+  test('a resumed agent whose task notification arrived is not live', () => {
+    expect(run([...spawnForegroundAgent('reply alpha', id), sendMessage(id), bgDone(id)])).toBe('');
+  });
+
+  test('a resumed agent with no notification yet still blocks', () => {
+    const out = run([...spawnForegroundAgent('reply alpha', id), sendMessage(id)]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain(id);
+  });
+
+  test('a notification for one resumed agent does not clear another', () => {
+    const other = 'a714fcbd651aca0a2';
+    const out = run([
+      ...spawnForegroundAgent('reply alpha', id),
+      ...spawnForegroundAgent('reply gamma', other),
+      sendMessage(id),
+      sendMessage(other),
+      bgDone(id),
+    ]);
+    expect(blocked(out)).toBe(true);
+    expect(reason(out)).toContain(other);
+    expect(reason(out)).not.toContain(id);
+  });
+});
+
 describe('wait-police finds notifications relayed inside a tool_result', () => {
   test('an idle notification relayed as a tool_result string clears the subagent', () => {
     const out = run([
@@ -317,5 +454,6 @@ describe('the packaged copy behaves the same', () => {
   test('the plugin hook blocks and allows identically', () => {
     expect(blocked(run(spawnAgent('lane-a'), { hookPath: pluginHook }))).toBe(true);
     expect(run([...spawnAgent('lane-a'), agentIdle('lane-a')], { hookPath: pluginHook })).toBe('');
+    expect(run(spawnForegroundAgent('rename and fix', 'abdfc43108fbc36cc'), { hookPath: pluginHook })).toBe('');
   });
 });

@@ -52,8 +52,9 @@ echo '{"toolName":"run_terminal_command","toolInput":{"command":"git push --forc
   | ~/.claude/hooks/git-police.sh
 ```
 
-Both must print a deny JSON with `decision: "deny"` **and**
-`hookSpecificOutput.permissionDecision: "deny"`.
+Both must print a deny JSON with `hookSpecificOutput.permissionDecision: "deny"` and a top-level
+`decision`: `"deny"` for the Grok payload, `"block"` for the Claude one (Claude Code rejects any
+other value and lets the command run).
 
 ### Optional: disable Claude harness scan
 
@@ -78,11 +79,11 @@ with `matcher: "Bash"` still fires on `run_terminal_command`. Scripts must still
 read **both** key styles and treat Grok tool names as Bash/Edit/Write families.
 That logic lives in `hooks/claude/lib/hook-input.sh`.
 
-Deny responses dual-emit:
+Deny responses dual-emit (top-level `decision` is `deny` for a Grok payload, `block` for Claude):
 
 ```json
 {
-  "decision": "deny",
+  "decision": "block",
   "reason": "…",
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",

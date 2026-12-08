@@ -88,6 +88,7 @@ describe('fail-closed hook supervisor', () => {
       const result = run(path);
       expect(result.status).toBe(0);
       expect(result.stdout).toContain('"permissionDecision":"deny"');
+      expect(result.stdout).toContain('"decision":"block"');
       expect(result.stdout).toContain('fail-closed hook supervisor');
     }
   });

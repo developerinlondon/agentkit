@@ -25,7 +25,7 @@ const globalInstallTimeoutMs = 60_000;
 // The review gate is an explicit opt-in kit: nothing installs it implicitly.
 const WITH_REVIEW = ['--with', 'adversarial-review'];
 // Full canonical parity needs every hook-owning kit selected.
-const WITH_ALL_HOOK_KITS = [...WITH_REVIEW, '--with', 'brain'];
+const WITH_ALL_HOOK_KITS = [...WITH_REVIEW, '--with', 'brain', '--with', 'neutron'];
 const WITH_MEMORY = ['--with', 'brain'];
 // Hook wiring is what these pin, not dependency fetching. The real bun-install
 // path is exercised once, by the first test in tests/install-prompt.test.ts.
@@ -146,11 +146,12 @@ describe('Claude Code and Codex hook wiring', () => {
       // The canonical file carries the whole wiring; a default install ships it
       // minus the kit-owned hooks: the review gate leaves the Bash kit and takes
       // the merge-shaped matcher kit with it, the memory hooks leave PostToolUse
-      // and take the SessionStart kit with them. The write-gate kit is core and
-      // stays.
-      expect(canonical.hooks.PreToolUse).toHaveLength(3);
+      // and take the SessionStart kit with them, and the agent-spawn gate leaves
+      // with the neutron kit. The write-gate kit is core and stays.
+      expect(canonical.hooks.PreToolUse).toHaveLength(4);
       expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write']);
       expect(commandNames(settings.hooks.PreToolUse[1].hooks)).toEqual(['plan-police.sh']);
+      expect(existsSync(join(claudeDir, 'hooks', 'dispatch-police.sh'))).toBe(false);
       expect(commandNames(settings.hooks.PreToolUse[0].hooks)).toEqual(
         commandNames(canonical.hooks.PreToolUse[0].hooks).filter(
           (name) => name !== 'review-police.sh',
@@ -225,6 +226,30 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, globalInstallTimeoutMs);
 
+  test('--with neutron wires the agent-spawn gate and deselecting it removes script and wiring', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const claudeDir = join(home, '.claude');
+
+    try {
+      let result = runGlobalInstall(home, {}, ['--with', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      let settings = installedSettings(claudeDir);
+      expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write', 'Agent|Task']);
+      expect(commandNames(settings.hooks.PreToolUse[2].hooks)).toEqual(['dispatch-police.sh']);
+      const path = join(claudeDir, 'hooks', 'dispatch-police.sh');
+      expect(existsSync(path), path).toBe(true);
+      expect(statSync(path).mode & 0o111, path).not.toBe(0);
+
+      result = runGlobalInstall(home, {}, ['--without', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      settings = installedSettings(claudeDir);
+      expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write']);
+      expect(existsSync(path), path).toBe(false);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
   test('deselecting the brain kit removes installed brain hooks and their wiring', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
     const claudeDir = join(home, '.claude');
@@ -247,6 +272,159 @@ describe('Claude Code and Codex hook wiring', () => {
       // it: the hook stays installed and stays wired.
       expect(existsSync(join(claudeDir, 'hooks', 'taste-police.sh'))).toBe(true);
       expect(commandNames(settings.hooks.PreToolUse[0].hooks)).toContain('taste-police.sh');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
+  // Other tooling wires UserPromptSubmit too (a keyword detector, say). A
+  // wholesale replace would silently unwire it on every agentkit install.
+  test('appends session-police to UserPromptSubmit without dropping foreign entries', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(
+        join(claudeDir, 'settings.json'),
+        JSON.stringify({
+          hooks: {
+            UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node /tmp/keyword-detector.mjs' }] }],
+          },
+        }),
+      );
+
+      let result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      const commands = installedSettings(claudeDir).hooks.UserPromptSubmit.flatMap((kit: any) =>
+        commandNames(kit.hooks),
+      );
+      expect(commands).toEqual(['keyword-detector.mjs', 'session-police.sh']);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
+  const userPoliceSettings = {
+    hooks: {
+      PreToolUse: [
+        { matcher: 'Bash', hooks: [{ type: 'command', command: '$HOME/bin/my-bash-guard.sh' }] },
+        { matcher: 'MyCustomTool', hooks: [{ type: 'command', command: '$HOME/bin/custom-guard.sh' }] },
+        {
+          matcher: 'Bash|Edit',
+          hooks: [
+            { type: 'command', command: 'node /plugins/omc/scripts/pre-tool-use.mjs' },
+            { type: 'command', command: '$HOME/.claude/hooks/git-police.sh' },
+            { type: 'command', command: '$HOME/bin/my-git-police.sh' },
+          ],
+        },
+      ],
+      PostToolUse: [{ matcher: 'Edit|Write', hooks: [{ type: 'command', command: '$HOME/bin/my-post.sh' }] }],
+      Stop: [{ hooks: [{ type: 'command', command: '$HOME/bin/my-stop.sh' }] }],
+    },
+  };
+
+  function eventCommands(settings: any, event: string): string[] {
+    return settings.hooks[event].flatMap((kit: any) => commandNames(kit.hooks));
+  }
+
+  test('keeps user and foreign PreToolUse/PostToolUse/Stop entries and never duplicates agentkit ones', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(userPoliceSettings));
+
+      let result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const first = installedSettings(claudeDir);
+      result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const settings = installedSettings(claudeDir);
+      expect(settings).toEqual(first);
+
+      const pre = settings.hooks.PreToolUse;
+      expect(pre[0]).toEqual(userPoliceSettings.hooks.PreToolUse[0]);
+      expect(pre[1]).toEqual(userPoliceSettings.hooks.PreToolUse[1]);
+      expect(pre[2].hooks.map((h: any) => h.command)).toEqual([
+        'node /plugins/omc/scripts/pre-tool-use.mjs',
+        '$HOME/bin/my-git-police.sh',
+      ]);
+      const commands = eventCommands(settings, 'PreToolUse');
+      expect(commands.filter((c) => c === 'git-police.sh')).toHaveLength(1);
+      expect(pre.filter((kit: any) => kit.matcher === 'Bash')).toHaveLength(2);
+      expect(eventCommands(settings, 'PostToolUse')).toContain('my-post.sh');
+      expect(eventCommands(settings, 'PostToolUse')).toContain('format-police.sh');
+      expect(eventCommands(settings, 'Stop')).toEqual(['my-stop.sh', 'chime.sh done', 'wait-police.sh']);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
+  test('--without neutron removes dispatch-police wiring but keeps user PreToolUse entries', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(userPoliceSettings));
+
+      let result = runGlobalInstall(home, {}, ['--with', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(eventCommands(installedSettings(claudeDir), 'PreToolUse')).toContain('dispatch-police.sh');
+
+      result = runGlobalInstall(home, {}, ['--without', 'neutron']);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      const commands = eventCommands(installedSettings(claudeDir), 'PreToolUse');
+      expect(commands).not.toContain('dispatch-police.sh');
+      expect(commands).toContain('my-bash-guard.sh');
+      expect(commands).toContain('custom-guard.sh');
+      expect(commands).toContain('pre-tool-use.mjs');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 3 * globalInstallTimeoutMs);
+
+  // The strip once matched basenames as substrings, so a user's own
+  // $HOME/bin/chime.sh (any name sharing text with an agentkit hook) vanished.
+  test('keeps a foreign UserPromptSubmit script that merely resembles an agentkit hook name', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(
+        join(claudeDir, 'settings.json'),
+        JSON.stringify({
+          hooks: {
+            UserPromptSubmit: [
+              {
+                hooks: [
+                  { type: 'command', command: '$HOME/bin/chime.sh' },
+                  { type: 'command', command: '$HOME/bin/my-session-police.sh' },
+                  { type: 'command', command: '$HOME/.claude/hooks/session-police.sh' },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+
+      for (let pass = 0; pass < 2; pass++) {
+        const result = runGlobalInstall(home);
+        expect(result.status, result.stderr.toString()).toBe(0);
+      }
+
+      const commands = installedSettings(claudeDir).hooks.UserPromptSubmit.flatMap((kit: any) =>
+        kit.hooks.map((hook: any) => hook.command),
+      );
+      expect(commands).toContain('$HOME/bin/chime.sh');
+      expect(commands).toContain('$HOME/bin/my-session-police.sh');
+      expect(commands.filter((command: string) => command.endsWith('/hooks/session-police.sh'))).toHaveLength(1);
     } finally {
       rmSync(home, { force: true, recursive: true });
     }

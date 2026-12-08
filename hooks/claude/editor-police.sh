@@ -11,6 +11,11 @@ RE_FLOW_LIST='^repos:[[:space:]]*\[(.*)\][[:space:]]*$'
 
 # shellcheck source=lib/hook-input.sh
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
+SHELL_TOKENS_LIB="${BASH_SOURCE[0]%/*}/lib/shell-tokens.sh"
+if [[ -r "$SHELL_TOKENS_LIB" ]]; then
+	# shellcheck source=lib/shell-tokens.sh
+	source "$SHELL_TOKENS_LIB"
+fi
 agentkit_slurp_input
 
 # The gate needs jq to read its input and awk to read the command. Missing
@@ -20,7 +25,7 @@ for dep in jq awk; do
 	command -v "$dep" >/dev/null 2>&1 && continue
 	[[ "$AGENTKIT_RAW_INPUT" == *commit* ]] || exit 0
 	reason="EDITOR GATE UNCHECKED (editor-police)\n$dep is not on PATH, so this command could not be checked for a commit in a repo whose commits must name the person editing. Install $dep (or fix PATH) and retry."
-	printf '{"decision":"deny","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason" "$reason"
+	printf '{"decision":"%s","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(agentkit_deny_decision)" "$reason" "$reason"
 	exit 0
 done
 
@@ -77,91 +82,33 @@ load_config() {
 }
 load_config
 case "$(printf '%s' "$ENABLED" | tr '[:upper:]' '[:lower:]')" in false | no | off | 0) exit 0 ;; esac
+((${#REPOS[@]})) || exit 0
 
-# Which repo each commit targets is resolved from the command the way git-police
-# does it, not pattern-matched over the raw text. One linear awk pass splits the
-# command into simple segments on ; & && | || ( ) { } and unquoted newlines and
-# tokenises each with shell quoting honoured and nothing expanded, so an
-# unexpanded $(…) stays the literal text it is. Segments arrive \002-terminated
-# with tokens \003-separated. A comment runs from an unquoted # at a token
-# boundary to the end of its line. A substitution, `…` or $(…), opens a new
-# segment even inside double quotes, since bash runs it. A heredoc body is data, not code: bash does not
-# quote-parse it, so on << the delimiter is noted and the body lines are
-# swallowed at the next unquoted newline. A segment still inside an open quote
-# at the end is marked with a leading \005 and skipped, because bash refuses
-# such a command outright.
+# The 10-second hook timeout is a pass, not a refusal, so a command too big to
+# judge in time is refused up front. The bounds are sized for macOS's bash 3.2
+# and awk 20200816, the slowest pair the hook runs on.
+MAX_BYTES=262144
+MAX_SEPARATORS=12000
+MAX_SEGMENTS=1500
+MAX_NESTED=100
+deny_unchecked() {
+	agentkit_deny_json "EDITOR GATE UNCHECKED (editor-police)
+$1"
+	exit 0
+}
+deny_budget() {
+	deny_unchecked "This command is larger than the gate can check inside its time budget ($1). Split it up, or write it to a script file and run that."
+}
+command_bytes() { local LC_ALL=C; BYTES=${#COMMAND}; }
+[[ -r "$SHELL_TOKENS_LIB" || "$COMMAND" != *commit* ]] || deny_unchecked "lib/shell-tokens.sh is missing or unreadable, so this commit could not be checked. Reinstall agentkit hooks, then retry."
+command_bytes
+((BYTES <= MAX_BYTES)) || deny_budget "more than $MAX_BYTES bytes"
+# The tokenizer's own record and field markers; bash treats them as ordinary
+# characters, so one inside the command would desynchronise the parse.
+[[ "$COMMAND" != *[$'\001\002\003\004\005\006\007']* ]] || deny_unchecked "This command contains a control character (0x01-0x07) the gate cannot parse. Remove it, or write the command to a script file and run that."
+
 glob_to_regex() { local g="$1"; g="${g//./\\.}"; g="${g//\*/[^/]+}"; printf '%s' "$g"; }
 
-tokenize() {
-	LC_ALL=C awk 'BEGIN { RS = "\001" }
-	{
-		s = $0; n = length(s); seg = ""; tok = ""; intok = 0; q = ""; nhd = 0; reopen = 0
-		for (i = 1; i <= n; i++) {
-			c = substr(s, i, 1)
-			if (q == "" && c == "#" && !intok) {
-				j = index(substr(s, i), "\n"); i = (j ? i + j - 2 : n); continue
-			}
-			if (q == "" && c == "<" && substr(s, i + 1, 1) == "<" && substr(s, i + 2, 1) == "<") {
-				if (intok) { seg = seg tok "\003"; tok = ""; intok = 0 }
-				i += 2; continue
-			}
-			if (q == "" && c == "<" && substr(s, i + 1, 1) == "<") {
-				if (intok) { seg = seg tok "\003"; tok = ""; intok = 0 }
-				i += 2; if (substr(s, i, 1) == "-") i++
-				while (substr(s, i, 1) == " " || substr(s, i, 1) == "\t") i++
-				d = ""
-				while (i <= n) {
-					c = substr(s, i, 1)
-					if (c == " " || c == "\t" || c == "\n" || c == ";" || c == "|" || c == "&" || c == ")") break
-					if (c != "\047" && c != "\"" && c != "\\") d = d c
-					i++
-				}
-				hd[++nhd] = d; i--; continue
-			}
-			if (q == "" && c == "\n" && nhd > 0) {
-				if (intok) { seg = seg tok "\003"; tok = ""; intok = 0 }
-				printf "%s\002", seg; seg = ""
-				for (h = 1; h <= nhd; h++) {
-					while (i <= n) {
-						j = index(substr(s, i + 1), "\n")
-						line = (j ? substr(s, i + 1, j - 1) : substr(s, i + 1))
-						i = (j ? i + j : n + 1)
-						t = line; sub(/^\t+/, "", t)
-						if (t == hd[h]) break
-					}
-				}
-				nhd = 0; i--; continue
-			}
-			if (q != "") {
-				if (c == q) { q = "" }
-				else if (q == "\"" && (c == "`" || (c == "$" && substr(s, i + 1, 1) == "("))) {
-					if (intok) { seg = seg tok "\003"; tok = ""; intok = 0 }
-					printf "%s\002", seg; seg = ""; q = ""; reopen = 1
-					if (c == "$") i++
-				}
-				else if (q == "\"" && c == "\\" && substr(s, i + 1, 1) == "\n") { i++ }
-				else if (q == "\"" && c == "\\") { i++; tok = tok substr(s, i, 1) }
-				else { tok = tok c }
-				intok = 1; continue
-			}
-			if (c == "\047" || c == "\"") { q = c; intok = 1; continue }
-			if (c == "\\" && substr(s, i + 1, 1) == "\n") { i++; continue }
-			if (c == "\\") { i++; tok = tok substr(s, i, 1); intok = 1; continue }
-			if (c == " " || c == "\t") { if (intok) { seg = seg tok "\003"; tok = ""; intok = 0 }; continue }
-			if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}" || c == "`" || c == "\n") {
-				if (intok) { seg = seg tok "\003"; tok = ""; intok = 0 }
-				printf "%s\002", seg; seg = ""
-				if (reopen && (c == "`" || c == ")")) { q = "\""; reopen = 0; intok = 1; continue }
-				d = substr(s, i + 1, 1)
-				if ((c == "&" && d == "&") || (c == "|" && d == "|")) i++
-				continue
-			}
-			tok = tok c; intok = 1
-		}
-		if (intok) seg = seg tok "\003"
-		if (q != "") printf "\005%s\002", seg; else printf "%s\002", seg
-	}'
-}
 
 abs_path() {
 	local d="${1/#\~/$HOME}"
@@ -276,9 +223,9 @@ TRAILER=""
 # sh -c '…', eval "…". Judged like the outer one, with its own cd tracking.
 nested_command() {
 	local i=0 t
-	GIT_DIR=""; skip_prefix; i=$PREFIX_END
+	GIT_DIR=""; NESTED=""; skip_prefix; i=$PREFIX_END
 	case "${TOKS[i]:-}" in
-	eval) printf '%s' "${TOKS[*]:i+1}"; return 0 ;;
+	eval) NESTED="${TOKS[*]:i+1}"; return 0 ;;
 	bash | sh | zsh | dash | ksh) ;;
 	*) return 1 ;;
 	esac
@@ -286,7 +233,7 @@ nested_command() {
 		t="${TOKS[i]}"
 		case "$t" in
 		--*) ;;
-		-*c*) printf '%s' "${TOKS[i + 1]:-}"; return 0 ;;
+		-*c*) NESTED="${TOKS[i + 1]:-}"; return 0 ;;
 		-*) ;;
 		*) return 1 ;;
 		esac
@@ -295,17 +242,19 @@ nested_command() {
 }
 
 SEGMENTS=0
+NESTED_RUNS=0
 judge() {
-	local depth="$2" rec inner saved_cwd roots root
+	local depth="$2" rec saved_cwd roots root ended=0
 	while IFS= read -r -d $'\002' rec || [[ -n "$rec" ]]; do
+		[[ "$rec" == $'\006' ]] && deny_budget "more than $MAX_SEPARATORS statement separators"
+		if [[ "$rec" == $'\007' ]]; then ended=1; continue; fi
 		[[ -z "$rec" || "$rec" == $'\005'* ]] && continue
-		if ((++SEGMENTS > 1500)); then
-			agentkit_deny_json "EDITOR GATE UNCHECKED (editor-police)
-This command has more than 1500 shell statements, more than the gate can check inside its time budget. Split it up, or write it to a script file and run that."
-			exit 0
-		fi
-		TOKS=()
-		IFS=$'\003' read -r -d $'\004' -a TOKS <<<"${rec}"$'\004'
+		((++SEGMENTS <= MAX_SEGMENTS)) || deny_budget "more than $MAX_SEGMENTS shell statements"
+		# A here-string is a temp file per segment in bash 3.2; splitting is not.
+		set -f; IFS=$'\003'
+		# shellcheck disable=SC2206
+		TOKS=($rec)
+		IFS=$' \t\n'; set +f
 		((${#TOKS[@]})) || continue
 		if [[ "${TOKS[0]}" == cd || "${TOKS[0]}" == pushd || "${TOKS[0]}" == popd ]]; then
 			if [[ "${TOKS[0]}" == popd || "${TOKS[1]:-}" == - ]]; then
@@ -315,9 +264,10 @@ This command has more than 1500 shell statements, more than the gate can check i
 			fi
 			continue
 		fi
-		if ((depth < 3)) && inner="$(nested_command)"; then
+		if ((depth < 3)) && nested_command; then
+			((++NESTED_RUNS <= MAX_NESTED)) || deny_budget "more than $MAX_NESTED nested shell commands"
 			saved_cwd="$CWD"
-			judge "$inner" $((depth + 1))
+			judge "$NESTED" $((depth + 1))
 			CWD="$saved_cwd"
 			continue
 		fi
@@ -340,7 +290,9 @@ Add exactly this to the git commit that targets $root:
   --trailer=\"$TRAILER\"
 If someone else is editing now, first run: wiki-editor set <name> --session $SESSION"
 		exit 0
-	done < <(printf '%s' "$1" | tokenize)
+	done < <(printf '%s' "$1" | agentkit_tokenize "$MAX_SEPARATORS")
+	# A tokenizer that died part-way has said nothing, and nothing reads as allow.
+	((ended)) || deny_unchecked "The gate's parser stopped before the end of this command, so it could not be checked. Check that awk works (LC_ALL=C awk), then retry."
 }
 
 judge "$COMMAND" 0

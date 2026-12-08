@@ -5,9 +5,220 @@ top and ships with the next tag.
 
 Releasing: bump the PATCH version by default. A minor or major tier requires
 the owner's explicit agreement for that specific release, recorded in the
-release PR — "publish this" authorizes a release, never the tier.
+release PR — "publish this" authorizes a release, never the tier. Each release
+also tags `hugo/diagrams/v<same version>` on the release commit, so Hugo sites can
+pin the diagrams module.
 
 ## [Unreleased]
+
+- feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
+  estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an
+  item (`NC-135`, `#12`, `owner/repo#12`) and carry an `Estimate: $X` or `Budget: about $X` line.
+  It warns by default, telling the agent to create or name the item and log `work_estimate` first;
+  `mode: refuse`, or a `refuse_from` date that has arrived, makes it a refusal. No refusal date ships:
+  the example config sets `mode: warn`. It ships in the opt-in `neutron` kit and acts only where a
+  Neutron project is named. Fails open, including on an invalid `ref_pattern`. Off with
+  `AGENTKIT_SKIP_HOOKS=dispatch-police`, `enabled: false` under `dispatch-police:`, or
+  `git config agentkit.dispatchpolice.enabled false`. New `agentkit_hook_string` helper in
+  `hooks/claude/lib/hook-switches.sh` reads free-text config values.
+- feat(skills): **`neutron-work-lifecycle`**, in a new opt-in `neutron` kit (`--with neutron`):
+  work runs against a Neutron item through the `work_*` tools, the estimate is written before
+  dispatch, runs are logged, items close with a verification note. Inert unless
+  `agentkit.neutron.project` or the global config names a project.
+- chore(skills): **`clickup-task-lifecycle` is deprecated** in favour of `neutron-work-lifecycle`.
+  It stays in the opt-in `clickup` kit (it was never in core) until ClickUp is cancelled.
+
+- feat(hooks): **`selfmatch-police` refuses a `pgrep -f` or `pkill -f` that matches its own
+  shell.** The Bash tool runs a command as `bash -c '<command text>'`, so that shell's command line
+  carries the pattern and a full-command-line match always finds it. Three
+  `while pgrep -f "slot.sh 3000"; do sleep 15; done` loops ran for two days after their target
+  exited. The refusal names the bracket form (`pgrep -f '[s]lot.sh 3000'`), waiting on the PID, and
+  `wait-for --file`. Heredoc bodies, comments and quoted text are tokenised away, so a commit message
+  that mentions `pgrep -f` passes. The shell tokenizer `editor-police` used moved to
+  `hooks/claude/lib/shell-tokens.sh` so both hooks share it.
+- feat(hooks): **`session-police` warns when the session transcript passes 40 MB.** A 55 MB session
+  froze its client with the main thread pinned until it was killed. On `UserPromptSubmit` the hook
+  reads the transcript's size (never its content) and, once per 10 MB band, tells the agent to warn
+  the user and recommend `/compact` or a fresh session. `warn_mb` and `band_mb` under
+  `session-police:` in config.yaml, or `AGENTKIT_SESSION_WARN_MB` / `AGENTKIT_SESSION_BAND_MB`.
+  The size of the file keeps growing after `/compact`, so a compacted session still gets the next
+  band's warning. The warning leads with a fresh-session handoff, since `/compact` does not shrink
+  the file.
+- fix(hooks): **`review-police` no longer skips a real merge as not-a-merge under load.** Its token
+  checks piped `printf` into `grep -q` under `pipefail`; `grep -q` exits on the first match, the
+  writer got SIGPIPE, and `has pr && has merge` read false. Every hook now matches with a
+  here-string, and a test refuses any `printf|echo ... | grep -q` pipe in `hooks/claude/`.
+- fix(hooks): **`mr-police`, `issue-police`, `kubectl-police` and `git-police` no longer fail open on
+  a large command.** `x=$(... | head -1)` and `echo | sed | grep -q` under `pipefail` exit 141 once
+  the consumer leaves early, and the harness reads a non-zero exit as allow: a REST pull-request
+  POST with a heredoc body over 32 KB went through unassigned. The lookups tolerate the SIGPIPE, the
+  token matchers in `review-police` no longer need a temp file (an unwritable `$TMPDIR` made `has`
+  read false), and the static guard now scans every producer, joined continuation lines, `head -1`
+  and the plugin copies.
+- fix(hooks): **`selfmatch-police` sees through more wrappers and no longer trips on `^`.** It
+  now skips `timeout --signal`, `sudo --user`, `env -u`, `exec -a`, `stdbuf`, `setsid`, `ionice`,
+  `chrt`, `doas` and `xargs`, and allows a pattern with a `^` anchor, which grep applies per line but
+  pgrep applies to the whole command line. `issue-police` matches required labels as literal names.
+- fix(install): **the settings merge keeps other tools' `UserPromptSubmit` hooks.** It already
+  appended to `SessionStart` instead of replacing it; `UserPromptSubmit` now gets the same
+  treatment, so wiring `session-police` does not unwire a keyword detector or similar.
+- feat(routing): **a skill and a tool for sending mechanical work to a cheaper model without
+  lowering the bar, in a new opt-in `routing` kit.** `--with routing` installs the `model-routing`
+  skill and the `cheap-worker` tool; a default install gets neither, because the worker's endpoint
+  is a third party that sees the code in scope. The skill gives the rubric for which tier takes a
+  task (cheap worker, Sonnet, Opus), the escalation triggers, four quality gates, how to brief a
+  worker, and how to report measured savings. `cheap-worker` runs Claude Code against any
+  Anthropic-compatible endpoint with a slim config dir (`claude`), runs one headless job and
+  appends a ledger line (`run`), sums the ledger against a labelled reference tier (`savings`),
+  writes the worker's `CLAUDE.md` (`init`), and prunes old run output (`prune`). Endpoint, model,
+  key and prices come from `CHEAP_WORKER_*` variables or a config file that is parsed, never
+  sourced. The key is an environment variable or the output of a command you name. `run --model`
+  picks a model per job and prices it from a table, with cache writes priced on their own; a model
+  or job with no price or usage data is ledgered as unpriced, never free. `run --env` passes
+  variables to the worker without a command prefix, and refuses ones that would redirect it or
+  steer its shell. Every launch drops ambient provider credentials, sets
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` so the worker's Bash commands cannot read the key, refreshes
+  a managed `CLAUDE.md` block that `@`-imports every agentkit rules file, and `run` refuses a worker
+  config with no `PreToolUse` hooks unless told otherwise. `savings` counts saved dollars from
+  successful jobs only and reports failed spend on its own.
+- fix(taste): **a loaded machine no longer turns a blocking taste's refusal into an allow.** The
+  250ms match deadline started before the matching thread had, so on a slow start the match was
+  skipped as "did not finish" and the command ran. The deadline now starts only once the thread
+  has reported it is up, and the start has its own 5s cap. A taste that still cannot be applied,
+  because its pattern outruns the deadline or the thread cannot start, is reported as `UNCHECKED:
+  ... The command was allowed`, the wording used for every other unknown. Tests delay the thread's
+  start past the deadline and past the cap and fail against the old behaviour.
+
+## v0.9.6 — 2026-12-06
+
+- feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
+  key in root-owned `/etc/agentkit/resource-guard.conf` (an integer from 1 to 4, 1 when absent)
+  sets how many may run concurrently. Each command takes the first free slot lock inside its
+  transient unit and exits 75 when all are taken, as the single lock did. Slot 1 keeps the old
+  `agentkit-run.lock` name, so a runner from before this change still excludes a new one; slots 2
+  and up use `agentkit-run.lock.2` to `.N`. A lock that cannot be opened now fails with 69 instead
+  of reading as busy. Every command still lands in the same `agent-work.slice`, so the aggregate
+  memory and CPU ceiling is unchanged, and the host headroom check still runs per command. A value
+  outside 1 to 4 fails closed. Hosts without the key keep exactly one slot. `bash` joins the
+  root-owned control binaries the preflight verifies, since it picks the slot inside the unit.
+  Upgrade every `bounded-run` copy on a host before adding `SLOTS`: older builds die on it as an
+  unknown key.
+
+## v0.9.5 — 2026-11-12
+
+v0.9.4 was tagged but never published: its tag run failed on the fix below, so no GitHub
+Release or docs went out. v0.9.5 carries every v0.9.4 entry plus this fix.
+
+- fix(release): **a release commit that also carries the diagrams module tag resolves to the
+  release.** Each release tags `hugo/diagrams/vX.Y.Z` on the same commit as `vX.Y.Z`, and
+  `git describe --tags` prefers the newer of two annotated tags. On v0.9.4 it named the module
+  tag: the install stamp read `hugo/diagrams/v0.9.4`, and the docs build stopped with
+  `versions: hugo/diagrams/v0.9.4 is not a version this script understands`. The install stamp,
+  the docs version list and the marketing site's version now describe only `v[0-9]*` tags. Tests
+  put both tags on one commit, with the module tag newer, and fail against the old resolvers. A
+  guard fails any `git describe --tags` in the repo that is not limited to release tags.
+
+## v0.9.4 — 2026-11-12
+
+Tagged, never published. These changes ship in v0.9.5.
+
+- fix(taste): **a judgment with almost no budget left says the budget ran out, not that git
+  failed.** The shared 5000ms judgment budget granted whatever was left, so a judgment that
+  started with a few milliseconds remaining ran `git diff` under that deadline and was reported
+  as `git could not be run … — no output`. Below 1000ms left, the budget now grants nothing and
+  the judgment reports the budget-spent notice without starting git or the provider. A git or
+  provider step that times out because the budget clamped it below its own cap reports the
+  budget as spent too; a timeout at the step's own cap, or a provider error, still names git or
+  the provider. A timeout counts as the budget's only when the budget cut the step's deadline
+  by at least 100ms; within that, it is timer jitter and the step's own timeout. On the
+  merge-request occasion, a git call that gives no answer while finding the target branch is
+  reported as itself, budget or git, instead of as `no default branch to compare against`, and
+  is not followed by further git calls that would blame the budget for it. The notice no
+  longer claims an earlier taste used the time, since one taste can spend it alone. Allow and
+  deny are unchanged: an unchecked judgment still allows with an UNCHECKED notice. The
+  command-lane judgment tests moved to `tests/taste/judgment-lane.test.ts`, with shared helpers
+  in `tests/taste/judgment-fixtures.ts`.
+- fix(editor-police): **the gate answers inside its timeout on a stock Mac, and refuses when it
+  cannot parse.** A hook that runs past its 10-second timeout lets the command through, and on
+  macOS's bash 3.2 and awk 20200816 the gate could. The 1500-statement limit only fired after
+  1500 statements had been parsed, each forking a subshell and, in bash 3.2, writing a temp file
+  for a here-string; under load that took 8.7 s for a command the limit should refuse at once.
+  The awk tokenizer also read the command with `substr` and grew tokens one character at a
+  time, both of which measure or copy the whole string on every call in that awk: a 150 KB
+  single word took 2.5 s and a 1 MB one more than 60 s. The hook now refuses, before
+  tokenizing, a command over 262144 bytes or 12000 statement separators, and refuses past 100
+  nested `bash -c` or `eval` commands. It splits segments without a fork or temp file and
+  tokenizes in one linear pass: a 250 KB word takes 0.7 s on Apple's awk 20200816. Any command
+  that mentions `commit` and crosses a bound is refused wherever it runs, once a repo is
+  configured; with none configured the hook exits before any of this. Two ways a commit could
+  pass unjudged are closed: a 0x01-0x07 byte in the command, which the tokenizer uses as a
+  marker and which restarted its quote state, is now refused, and a tokenizer that dies
+  part-way now refuses instead of reading as allow. Timing tests measure against half the
+  timeout the harness is actually given.
+- fix(tests): **the full suite passes on a Mac with no system Node.js.** The Hugo check-script
+  test ran `node` from a temp site outside the repo. Under proto, the shim there finds no pin.
+  On hosted macOS a system `node` answered, so the test passed there on an unpinned Node; on a
+  machine without one the shim failed with `proto::detect::failed`. The test now resolves `node` inside the repo and hands the script
+  that binary alone, through a scratch directory, so no other tool on PATH moves. The figure-fit
+  tests compared sizes the browser derives from a ratio (345.6px, 299.67px) with the rounded
+  quotient, and one browser's box rounded to 345 instead of 346; they now accept either integer
+  next to the quotient, while the column width stays exact, so a height cap that shrank the
+  wide figure still fails.
+- fix(ci): **a test slice passes only when its tests ran.** `scripts/check-test-slices.ts`
+  forwarded bun's exit code, so a test file that called `process.exit(0)` while loading ended
+  the run green with its tests unrun. The runner now streams bun's output as before and fails
+  a zero exit unless bun's closing summary, read from stderr only, reports at least one test;
+  a run ended by a signal fails too. The full-suite runner (`scripts/run-test-slices.ts`) applies
+  the same rule per file, so a file that defines no tests now fails there too, and it reads the
+  last count line, so a count printed by a test no longer stands in for bun's tally. Both pass
+  bun `./`-prefixed paths, which it matches exactly instead of as substring filters, and refuse
+  a summary whose "across M files" differs from the files they gave it. One case stays open: a
+  test that writes a summary with the right file count to stderr and then exits still passes,
+  because bun's output offers nothing to tell that line from bun's own.
+- fix(diagram): **every box and group in a Hugo figure has its own tooltip.** Nodes and groups
+  carry a `<title>` (label, plus `description` when set), so hovering one no longer shows the
+  figure's title;
+  where a description exists the script shows its own tip and drops the native one. A viewBox
+  may use commas or extra spaces, and one without four numbers, with a number out of range, or
+  with zero width or height is refused instead of crashing or mis-centring the icon. An unknown icon reports one error. Logo
+  ids are prefixed per drawn icon, so a page never repeats an id, and the enlarged copy rewrites
+  every `url(#…)` reference along with the ids. A bare `{{< diagram name >}}` counts as using
+  the spec in `/architecture.json`.
+- feat(diagram): **a Hugo module that draws docs figures from data at build time.** `hugo/diagrams/`
+  is its own Go module, imported as `github.com/developerinlondon/agentkit/hugo/diagrams` (tags
+  `hugo/diagrams/vX.Y.Z`). A figure is a YAML spec in a site's `data/diagrams/`, placed with
+  `{{< diagram "name" >}}`: flows on an explicit grid (groups, labelled orthogonal edges, notes)
+  and sequences (actors, messages, alt/else). The build renders inline SVG in the house style with
+  `<title>`/`<desc>`, a generated text version, and `/architecture.json` for agents; it fails on a
+  Mermaid code block, invalid specs, and a canvas whose smallest label would show below 8 px in
+  the text column. A small script highlights a node's connections on hover, tap or focus and opens any
+  figure at 1:1 in a full-viewport dialog. Icon layers: heroicons, plus the skill's CC0
+  simple-icons and logos packs (one source, `scripts/sync-hugo-diagram-icons.ts`), plus a
+  project's own packs as `@pack/name`. Project design tokens (colours, fonts, radii, light and
+  dark) restyle every figure; full-colour vendor logos are never recoloured. The `diagram` skill now
+  routes Hugo docs figures to the module and never to Mermaid, and the `documentation` skill no
+  longer tells agents to write Mermaid fences on Hugo docs sites. A project icon must be
+  well-formed XML; the module parses it and rebuilds it from an allowlist of shape elements and
+  attributes, each value checked against its own grammar, so no raw icon text reaches a page.
+  Common exports build as they are: a byte-order mark, comments and editor data are dropped, a
+  `style` attribute becomes presentation attributes, and the root's presentation attributes carry
+  over, chained gradients are resolved at build time, and prefixes bound to the SVG namespace
+  are read as SVG; the README's "Preparing icons" gives an svgo config for the rest. Design tokens are checked
+  against per-field grammars and font names are quoted by the module. Requires Hugo 0.164 or later. CI installs a pinned Hugo for the module's tests.
+- fix(install): **agent CLIs started from an IDE terminal run in the session slice again.** The
+  installer wrote the shim PATH block to `~/.bashrc` only, and skipped it when the block was already
+  there. A stock `~/.profile` sources `.bashrc` first and then prepends `~/.local/bin`, so a login
+  shell found the real `~/.local/bin/claude` ahead of the `agent-session` shim. code-server and VS
+  Code terminals are login shells, so every agent started from one ran inside
+  `code-server.service`'s cgroup instead of `agent-sessions.slice`. On 2026-09-04 that froze the
+  editor three times: unscoped `bun test` runs at 39 to 43 GiB pushed code-server past
+  `MemoryHigh=56G`, stalled every process in it and returned Cloudflare 524s. The block is now also
+  written to the login profile bash reads (`~/.bash_profile`, else `~/.bash_login`, else
+  `~/.profile`), and it strips any existing shim entry and prepends one in POSIX `sh`, so the shim
+  is forced to the front instead of skipped as already present. Every install rewrites the block,
+  which upgrades an older `.bashrc`-only install in place, and uninstall removes both copies. The
+  uninstall test plants a stock `~/.profile` and a real `~/.local/bin/claude` and asserts a `bash -l`
+  shell resolves `claude` to the shim; it fails against the v0.9.3 installer.
 
 ## v0.9.3 — 2026-09-21
 

@@ -1,6 +1,6 @@
 import { Glob, YAML } from 'bun';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 
 export const TEST_SLICES = {
   diagram: [
@@ -12,6 +12,7 @@ export const TEST_SLICES = {
     'tests/diagram/extract-model.test.ts',
     'tests/diagram/extract-sources.test.ts',
     'tests/diagram/house-root.test.ts',
+    'tests/diagram/hugo/module.test.ts',
     'tests/diagram/icons.test.ts',
     'tests/diagram/layout.test.ts',
     'tests/diagram/lockfile.test.ts',
@@ -26,6 +27,7 @@ export const TEST_SLICES = {
     'tests/docs/ci-toolchain.test.ts',
     'tests/docs/docs-tone.test.ts',
     'tests/docs/facts.test.ts',
+    'tests/docs/versions.test.ts',
   ],
   site: ['tests/site/links.test.ts'],
   hooks: [
@@ -40,9 +42,13 @@ export const TEST_SLICES = {
     'tests/hook-supervisor.test.ts',
     'tests/hooks-unbound-vars.test.ts',
     'tests/hooks/branch-wip-cap.test.ts',
+    'tests/hooks/dispatch-police.test.ts',
     'tests/hooks/editor-police.test.ts',
     'tests/hooks/issue-police.test.ts',
+    'tests/hooks/pipefail-early-exit.test.ts',
     'tests/hooks/prose-police.test.ts',
+    'tests/hooks/selfmatch-police.test.ts',
+    'tests/hooks/session-police.test.ts',
     'tests/hooks/wait-for.test.ts',
     'tests/hooks/wait-police.test.ts',
     'tests/kubectl-police.test.ts',
@@ -62,12 +68,18 @@ export const TEST_SLICES = {
     'tests/install/manifest-readers.test.ts',
     'tests/install/nested-packages.test.ts',
     'tests/install/plugin-scripts.test.ts',
+    'tests/install/release-tag.test.ts',
     'tests/install/skill-kits.test.ts',
     'tests/install/uninstall.test.ts',
     'tests/install/update-notice.test.ts',
     'tests/install/wizard.test.ts',
   ],
-  integrations: ['tests/infra-tools-mcp.test.ts', 'tests/test-slices.test.ts'],
+  integrations: [
+    'tests/infra-tools-mcp.test.ts',
+    'tests/model-routing/cheap-worker.test.ts',
+    'tests/model-routing/skill.test.ts',
+    'tests/test-slices.test.ts',
+  ],
   memory: [
     'tests/memory/memory-hooks.test.ts',
     'tests/memory/memory-sources.test.ts',
@@ -111,6 +123,7 @@ export const TEST_SLICES = {
     'tests/review-police/bypasses.test.ts',
     'tests/review-police/fail-closed.test.ts',
     'tests/review-police/forge-binding.test.ts',
+    'tests/review-police/pipe-early-exit.test.ts',
     'tests/review-police/police-hooks-parse.test.ts',
     'tests/review-police/probe-diagnostics.test.ts',
     'tests/review-police/probe-table.test.ts',
@@ -121,6 +134,7 @@ export const TEST_SLICES = {
   ],
   session: ['tests/session/agent-session.test.ts', 'tests/session/install-session-slice.test.ts'],
   taste: [
+    'tests/taste/judgment-lane.test.ts',
     'tests/taste/judgment.test.ts',
     'tests/taste/key-path.test.ts',
     'tests/taste/kinds.test.ts',
@@ -146,13 +160,23 @@ export const TEST_SLICES = {
 export type TestSlice = keyof typeof TEST_SLICES;
 export const DEFAULT_TEST_TIMEOUT_MS = 60_000;
 
-export function sliceCommand(slice: TestSlice): string[] {
+// Bun reads a bare relative argument as a substring filter, so `tests/a.test.ts` also
+// runs `x-tests/a.test.ts`; a `./` prefix or an absolute path names one file exactly.
+export function bunTestCommand(files: readonly string[]): string[] {
   return [
     process.execPath,
     'test',
     `--timeout=${DEFAULT_TEST_TIMEOUT_MS}`,
-    ...TEST_SLICES[slice],
+    ...files.map((file) => (isAbsolute(file) ? file : `./${file}`)),
   ];
+}
+
+export function sliceCommand(slice: TestSlice): string[] {
+  return bunTestCommand(TEST_SLICES[slice]);
+}
+
+export function sliceRun(slice: TestSlice): { cmd: string[]; files: number } {
+  return { cmd: sliceCommand(slice), files: TEST_SLICES[slice].length };
 }
 
 const repoRoot = join(import.meta.dir, '..');
@@ -334,15 +358,76 @@ function failForCoverage(errors: readonly string[]): never {
   process.exit(1);
 }
 
-function runSlice(slice: TestSlice): never {
-  const result = Bun.spawnSync({
-    cmd: sliceCommand(slice),
-    cwd: repoRoot,
-    env: process.env,
-    stdout: 'inherit',
-    stderr: 'inherit',
-  });
-  process.exit(result.exitCode);
+// A colored summary defeats anchored matching, and FORCE_COLOR reaches the children
+// through the inherited environment.
+export function plainOutput(output: string): string {
+  return output.replaceAll(/\u001b\[[0-9;]*m/g, '');
+}
+
+// Bun's completion line, read from stderr only: test code writes to stdout and could
+// print a summary-shaped line of its own. The last one is bun's, printed when the run ends.
+export function bunSummary(stderr: string): { tests: number; files: number } | null {
+  const lines = [...plainOutput(stderr).matchAll(/^Ran (\d+) tests? across (\d+) files?\./gm)];
+  const last = lines.at(-1);
+  return last ? { tests: Number(last[1]), files: Number(last[2]) } : null;
+}
+
+// A zero exit proves nothing on its own: a test file that calls process.exit(0) while
+// loading ends bun early, green, with its tests unrun. Only bun's closing summary,
+// naming at least one test, makes a zero exit a pass. Given exact paths, bun's summary
+// counts exactly the files it was given; any other count was echoed by test code in a run
+// that died early. A test that echoes a summary with the right count to stderr before
+// exiting still passes: from bun's output alone it is indistinguishable from bun's own.
+export function sliceVerdict(
+  exitCode: number,
+  signal: string | null,
+  stderr: string,
+  files: number,
+): { code: number; reason?: string } {
+  if (signal !== null) return { code: 1, reason: `bun was ended by ${signal}` };
+  if (exitCode !== 0) return { code: exitCode };
+  const summary = bunSummary(stderr);
+  if (summary === null) return { code: 1, reason: 'bun printed no test summary: the run ended before its tests reported' };
+  if (summary.files !== files) {
+    return { code: 1, reason: `bun's summary covers ${summary.files} files, the slice has ${files}` };
+  }
+  if (summary.tests === 0) return { code: 1, reason: 'the slice ran no tests' };
+  return { code: 0 };
+}
+
+const SUMMARY_TAIL = 64 * 1024;
+
+type Sink = { write(chunk: Uint8Array): unknown };
+
+// Runs a bun test command, streaming its output to the sinks (the terminal by default),
+// and returns the exit code the slice should report.
+export async function runChecked(
+  cmd: string[],
+  cwd: string,
+  label: string,
+  files: number,
+  sinks: { stdout: Sink; stderr: Sink } = { stdout: process.stdout, stderr: process.stderr },
+): Promise<number> {
+  const proc = Bun.spawn({ cmd, cwd, env: process.env, stdout: 'pipe', stderr: 'pipe' });
+  let stderrTail = '';
+  const relay = async (stream: ReadableStream<Uint8Array>, sink: Sink, keep: boolean) => {
+    const decoder = new TextDecoder();
+    for await (const chunk of stream) {
+      sink.write(chunk);
+      if (keep) stderrTail = (stderrTail + decoder.decode(chunk, { stream: true })).slice(-SUMMARY_TAIL);
+    }
+  };
+  await Promise.all([relay(proc.stdout, sinks.stdout, false), relay(proc.stderr, sinks.stderr, true)]);
+  const verdict = sliceVerdict(await proc.exited, proc.signalCode, stderrTail, files);
+  if (verdict.reason) {
+    sinks.stderr.write(new TextEncoder().encode(`check-test-slices: ${label}: ${verdict.reason}\n`));
+  }
+  return verdict.code;
+}
+
+export function runSlice(slice: TestSlice, run = runChecked): Promise<number> {
+  const { cmd, files } = sliceRun(slice);
+  return run(cmd, repoRoot, slice, files);
 }
 
 if (import.meta.main) {
@@ -370,5 +455,5 @@ if (import.meta.main) {
     process.exit(2);
   }
 
-  runSlice(requested as TestSlice);
+  process.exit(await runSlice(requested as TestSlice));
 }

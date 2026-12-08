@@ -225,6 +225,45 @@ wait-police:
   # Per-repo off switch: git config agentkit.waitpolice.enabled false
   enabled: true
 
+selfmatch-police:
+  # Refuses pgrep -f / pkill -f with a pattern that matches the shell running
+  # it. The Bash tool runs `bash -c '<command>'`, so a pattern that matches its
+  # own text (not '[s]lot.sh') always finds that shell.
+  # Per-repo off switch: git config agentkit.selfmatchpolice.enabled false
+  enabled: true
+
+session-police:
+  # Warns when the session transcript passes warn_mb, then every band_mb above
+  # it, so the user can hand off to a fresh session before the client freezes.
+  # Env overrides: AGENTKIT_SESSION_WARN_MB, AGENTKIT_SESSION_BAND_MB
+  enabled: true
+  warn_mb: 40
+  band_mb: 10
+
+# Names the Neutron project this machine works against. dispatch-police and the
+# neutron-work-lifecycle skill act only where a project is named here or by
+# `git config agentkit.neutron.project`. cost_project is where agent cost is
+# logged when it differs from the project that owns the work.
+neutron-work:
+  # project: NC
+  # cost_project: AK
+
+dispatch-police:
+  # No work item, no dispatch: an Agent/Task spawn must name a work item (NC-135,
+  # #12, owner/repo#12) and carry an `Estimate: $X`, `Budget: about $X` or
+  # `Estimate: 3 USD` line. Needs a Neutron project (neutron-work: above).
+  # mode: warn adds a notice; mode: refuse denies. refuse_from (YYYY-MM-DD, UTC)
+  # flips warn to refuse on that day and after; it ships unset.
+  # Env overrides: AGENTKIT_DISPATCH_MODE, AGENTKIT_DISPATCH_REFUSE_FROM,
+  # AGENTKIT_DISPATCH_REF_PATTERN (an ERE that replaces the default ref pattern).
+  # AGENTKIT_DISPATCH_TODAY overrides the clock and exists for tests only.
+  # Per-repo off switch: git config agentkit.dispatchpolice.enabled false
+  enabled: true
+  mode: warn
+  # refuse_from: YYYY-MM-DD
+  # ref_pattern: single-quote ERE values so backslashes survive, e.g. '[A-Z]{2,5}-[0-9]+|#[0-9]+'
+  # An ERE grep rejects is ignored and the default pattern applies.
+
 # Read by the `wip` status surface, the `plan-gate` checker, and the
 # plan-police hook. A repository's own .agentkit/config.yaml overrides this.
 wip:

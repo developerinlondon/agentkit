@@ -83,12 +83,22 @@ agentkit_is_file_write_tool() {
 	esac
 }
 
+# Top-level decision word for a deny. Claude Code validates it as approve|block
+# and treats anything else as a non-blocking hook error; Grok's payload carries
+# camelCase keys and expects "deny". Plain string match, so it works without jq.
+agentkit_deny_decision() {
+	case "${AGENTKIT_RAW_INPUT:-}" in
+	*'"toolName"'*) printf '%s' deny ;;
+	*) printf '%s' block ;;
+	esac
+}
+
 # Dual-emit Claude (hookSpecificOutput) and Grok ({decision, reason}) deny shapes.
 agentkit_deny_json() {
 	local reason="$1"
 	# shellcheck disable=SC2016 # jq program; dollar-prefixed names are jq variables.
-	_agentkit_jq -n --arg r "$reason" '{
-    decision: "deny",
+	_agentkit_jq -n --arg r "$reason" --arg d "$(agentkit_deny_decision)" '{
+    decision: $d,
     reason: $r,
     hookSpecificOutput: {
       hookEventName: "PreToolUse",

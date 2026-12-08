@@ -44,7 +44,13 @@
     {
       "name": "agentkit-clickup",
       "source": "./plugins-cc/agentkit-clickup",
-      "description": "ClickUp task and sprint lifecycle for teams that track work in ClickUp",
+      "description": "DEPRECATED, replaced by the neutron kit: ClickUp task and sprint lifecycle for teams that still track work in ClickUp",
+      "version": "0.3.1"
+    },
+    {
+      "name": "agentkit-neutron",
+      "source": "./plugins-cc/agentkit-neutron",
+      "description": "Neutron work-item lifecycle: every piece of work and every agent dispatch runs against an item with an estimate",
       "version": "0.3.1"
     },
     {
@@ -57,6 +63,12 @@
       "name": "agentkit-marketing",
       "source": "./plugins-cc/agentkit-marketing",
       "description": "Marketing skills: write what the company publishes, against a brief and in a voice a draft can fail",
+      "version": "0.3.1"
+    },
+    {
+      "name": "agentkit-routing",
+      "source": "./plugins-cc/agentkit-routing",
+      "description": "Model routing: send mechanical work to a cheaper worker model behind quality gates, with a cost ledger; the worker's endpoint is a third party",
       "version": "0.3.1"
     },
     {

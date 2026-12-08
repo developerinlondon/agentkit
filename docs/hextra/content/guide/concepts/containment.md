@@ -16,8 +16,11 @@ Linux only. It needs systemd user scopes and cgroup v2, and it declares that in 
 bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
 ```
 
-The command is passed as **argv without shell evaluation**, and only one `bounded-run` may run at a
-time — a lock, not a queue, so a second one fails rather than piling load on the first.
+The command is passed as **argv without shell evaluation**, and at most `SLOTS` `bounded-run`
+commands may run at once: 1 by default, up to 4 when root-owned `/etc/agentkit/resource-guard.conf`
+sets it. Slots are locks, not a queue, so a command that finds them all taken fails with exit 75
+rather than piling load on the others. Every concurrent command shares the one `agent-work.slice`
+ceiling.
 
 ```sh
 bounded-run --profile compile -- cargo build --release

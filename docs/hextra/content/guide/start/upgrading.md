@@ -49,6 +49,7 @@ artifacts:
 | ------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `adversarial-review`, `advisory-review`                 | removes managed instructions, skills, hooks, tools, prompts, and plugins |
 | `brain`, `product`, `clickup`, `workspace`, `marketing` | removes managed skills, hooks, settings entries, prompts, and plugins    |
+| `routing`                                               | removes the managed skill, the `cheap-worker` tool, and the plugin       |
 
 Real directories and plugins that agentkit does not own remain untouched. A real directory using the
 same name as an agentkit skill is **reported instead of deleted** — that is your own fork of a skill.

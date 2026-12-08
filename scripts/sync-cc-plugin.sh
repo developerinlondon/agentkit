@@ -22,6 +22,7 @@ fi
 # The review gate scripts ship in the adversarial-review kit's plugin, not core.
 REVIEW_PLUGIN_DIR="$REPO_DIR/plugins-cc/$(kit_plugin_id adversarial-review)"
 BRAIN_PLUGIN_DIR="$REPO_DIR/plugins-cc/$(kit_plugin_id brain)"
+NEUTRON_PLUGIN_DIR="$REPO_DIR/plugins-cc/$(kit_plugin_id neutron)"
 review_hook_script() {
 	case "$(basename "$1")" in
 	review-police.sh | fail-closed-hook.sh) return 0 ;;
@@ -34,13 +35,22 @@ brain_hook_script() {
 	esac
 	return 1
 }
-mkdir -p "$REVIEW_PLUGIN_DIR/hooks" "$REVIEW_PLUGIN_DIR/tools" "$BRAIN_PLUGIN_DIR/hooks"
+neutron_hook_script() {
+	case "$(basename "$1")" in
+	dispatch-police.sh) return 0 ;;
+	esac
+	return 1
+}
+mkdir -p "$REVIEW_PLUGIN_DIR/hooks" "$REVIEW_PLUGIN_DIR/tools" "$BRAIN_PLUGIN_DIR/hooks" "$NEUTRON_PLUGIN_DIR/hooks"
 for hook in "$REPO_DIR"/hooks/claude/*.sh; do
 	if review_hook_script "$hook"; then
 		cp "$hook" "$REVIEW_PLUGIN_DIR/hooks/$(basename "$hook")"
 		rm -f "$PLUGIN_DIR/hooks/$(basename "$hook")"
 	elif brain_hook_script "$hook"; then
 		cp "$hook" "$BRAIN_PLUGIN_DIR/hooks/$(basename "$hook")"
+		rm -f "$PLUGIN_DIR/hooks/$(basename "$hook")"
+	elif neutron_hook_script "$hook"; then
+		cp "$hook" "$NEUTRON_PLUGIN_DIR/hooks/$(basename "$hook")"
 		rm -f "$PLUGIN_DIR/hooks/$(basename "$hook")"
 	else
 		cp "$hook" "$PLUGIN_DIR/hooks/$(basename "$hook")"
@@ -49,26 +59,28 @@ done
 # A hook that changed kit must LEAVE its old plugin. The copy arms above only
 # evict from core, so a script promoted out of an opt-in kit would otherwise stay
 # behind as an unwired file the kit still ships.
-for kit_hooks in "$REVIEW_PLUGIN_DIR/hooks" "$BRAIN_PLUGIN_DIR/hooks"; do
+for kit_hooks in "$REVIEW_PLUGIN_DIR/hooks" "$BRAIN_PLUGIN_DIR/hooks" "$NEUTRON_PLUGIN_DIR/hooks"; do
 	for stale in "$kit_hooks"/*.sh; do
 		[[ -e "$stale" ]] || continue
 		case "$kit_hooks" in
 		"$REVIEW_PLUGIN_DIR/hooks") review_hook_script "$stale" && continue ;;
 		"$BRAIN_PLUGIN_DIR/hooks") brain_hook_script "$stale" && continue ;;
+		"$NEUTRON_PLUGIN_DIR/hooks") neutron_hook_script "$stale" && continue ;;
 		esac
 		rm -f "$stale"
 		echo "[sync] pruned $(basename "$stale") from ${kit_hooks#"$REPO_DIR/"} — no longer that kit's"
 	done
 done
-echo "[sync] hooks/claude/*.sh -> plugins-cc/{agentkit,agentkit-adversarial-review,agentkit-brain}/hooks/"
+echo "[sync] hooks/claude/*.sh -> plugins-cc/{agentkit,agentkit-adversarial-review,agentkit-brain,agentkit-neutron}/hooks/"
 
 # Shared helpers (dual Claude/Grok payload parsing). Must live next to the
 # scripts so `source "$(dirname …)/lib/hook-input.sh"` resolves.
 if [[ -d "$REPO_DIR/hooks/claude/lib" ]]; then
-	mkdir -p "$PLUGIN_DIR/hooks/lib" "$REVIEW_PLUGIN_DIR/hooks/lib" "$BRAIN_PLUGIN_DIR/hooks/lib"
+	mkdir -p "$PLUGIN_DIR/hooks/lib" "$REVIEW_PLUGIN_DIR/hooks/lib" "$BRAIN_PLUGIN_DIR/hooks/lib" "$NEUTRON_PLUGIN_DIR/hooks/lib"
 	cp -a "$REPO_DIR"/hooks/claude/lib/. "$PLUGIN_DIR/hooks/lib/"
 	cp -a "$REPO_DIR"/hooks/claude/lib/. "$REVIEW_PLUGIN_DIR/hooks/lib/"
 	cp -a "$REPO_DIR"/hooks/claude/lib/. "$BRAIN_PLUGIN_DIR/hooks/lib/"
+	cp -a "$REPO_DIR"/hooks/claude/lib/. "$NEUTRON_PLUGIN_DIR/hooks/lib/"
 	echo "[sync] hooks/claude/lib -> core + review + memory plugin hooks/lib/"
 fi
 
@@ -196,7 +208,11 @@ for tool in review-gate review-profile; do
 	chmod +x "$REVIEW_PLUGIN_DIR/tools/$tool"
 	rm -f "$PLUGIN_DIR/tools/$tool"
 done
-echo "[sync] portable hook tools -> core (bounded-run) + review plugin (gate, profile)"
+ROUTING_PLUGIN_DIR="$REPO_DIR/plugins-cc/$(kit_plugin_id routing)"
+mkdir -p "$ROUTING_PLUGIN_DIR/tools"
+cp "$REPO_DIR/tools/cheap-worker" "$ROUTING_PLUGIN_DIR/tools/cheap-worker"
+chmod +x "$ROUTING_PLUGIN_DIR/tools/cheap-worker"
+echo "[sync] portable hook tools -> core (bounded-run) + review plugin (gate, profile) + routing plugin (cheap-worker)"
 
 # Fail loudly if the result is an invalid plugin (best-effort: needs claude CLI).
 if command -v claude &>/dev/null; then
