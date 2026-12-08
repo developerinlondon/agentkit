@@ -147,7 +147,7 @@ describe('cheap-worker run', () => {
       out: 500_000,
       priced: true,
       usage_missing: false,
-      reference_tier: 'sonnet-class',
+      reference_tier: 'claude-sonnet-5.5',
       result: fixture.result,
     });
     expect(line.worker_usd).toBeCloseTo(WORKER_USD, 9);
@@ -318,6 +318,7 @@ describe('cheap-worker preconditions', () => {
       const result = run(['run', 'x', 'Read', 'p'], { ...baseEnv(), CHEAP_WORKER_CONFIG_DIR: dir });
       expect(result.status, JSON.stringify(settings)).toBe(2);
       expect(result.stderr).toContain('has no PreToolUse hooks');
+      expect(result.stderr).toContain('Guards that come only from plugins are not counted');
     }
     expect(existsSync(calls)).toBe(false);
   });
@@ -444,11 +445,33 @@ describe('cheap-worker --env', () => {
     'DYLD_INSERT_LIBRARIES',
     'SHELLOPTS',
     'BASHOPTS',
+    'HTTPS_PROXY',
+    'HTTP_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+    'https_proxy',
+    'http_proxy',
+    'all_proxy',
+    'no_proxy',
+    'NODE_OPTIONS',
+    'NODE_TLS_REJECT_UNAUTHORIZED',
+    'NODE_EXTRA_CA_CERTS',
+    'BUN_CONFIG_REGISTRY',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+    'REQUESTS_CA_BUNDLE',
+    'CURL_CA_BUNDLE',
+    'AWS_CA_BUNDLE',
   ])('refuses --env %s', (name) => {
     const result = run(['run', '--env', `${name}=x`, 'x', 'Read', 'p']);
     expect(result.status, name).toBe(2);
     expect(result.stderr, name).toContain(`--env cannot set ${name}`);
     expect(existsSync(calls)).toBe(false);
+  });
+
+  test.each(['JOB_FLAG', 'OTHER', 'MY_LIMIT', 'CASE_ID', 'SCRATCH_DIR'])('still allows an ordinary variable: %s', (name) => {
+    const result = run(['run', '--env', `${name}=1`, 'x', 'Read', 'p']);
+    expect(result.status, result.stderr).toBe(0);
   });
 
   test('a BASH_ENV script is never run by the tool or the worker', () => {
@@ -800,7 +823,7 @@ describe('cheap-worker savings', () => {
     expect(sum.jobs).toBe(3);
     expect(sum.ok).toBe(2);
     expect(sum.unpriced_jobs).toBe(0);
-    expect(sum.reference_tiers).toEqual(['sonnet-class']);
+    expect(sum.reference_tiers).toEqual(['claude-sonnet-5.5']);
     expect(sum.worker_usd).toBeCloseTo(WORKER_USD * 3, 9);
     expect(sum.ok_worker_usd).toBeCloseTo(WORKER_USD * 2, 9);
     expect(sum.ok_reference_usd).toBeCloseTo(REFERENCE_USD * 2, 9);

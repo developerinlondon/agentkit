@@ -131,7 +131,8 @@ and read it before the first job.
 
 Hooks do not substitute for this: they stop a violation, the rules prevent the attempt. The reverse
 holds too, so `run` refuses to start when the worker's config directory has no `PreToolUse` hooks.
-Copy the guards you rely on into its `settings.json` first. `CHEAP_WORKER_ALLOW_NO_HOOKS=1` is the
+Copy the guards you rely on into its `settings.json` first; guards that come only from plugins are
+not counted. `CHEAP_WORKER_ALLOW_NO_HOOKS=1` is the
 explicit way past that check.
 
 ## Brief a worker
@@ -149,8 +150,9 @@ A worker has none of your context. Write the brief so that it could be handed to
 - **Environment through `--env`, never as a prefix.** A command written `KEY=VAL tool ...` does not
   match an allowed-tools pattern such as `Bash(tool:*)`, so the worker is blocked. Pass what the job
   needs in the worker's environment: `cheap-worker run --env KEY=VAL ...`, repeatable. It cannot set
-  `ANTHROPIC_*`, `CHEAP_WORKER_*`, `CLAUDE_*`, `PATH`, `HOME`, `BASH_ENV` or other variables that
-  steer the shell or the loader. `--env` is not for secrets: the values are visible in `ps` and in
+  `ANTHROPIC_*`, `CHEAP_WORKER_*`, `CLAUDE_*`, proxy variables (`HTTPS_PROXY` and kin, in either case),
+  TLS-trust variables (`SSL_CERT_*`, anything with `_CA_` in its name), `NODE_*`, `BUN_*`, `PATH`,
+  `HOME`, `BASH_ENV` or other variables that steer the shell, the loader or the runtime. `--env` is not for secrets: the values are visible in `ps` and in
   the worker's transcript. Give the job a credential through a file the brief names, scoped to it.
 - **Stop conditions**: on any block, stop and report; never retry a variant to get around a hook.
 - **What not to do**: no merge to protected branches, no force push, no amend, no file outside scope.
@@ -179,7 +181,7 @@ export CHEAP_WORKER_PRICE_CACHE_WRITE=0.075 CHEAP_WORKER_PRICE_OUT=0.24
 The four prices cover the default model; others come from the prices file above. Prices are your
 provider's USD per million tokens and have no defaults: a guessed price turns the savings figure
 into fiction, so an unpriced job is flagged instead. The reference prices, which say what the job
-would have cost on the tier you would otherwise have used, default to Sonnet-class list prices
+would have cost on the tier you would otherwise have used, default to Claude Sonnet 5.5 list prices
 (2 / 0.10 / 2.50 / 10). Set `CHEAP_WORKER_REF_PRICE_*` and `CHEAP_WORKER_REF_LABEL` to match your
 own tier; the label appears in the ledger and the savings report.
 

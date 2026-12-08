@@ -125,6 +125,8 @@ describe('model-routing skill', () => {
     expect(flat).toContain('Environment through `--env`, never as a prefix.');
     expect(flat).toContain('`KEY=VAL tool ...` does not match an allowed-tools pattern');
     expect(flat).toContain('cheap-worker run --env KEY=VAL');
+    expect(flat).toContain('proxy variables (`HTTPS_PROXY` and kin, in either case)');
+    expect(flat).toContain('TLS-trust variables');
     expect(flat).toContain('`--env` is not for secrets');
     expect(flat).toContain('visible in `ps`');
   });
@@ -170,7 +172,7 @@ describe('model-routing skill', () => {
     expect(flat).toContain('never estimates');
     expect(flat).toContain('`failed_worker_usd` on its own');
     expect(flat).toContain('cheap-worker prune 14');
-    expect(flat).toContain('Sonnet-class list prices');
+    expect(flat).toContain('Claude Sonnet 5.5 list prices');
   });
 
   test('every command the skill names exists as a tool', () => {
