@@ -15,8 +15,9 @@ pin the diagrams module.
   estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an
   item (`NC-135`, `#12`, `owner/repo#12`) and carry an `Estimate: $X` or `Budget: about $X` line.
   It warns by default, telling the agent to create or name the item and log `work_estimate` first;
-  `mode: refuse`, or a `refuse_after` date that has passed, makes it a refusal. Set to warn with
-  `refuse_after: 2026-12-22` in `config.example.yaml`. Fails open. Off with
+  `mode: refuse`, or a `refuse_from` date that has arrived, makes it a refusal. No refusal date ships:
+  the example config sets `mode: warn`. It ships in the opt-in `neutron` kit and acts only where a
+  Neutron project is named. Fails open, including on an invalid `ref_pattern`. Off with
   `AGENTKIT_SKIP_HOOKS=dispatch-police`, `enabled: false` under `dispatch-police:`, or
   `git config agentkit.dispatchpolice.enabled false`. New `agentkit_hook_string` helper in
   `hooks/claude/lib/hook-switches.sh` reads free-text config values.

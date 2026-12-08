@@ -1,26 +1,33 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const repoRoot = dirname(dirname(import.meta.dir));
 const hook = join(repoRoot, 'hooks', 'claude', 'dispatch-police.sh');
-const pluginHook = join(repoRoot, 'plugins-cc', 'agentkit', 'hooks', 'dispatch-police.sh');
+const pluginHook = join(repoRoot, 'plugins-cc', 'agentkit-neutron', 'hooks', 'dispatch-police.sh');
+const NEUTRON = 'neutron-work:\n  project: NC\n';
 
 let home: string;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'agentkit-dispatch-home-'));
+  config('');
 });
 
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function config(body: string) {
+function rawConfig(body: string) {
   mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
   writeFileSync(join(home, '.config', 'agentkit', 'config.yaml'), body);
+}
+
+// Every config names a Neutron project: the hook does nothing without one.
+function config(body: string) {
+  rawConfig(NEUTRON + body);
 }
 
 function spawn(payload: unknown, env: Record<string, string> = {}, hookPath = hook) {
@@ -32,7 +39,7 @@ function spawn(payload: unknown, env: Record<string, string> = {}, hookPath = ho
       XDG_CONFIG_HOME: join(home, '.config'),
       AGENTKIT_SKIP_HOOKS: '',
       AGENTKIT_DISPATCH_MODE: '',
-      AGENTKIT_DISPATCH_REFUSE_AFTER: '',
+      AGENTKIT_DISPATCH_REFUSE_FROM: '',
       AGENTKIT_DISPATCH_REF_PATTERN: '',
       AGENTKIT_DISPATCH_TODAY: '2026-12-10',
       ...env,
@@ -107,6 +114,68 @@ describe('dispatch-police detection', () => {
     expect(verdict('see foo-NC-135 and a/NC-135\nEstimate: $1')).toBe('warn');
   });
 
+  test.each([
+    ['PD-015', 'PD-015 P4'],
+    ['PR-123', 'see PR-123'],
+    ['COVID-19', 'COVID-19 data'],
+    ['a hex colour', 'colour #000000'],
+    ['a hex colour without space', 'background:#000000;'],
+    ['Step #1', 'Step #1 do it'],
+    ['a # glued to a word', 'abc#'],
+  ])('%s is not a work item', (_name, text) => {
+    expect(verdict(`${text}\nEstimate: $1`)).toBe('warn');
+  });
+
+  test.each([
+    ['name#N', 'agentkit#544'],
+    ['a GitHub pull URL', 'https://github.com/o/r/pull/544'],
+    ['a GitLab issue URL', 'https://gitlab.com/g/r/-/issues/12'],
+    ['a merge request URL', 'https://gitlab.com/g/r/-/merge_requests/9'],
+    ['a lowercase key of the configured project', 'nc-135'],
+    ['a key after a colon', 'Tracking: Neutron NC-134'],
+    ['a key on a late line', 'a\nb\nc\nd\nNC-9'],
+    ['bare #N at the start of a line', '#12 fix'],
+    ['bare #N in prose', 'Fix #543 please'],
+  ])('%s is accepted as the work item ref', (_name, text) => {
+    expect(verdict(`${text}\nEstimate: $1`)).toBe('allow');
+  });
+
+  test('lowercase keys of another project are not refs', () => {
+    expect(verdict('top-10 and web-3\nEstimate: $1')).toBe('warn');
+  });
+
+  test.each([
+    'Cost estimate: $3',
+    'Estimate: 3 USD',
+    'Estimate: USD 3',
+    '**Estimate:** $3',
+    'Budget: ~$3',
+    'Estimate = $3',
+  ])('%s is an estimate', (line) => {
+    expect(verdict(`NC-1\n${line}`)).toBe('allow');
+  });
+
+  test.each([
+    'Budgets are tight so spend under $5',
+    'the estimate for the API is high, it costs $3 a call',
+    'Estimate: soon',
+  ])('%s is not an estimate', (line) => {
+    expect(verdict(`NC-1\n${line}`)).toBe('warn');
+  });
+
+  test('the advice names the accepted estimate forms', () => {
+    const result = spawn({ tool_name: 'Agent', tool_input: { prompt: 'NC-1' } });
+    const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+    expect(context).toContain('Estimate: $3');
+    expect(context).toContain('Estimate: 3 USD');
+  });
+
+  test('an invalid ref_pattern fails open to the default, even in refuse mode', () => {
+    config('dispatch-police:\n  mode: refuse\n  ref_pattern: "[A-Z"\n');
+    expect(verdict('NC-135\nEstimate: $3')).toBe('allow');
+    expect(verdict('nothing')).toBe('deny');
+  });
+
   test('ref_pattern from config replaces the default', () => {
     config('dispatch-police:\n  ref_pattern: "WORK[0-9]{3}"\n');
     expect(verdict('NC-135\nEstimate: $1')).toBe('warn');
@@ -135,6 +204,27 @@ describe('dispatch-police detection', () => {
   });
 });
 
+describe('dispatch-police Neutron gate', () => {
+  const refusing = { AGENTKIT_DISPATCH_MODE: 'refuse' };
+
+  test('with no Neutron project named it does nothing, even in refuse mode', () => {
+    rawConfig('dispatch-police:\n  mode: refuse\n');
+    expect(verdict('nothing', refusing)).toBe('allow');
+  });
+
+  test('neutron-work: project: in config.yaml arms it', () => {
+    rawConfig('neutron-work:\n  project: NC\n');
+    expect(verdict('nothing', refusing)).toBe('deny');
+  });
+
+  test('git config agentkit.neutron.project in the working repo arms it', () => {
+    rawConfig('');
+    spawnSync('git', ['init', '-q', home]);
+    spawnSync('git', ['-C', home, 'config', 'agentkit.neutron.project', 'NC']);
+    expect(verdict('nothing', refusing)).toBe('deny');
+  });
+});
+
 describe('dispatch-police mode', () => {
   test('defaults to warn', () => {
     expect(verdict('nothing')).toBe('warn');
@@ -155,29 +245,44 @@ describe('dispatch-police mode', () => {
     expect(verdict('nothing')).toBe('warn');
   });
 
-  test('refuse_after in the future still warns and names the date', () => {
-    config('dispatch-police:\n  mode: warn\n  refuse_after: 2026-12-22\n');
+  test('refuse_from in the future still warns and names the date', () => {
+    config('dispatch-police:\n  mode: warn\n  refuse_from: 2026-12-22\n');
     const result = spawn({ tool_name: 'Agent', tool_input: { prompt: 'x' } });
     expect(JSON.parse(result.stdout).hookSpecificOutput.additionalContext).toContain('2026-12-22');
     expect(verdict('x')).toBe('warn');
   });
 
-  test('refuse_after flips to a refusal on the date and after it', () => {
-    config('dispatch-police:\n  refuse_after: 2026-12-22\n');
+  test('refuse_from flips to a refusal on the date and after it', () => {
+    config('dispatch-police:\n  refuse_from: 2026-12-22\n');
     expect(verdict('x', { AGENTKIT_DISPATCH_TODAY: '2026-12-21' })).toBe('warn');
     expect(verdict('x', { AGENTKIT_DISPATCH_TODAY: '2026-12-22' })).toBe('deny');
     expect(verdict('x', { AGENTKIT_DISPATCH_TODAY: '2027-01-30' })).toBe('deny');
   });
 
-  test('refuse_after accepts an ISO timestamp and ignores garbage', () => {
-    config('dispatch-police:\n  refuse_after: "2026-12-22T00:00:00Z"\n');
+  test('refuse_from accepts an ISO timestamp', () => {
+    config('dispatch-police:\n  refuse_from: "2026-12-22T00:00:00Z"\n');
     expect(verdict('x', { AGENTKIT_DISPATCH_TODAY: '2026-12-23' })).toBe('deny');
-    config('dispatch-police:\n  refuse_after: next week\n');
-    expect(verdict('x', { AGENTKIT_DISPATCH_TODAY: '2030-01-01' })).toBe('warn');
   });
 
-  test('a compliant spawn passes after refuse_after', () => {
-    config('dispatch-police:\n  refuse_after: 2026-01-01\n');
+  test.each(['next week', '2026-1-5', '2026-12-22junk', 'x2026-12-22'])(
+    'an invalid refuse_from (%s) is ignored and the warning says so',
+    (bad) => {
+      config(`dispatch-police:\n  refuse_from: "${bad}"\n`);
+      const env = { AGENTKIT_DISPATCH_TODAY: '2030-01-01' };
+      expect(verdict('x', env)).toBe('warn');
+      const result = spawn({ tool_name: 'Agent', tool_input: { prompt: 'x' } }, env);
+      const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+      expect(context).toContain(`refuse_from '${bad}' is not a date; ignored`);
+      expect(context).not.toContain('becomes a refusal');
+    },
+  );
+
+  test('AGENTKIT_DISPATCH_REFUSE_FROM overrides config', () => {
+    expect(verdict('x', { AGENTKIT_DISPATCH_REFUSE_FROM: '2026-12-10' })).toBe('deny');
+  });
+
+  test('a compliant spawn passes after refuse_from', () => {
+    config('dispatch-police:\n  refuse_from: 2026-01-01\n');
     expect(verdict('NC-135\nEstimate: $3')).toBe('allow');
   });
 
@@ -186,6 +291,41 @@ describe('dispatch-police mode', () => {
     const reason = JSON.parse(result.stdout).hookSpecificOutput.permissionDecisionReason;
     expect(reason).toContain('work_estimate');
     expect(reason).toContain('AGENTKIT_SKIP_HOOKS=dispatch-police');
+  });
+});
+
+describe('shipped config and skill', () => {
+  const example = readFileSync(join(repoRoot, 'config.example.yaml'), 'utf-8');
+  const skill = readFileSync(join(repoRoot, 'skills', 'neutron-work-lifecycle', 'SKILL.md'), 'utf-8');
+
+  test('the example config never schedules a refusal', () => {
+    expect(example).toMatch(/^dispatch-police:/m);
+    expect(example).toMatch(/^ {2}mode: warn$/m);
+    expect(example).not.toMatch(/^ *refuse_(from|after):/m);
+    expect(example).toMatch(/^ *# refuse_from: YYYY-MM-DD/m);
+    expect(example).toMatch(/^neutron-work:/m);
+  });
+
+  test('the skill uses the real Neutron status enum and revision rule', () => {
+    for (const status of ['backlog', 'ready', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']) {
+      expect(skill).toContain(`\`${status}\``);
+    }
+    expect(skill).toContain('expected_revision');
+    expect(skill).toContain('work_projects');
+    expect(skill).not.toMatch(/\btodo\b|in-progress|in-review|per-project/);
+    expect(skill.indexOf('work_estimate')).toBeLessThan(skill.indexOf('work_move ready'));
+  });
+
+  test('the skill carries no host-specific details', () => {
+    expect(skill).not.toMatch(/eda host|agent-ledger-collect|\bAK\b/);
+    expect(skill).toContain('cost_project');
+  });
+
+  test('the plugin copies of the skill and hook match the sources', () => {
+    const pluginSkill = join(repoRoot, 'plugins-cc', 'agentkit-neutron', 'skills', 'neutron-work-lifecycle', 'SKILL.md');
+    expect(readFileSync(pluginSkill, 'utf-8')).toBe(skill);
+    expect(readFileSync(pluginHook, 'utf-8')).toBe(readFileSync(hook, 'utf-8'));
+    expect(existsSync(join(repoRoot, 'plugins-cc', 'agentkit', 'hooks', 'dispatch-police.sh'))).toBe(false);
   });
 });
 
