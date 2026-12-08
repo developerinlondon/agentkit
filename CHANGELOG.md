@@ -64,6 +64,13 @@ pin the diagrams module.
   a managed `CLAUDE.md` block that `@`-imports every agentkit rules file, and `run` refuses a worker
   config with no `PreToolUse` hooks unless told otherwise. `savings` counts saved dollars from
   successful jobs only and reports failed spend on its own.
+- fix(taste): **a loaded machine no longer turns a blocking taste's refusal into an allow.** The
+  250ms match deadline started before the matching thread had, so on a slow start the match was
+  skipped as "did not finish" and the command ran. The deadline now starts only once the thread
+  has reported it is up, and the start has its own 5s cap. A taste that still cannot be applied,
+  because its pattern outruns the deadline or the thread cannot start, is reported as `UNCHECKED:
+  ... The command was allowed`, the wording used for every other unknown. Tests delay the thread's
+  start past the deadline and past the cap and fail against the old behaviour.
 
 ## v0.9.6 — 2026-12-06
 
