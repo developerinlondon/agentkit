@@ -1172,31 +1172,30 @@ merge_claude_settings() {
 			echo "[claude] Adding hooks to existing: $settings_file"
 		fi
 
-		# Deep merge, except the shared events: `*` replaces arrays wholesale,
-		# and other tooling legitimately wires its own SessionStart and
-		# UserPromptSubmit entries. Those must survive, so agentkit's entries
-		# append after any earlier copy of an agentkit hook is stripped. The
-		# police events stay replace-semantics on purpose: there agentkit's
-		# wiring is the single source of truth.
+		# Every event is append-after-strip: `*` would replace arrays wholesale
+		# and drop entries other tooling or the user wired. Only commands naming
+		# an agentkit script are stripped, per command inside each matcher
+		# block, so user matcher blocks stay intact. agentkit's canonical blocks
+		# are then appended as their own blocks, even when a user block shares
+		# the matcher. Stripping also covers events absent from the canonical
+		# wiring, so deselecting a kit removes its entries.
 		local agentkit_hooks_json
 		agentkit_hooks_json="$(for hook_file in "$REPO_DIR"/hooks/claude/*.sh; do
 			basename "$hook_file"
 		done | jq -R . | jq -s .)"
 		echo "$existing" | jq --argjson new_hooks "$hooks_json" \
 			--argjson ourScripts "$agentkit_hooks_json" '
-      ["SessionStart", "UserPromptSubmit"] as $shared
-      | (.hooks // {}) as $before
-      | . * ($new_hooks | reduce $shared[] as $e (.; del(.hooks[$e])))
-      | reduce $shared[] as $e (.;
-          .hooks[$e] = (
-            (($before[$e] // [])
-              | map(.hooks = ((.hooks // []) | map(select(
-                  ((.command // "") as $c | any($ourScripts[]; . as $h | $c | test("/hooks/" + ($h | gsub("\\."; "\\.")) + "( |$)"))) | not
-                ))))
-              | map(select((.hooks | length) > 0))
-            ) + ($new_hooks.hooks[$e] // [])
-          )
-          | if (.hooks[$e] | length) == 0 then del(.hooks[$e]) else . end)
+      def without_agentkit:
+        map(.hooks = ((.hooks // []) | map(select(
+          ((.command // "") as $c | any($ourScripts[]; . as $h | $c | test("/hooks/" + ($h | gsub("\\."; "\\.")) + "( |$)"))) | not
+        ))))
+        | map(select((.hooks | length) > 0));
+      (.hooks // {}) as $before
+      | .hooks = (
+          reduce ((($before | keys) + ($new_hooks.hooks | keys)) | unique)[] as $e ({};
+            ((($before[$e] // []) | without_agentkit) + ($new_hooks.hooks[$e] // [])) as $merged
+            | if ($merged | length) == 0 then . else .[$e] = $merged end)
+        )
     ' >"${settings_file}.tmp"
 		mv "${settings_file}.tmp" "$settings_file"
 	else
