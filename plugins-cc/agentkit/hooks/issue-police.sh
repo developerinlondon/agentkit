@@ -71,7 +71,7 @@ deny() {
 # A body file is as much the issue text as an inline --body is. Relative paths
 # resolve against a `cd <path>` prefix when the command carries one, since that
 # is the directory the forge CLI itself would run in.
-TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1)
+TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1 || true)
 TARGET_DIR="${TARGET_DIR/#\~/$HOME}"
 
 # glab issue create has no file-based --description equivalent (verified
@@ -343,9 +343,10 @@ LABELS_WANTED=""
 
 labels_all_known() {
 	local known="$1" label
-	for label in $(echo "$LABELS_WANTED" | tr ',' ' '); do
-		grep -qxF "$label" <<<"$known" || return 1
-	done
+	while IFS= read -r label; do
+		[[ -z "$label" ]] && continue
+		grep -qxF -- "$label" < <(printf '%s\n' "$known") || return 1
+	done < <(printf '%s\n' "$LABELS_WANTED" | tr ',' '\n')
 	return 0
 }
 

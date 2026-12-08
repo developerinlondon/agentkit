@@ -71,6 +71,20 @@ describe('selfmatch-police denies patterns that match their own shell', () => {
     ['sudo with a user before the tool', 'sudo -u root pkill -f foo'],
     ['timeout with a signal before the tool', 'timeout -s KILL 5 pgrep -f foo'],
     ['nice with an adjustment before the tool', 'nice -n 5 pgrep -f foo'],
+    ['timeout with a long signal option', 'timeout --signal KILL 5 pgrep -f foo'],
+    ['timeout with a long kill-after option', 'timeout --kill-after 3 5 pgrep -f foo'],
+    ['sudo with a long user option', 'sudo --user root pkill -f foo'],
+    ['sudo with a long group option', 'sudo --group wheel pkill -f foo'],
+    ['env unsetting a variable', 'env -u X pgrep -f foo'],
+    ['env with a long unset option', 'env --unset X pgrep -f foo'],
+    ['env changing directory', 'env -C /tmp pgrep -f foo'],
+    ['exec naming argv0', 'exec -a n pgrep -f foo'],
+    ['stdbuf with a fused mode', 'stdbuf -oL pgrep -f foo'],
+    ['setsid', 'setsid pkill -f foo'],
+    ['ionice with a class', 'ionice -c 3 pgrep -f foo'],
+    ['chrt with a priority', 'chrt -f 10 pgrep -f foo'],
+    ['doas with a user', 'doas -u root pkill -f foo'],
+    ['xargs with a count', 'xargs -n 1 pkill -f foo'],
   ])('%s', (_label, command) => {
     expect(denied(command)).toBe(true);
   });
@@ -106,6 +120,9 @@ describe('selfmatch-police allows what cannot self-match', () => {
     ['procps-ng -A inside a cluster', 'pgrep -Aaf slot.sh'],
     ['procps-ng --ignore-ancestors', 'pgrep --ignore-ancestors -f slot.sh'],
     ['an unmatched regex, which pgrep would reject too', "pgrep -f 'foo[('"],
+    // grep anchors ^ at every line of the command, pgrep only at the start of the whole command line.
+    ['a ^ anchor, which the multi-line grep would match on a later line', "echo ok\nslot.sh 3000\npgrep -f '^slot.sh'"],
+    ['a ^ anchor on one alternative', "echo ok\nslot.sh 3000\npgrep -f 'x|^slot.sh'"],
   ])('%s', (_label, command) => {
     expect(denied(command)).toBe(false);
   });

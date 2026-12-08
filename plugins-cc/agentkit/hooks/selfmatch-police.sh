@@ -86,6 +86,9 @@ full_match_pattern() {
 # A here-string, not a pipe into grep -q: grep exiting early SIGPIPEs the writer.
 self_matching() {
 	[[ "$PATTERN" == *'$'* || "$PATTERN" == *'`'* ]] && return 1
+	# pgrep anchors ^ at the start of the whole command line, grep at every line.
+	local anchor='(^|[(|])\^'
+	[[ "$PATTERN" =~ $anchor ]] && return 1
 	grep -qE -e "$PATTERN" <<<"$COMMAND" 2>/dev/null
 }
 
@@ -144,17 +147,20 @@ while IFS= read -r -d $'\002' rec || [[ -n "$rec" ]]; do
 	i=0 wrapper=""
 	while ((i < ${#TOKS[@]})); do
 		case "$wrapper:${TOKS[i]}" in
-		sudo:-[ugT] | timeout:-[sk] | nice:-n)
+		sudo:-[ugT] | sudo:--user | sudo:--group | timeout:-[sk] | timeout:--signal | timeout:--kill-after | \
+			nice:-n | nice:--adjustment | env:-[uC] | env:--unset | env:--chdir | exec:-a | \
+			ionice:-[cnp] | doas:-u | xargs:-[nPILdsEa])
 			i=$((i + 2))
 			continue
 			;;
 		esac
 		case "${TOKS[i]}" in
-		sudo | timeout | nice) wrapper="${TOKS[i]}" ;;
+		sudo | timeout | nice | env | exec | ionice | doas | xargs) wrapper="${TOKS[i]}" ;;
 		esac
 		case "${TOKS[i]}" in
 		if | then | elif | else | do | while | until | '!' | '{' | env | sudo | command | exec | nice | \
-			time | nohup | timeout | -- | -* | *=* | [0-9]*) i=$((i + 1)) ;;
+			time | nohup | timeout | stdbuf | setsid | ionice | chrt | doas | xargs | \
+			-- | -* | *=* | [0-9]*) i=$((i + 1)) ;;
 		*) break ;;
 		esac
 	done

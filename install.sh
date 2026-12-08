@@ -551,7 +551,7 @@ install_skills() {
 				(cd "$target" && "$bun_bin" install --silent)
 				# Build-time artifacts (e.g. browser bundles) are gitignored and
 				# produced at install via the skill's own build script.
-				if grep -A3 '"scripts"' "$target/package.json" | grep -q '"build"'; then
+				if grep -q '"build"' < <(grep -A3 '"scripts"' "$target/package.json"); then
 					echo "[skills] Building: $skill_name"
 					(cd "$target" && "$bun_bin" run build >/dev/null)
 				fi

@@ -31,6 +31,17 @@ pin the diagrams module.
   checks piped `printf` into `grep -q` under `pipefail`; `grep -q` exits on the first match, the
   writer got SIGPIPE, and `has pr && has merge` read false. Every hook now matches with a
   here-string, and a test refuses any `printf|echo ... | grep -q` pipe in `hooks/claude/`.
+- fix(hooks): **`mr-police`, `issue-police`, `kubectl-police` and `git-police` no longer fail open on
+  a large command.** `x=$(... | head -1)` and `echo | sed | grep -q` under `pipefail` exit 141 once
+  the consumer leaves early, and the harness reads a non-zero exit as allow: a REST pull-request
+  POST with a heredoc body over 32 KB went through unassigned. The lookups tolerate the SIGPIPE, the
+  token matchers in `review-police` no longer need a temp file (an unwritable `$TMPDIR` made `has`
+  read false), and the static guard now scans every producer, joined continuation lines, `head -1`
+  and the plugin copies.
+- fix(hooks): **`selfmatch-police` sees through more wrappers and no longer trips on `^`.** It
+  now skips `timeout --signal`, `sudo --user`, `env -u`, `exec -a`, `stdbuf`, `setsid`, `ionice`,
+  `chrt`, `doas` and `xargs`, and allows a pattern with a `^` anchor, which grep applies per line but
+  pgrep applies to the whole command line. `issue-police` matches required labels as literal names.
 - fix(install): **the settings merge keeps other tools' `UserPromptSubmit` hooks.** It already
   appended to `SessionStart` instead of replacing it; `UserPromptSubmit` now gets the same
   treatment, so wiring `session-police` does not unwire a keyword detector or similar.

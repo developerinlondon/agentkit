@@ -34,15 +34,15 @@ STRIPPED=$(echo "$COMMAND" |
 # The REST path creates exactly the same MR as the CLI does, so a unit that only
 # knows the CLI is a gate with a documented way around it.
 is_rest_creation() {
-	grep -qiE '\b(gh|glab)[[:space:]]+api\b' <<<"$STRIPPED" || return 1
-	grep -qiE '(--method|-X)[[:space:]=]+POST\b' <<<"$STRIPPED" || return 1
-	echo "$COMMAND" |
-		sed -E 's/[[:space:]](--field|--raw-field|-f|--input|--body|--body-file|--description-file)[[:space:]=].*//' |
-		grep -qE '/(merge_requests|pulls)([^/[:alnum:]_]|$)'
+	grep -qiE '\b(gh|glab)[[:space:]]+api\b' < <(printf '%s\n' "$STRIPPED") || return 1
+	grep -qiE '(--method|-X)[[:space:]=]+POST\b' < <(printf '%s\n' "$STRIPPED") || return 1
+	local scrubbed
+	scrubbed=$(sed -E 's/[[:space:]](--field|--raw-field|-f|--input|--body|--body-file|--description-file)[[:space:]=].*//' < <(printf '%s\n' "$COMMAND"))
+	grep -qE '/(merge_requests|pulls)([^/[:alnum:]_]|$)' < <(printf '%s\n' "$scrubbed")
 }
 
 is_cli_creation() {
-	grep -qiE 'glab[[:space:]]+mr[[:space:]]+create|gh[[:space:]]+pr[[:space:]]+create|merge_request\.create' <<<"$STRIPPED"
+	grep -qiE 'glab[[:space:]]+mr[[:space:]]+create|gh[[:space:]]+pr[[:space:]]+create|merge_request\.create' < <(printf '%s\n' "$STRIPPED")
 }
 
 # Only act on MR-creation commands; everything else passes through instantly.
@@ -55,12 +55,12 @@ deny() {
 
 # Every MR carries an assignee from the moment it exists — ownership is never
 # ambiguous. Applies to any agent using these hooks (Claude Code, Proxima, …).
-if grep -qiE 'glab[[:space:]]+mr[[:space:]]+create' <<<"$COMMAND" \
-	&& ! grep -qE -- '--assignee|[[:space:]]-a[[:space:]]' <<<"$COMMAND"; then
+if grep -qiE 'glab[[:space:]]+mr[[:space:]]+create' < <(printf '%s\n' "$COMMAND") \
+	&& ! grep -qE -- '--assignee|[[:space:]]-a[[:space:]]' < <(printf '%s\n' "$COMMAND"); then
 	deny "BLOCKED: glab mr create must include an assignee. Add --assignee <username> (or --assignee @me) and retry — unassigned MRs are not allowed."
 fi
 
-if is_rest_creation && ! grep -qE 'assignee' <<<"$COMMAND"; then
+if is_rest_creation && ! grep -qE 'assignee' < <(printf '%s\n' "$COMMAND"); then
 	deny "BLOCKED: this creates a merge request through the REST API with no assignee.
 
 The API path lands exactly the MR the CLI would, so it carries the same rule — an unassigned MR has no owner from the moment it exists.
@@ -80,7 +80,7 @@ mr_body_text() {
 }
 
 if agentkit_forge_flag mr-police require-issue-reference; then
-	if ! grep -qE '(#[0-9]+|/issues/[0-9]+|![0-9]+)' <<<"$(mr_body_text)"; then
+	if ! grep -qE '(#[0-9]+|/issues/[0-9]+|![0-9]+)' < <(mr_body_text; echo); then
 		deny "BLOCKED: this merge request names no issue, and this project runs issue-first.
 
 A merged diff with no issue is an orphan: the reason it was made lives in a session nobody else can read.
@@ -92,7 +92,7 @@ fi
 # GitLab closes an issue when a keyword lands next to its number, which takes the
 # completion call away from whoever asked for the work.
 if agentkit_forge_flag mr-police forbid-closing-keywords; then
-	if grep -qiE '\b(clos(e|es|ed|ing)|fix(es|ed)?|resolv(e|es|ed)|implement(s|ed)?)\b[[:space:]]*[#!][0-9]+' <<<"$(mr_body_text)"; then
+	if grep -qiE '\b(clos(e|es|ed|ing)|fix(es|ed)?|resolv(e|es|ed)|implement(s|ed)?)\b[[:space:]]*[#!][0-9]+' < <(mr_body_text; echo); then
 		deny "BLOCKED: this merge request carries a closing keyword next to an issue reference.
 
 On merge the forge would close that issue, deciding the work is done before the person who asked for it has verified anything.
@@ -106,11 +106,11 @@ command -v glab >/dev/null 2>&1 || exit 0
 
 # The repo the command targets, in priority order:
 # 1. explicit --repo/-R on the glab command (OWNER/REPO, HOST/OWNER/REPO, or URL)
-REPO_ARG=$(echo "$COMMAND" | sed -nE 's/.*(--repo[= ]|-R[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1)
+REPO_ARG=$(echo "$COMMAND" | sed -nE 's/.*(--repo[= ]|-R[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
 
 # 2. a `cd <path>` at the start or after a separator (; && |) — glab resolves
 #    the repo from that directory, so the check must too.
-TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1)
+TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1 || true)
 TARGET_DIR="${TARGET_DIR/#\~/$HOME}"
 
 # 3. the hook's cwd (previous behavior) via plain git below.
