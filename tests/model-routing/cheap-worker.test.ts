@@ -674,6 +674,17 @@ describe('cheap-worker house rules', () => {
     expect(text.match(/cheap-worker:start/g)?.length).toBe(1);
   });
 
+  // init writes the block on line 1, and BSD head rejects the zero-line prefix
+  // that a naive splice asks for, so every macOS launch printed an error.
+  test('refreshing a block that starts on the first line is silent', () => {
+    run(['claude'], env());
+    expect(readFileSync(claudeMd(), 'utf-8').startsWith(START)).toBe(true);
+    const refresh = run(['claude'], env());
+    expect(refresh.status, refresh.stderr).toBe(0);
+    expect(refresh.stderr).not.toContain('head:');
+    expect(readFileSync(claudeMd(), 'utf-8').startsWith(START)).toBe(true);
+  });
+
   test('a refresh keeps the file mode and leaves no temp files behind', () => {
     run(['claude'], env());
     chmodSync(claudeMd(), 0o640);
