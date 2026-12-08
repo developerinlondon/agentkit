@@ -69,7 +69,7 @@ A working guard answers with a denial, on stdout, **at exit 0**:
 
 ```json
 {
-  "decision": "deny",
+  "decision": "block",
   "reason": "BLOCKED: 'bun install' — this project uses npm (package-lock.json). Use 'npm add'. Override (only when the user approves): prefix with AGENTKIT_ALLOW_PKG=1.",
   "hookSpecificOutput": {
     "hookEventName": "PreToolUse",
@@ -80,8 +80,10 @@ A working guard answers with a denial, on stdout, **at exit 0**:
 exit=0
 ```
 
-One object carries both harnesses' deny shapes at once — a top-level `{decision, reason}` for Grok
-and a `hookSpecificOutput` block for Claude Code — so a single script blocks in either.
+One object carries both harnesses' deny shapes at once — a top-level `{decision, reason}` and a
+`hookSpecificOutput` block — so a single script blocks in either. The top-level `decision` is
+`"block"` for a Claude Code payload (Claude rejects any value but `approve` or `block`) and
+`"deny"` for a Grok payload.
 
 Now confirm it is *judging* rather than blanket-refusing. The same unit must stay silent on a
 command the project's own manager legitimately owns, and on a read-only query:

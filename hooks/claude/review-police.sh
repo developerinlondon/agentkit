@@ -38,7 +38,7 @@ SECONDS=0
 # the gate. BASH_SOURCE is absolute when the harness invokes the script by path.
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 if ! command -v jq >/dev/null 2>&1; then
-	printf '%s\n' '{"decision":"deny","reason":"BLOCKED: review-police cannot run — jq is not installed, so the merge cannot be checked against its review record. Install jq.","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"BLOCKED: review-police cannot run — jq is not installed, so the merge cannot be checked against its review record. Install jq."}}'
+	printf '{"decision":"%s","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(agentkit_deny_decision)" "BLOCKED: review-police cannot run — jq is not installed, so the merge cannot be checked against its review record. Install jq." "BLOCKED: review-police cannot run — jq is not installed, so the merge cannot be checked against its review record. Install jq."
 	exit 0
 fi
 

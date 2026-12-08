@@ -120,7 +120,7 @@ function parse(stdout: string): Record<string, any> {
 
 function isDeny(stdout: string): boolean {
   const json = parse(stdout);
-  return json.decision === 'deny' && json.hookSpecificOutput?.permissionDecision === 'deny';
+  return json.decision === 'block' && json.hookSpecificOutput?.permissionDecision === 'deny';
 }
 
 describe('the Claude hook lane refuses from the same data', () => {

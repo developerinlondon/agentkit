@@ -20,7 +20,7 @@ for dep in jq awk; do
 	command -v "$dep" >/dev/null 2>&1 && continue
 	[[ "$AGENTKIT_RAW_INPUT" == *commit* ]] || exit 0
 	reason="EDITOR GATE UNCHECKED (editor-police)\n$dep is not on PATH, so this command could not be checked for a commit in a repo whose commits must name the person editing. Install $dep (or fix PATH) and retry."
-	printf '{"decision":"deny","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$reason" "$reason"
+	printf '{"decision":"%s","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(agentkit_deny_decision)" "$reason" "$reason"
 	exit 0
 done
 
