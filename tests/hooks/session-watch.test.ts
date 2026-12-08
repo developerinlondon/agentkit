@@ -137,6 +137,23 @@ describe('transcript parsing and price math', () => {
     expect(text(prompt())).toContain('session-watch: context 300k');
   });
 
+  test('a DeepSeek worker model is priced at DeepSeek rates, not the default', () => {
+    appendFileSync(
+      transcript,
+      `${JSON.stringify({
+        type: 'assistant',
+        message: {
+          id: 'msg_D',
+          model: 'deepseek/deepseek-v4',
+          usage: { input_tokens: 1_000_000, output_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 0 },
+        },
+      })}\n`,
+    );
+    prompt();
+    // 1M in at $0.06 + 1M out at $0.24 + 1M cache read at $0.003.
+    expect(stateOf()).toContain('COST=0.3030');
+  });
+
   test('a user price table overrides the shipped one', () => {
     const prices = join(home, 'prices.json');
     writeFileSync(
