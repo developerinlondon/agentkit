@@ -17,6 +17,7 @@ vendor-icons/
 # or controlled forge artifact; ~/.agentkit/review-audit.log is only the local
 # record of gate decisions.
 .agentkit/reviews/
+.agentkit/handoff.md
 
 # ...but NOT the whole directory. Product and review-policy files must be
 # COMMITTED, because reviewers and the gate read those contracts from exact

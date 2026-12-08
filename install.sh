@@ -1703,6 +1703,22 @@ install_config() {
 	fi
 }
 
+# Handoff files are local session state, so no repo should show them as changes.
+install_git_excludes() {
+	local excludes dir
+	excludes=$(git config --global core.excludesFile 2>/dev/null || true)
+	[[ -n "$excludes" ]] || excludes="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
+	case "$excludes" in
+	"~/"*) excludes="$HOME/${excludes#\~/}" ;;
+	esac
+	dir="${excludes%/*}"
+	[[ "$dir" == "$excludes" ]] && dir="."
+	mkdir -p "$dir"
+	grep -qxF '.agentkit/handoff.md' "$excludes" 2>/dev/null ||
+		printf '.agentkit/handoff.md\n' >>"$excludes"
+	echo "[git] Handoff files excluded globally: $excludes"
+}
+
 # ─── Uninstall ───────────────────────────────────────────────────────────────
 
 # Ownership is decided two ways and never inferred: a NAME this checkout ships,
@@ -2205,6 +2221,10 @@ if [[ "$GLOBAL" == true ]]; then
 	write_persisted_kits
 	echo "[kits] Selected: $SELECTED_KITS ($KITS_STATE_FILE)"
 	write_version_stamp
+	echo ""
+
+	echo "--- Git global excludes ---"
+	install_git_excludes
 	echo ""
 
 	# ── Shared content root (single copy) ──

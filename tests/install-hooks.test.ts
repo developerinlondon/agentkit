@@ -599,3 +599,33 @@ install_codex_review_hooks "$2"`,
     }
   });
 });
+
+describe('global git excludes', () => {
+  const noGlobal = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+
+  test('creates the default excludes file and adds the entry only once', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-excludes-'));
+    const excludes = join(home, '.config', 'git', 'ignore');
+    try {
+      expect(runGlobalInstall(home, noGlobal).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+      expect(runGlobalInstall(home, noGlobal).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test("appends to a configured core.excludesFile, expanding a leading ~", () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-excludes-'));
+    const gitconfig = join(home, 'gitconfig');
+    const excludes = join(home, 'global-ignore');
+    try {
+      writeFileSync(gitconfig, '[core]\n\texcludesFile = ~/global-ignore\n');
+      expect(runGlobalInstall(home, { ...noGlobal, GIT_CONFIG_GLOBAL: gitconfig }).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+});
