@@ -215,6 +215,21 @@ Warns when the session transcript passes `warn_mb` megabytes, then again every `
 `AGENTKIT_SESSION_WARN_MB` and `AGENTKIT_SESSION_BAND_MB` override both for one session. Repositories
 opt out with `git config agentkit.sessionpolice.enabled false`.
 
+## `dispatch-police`
+
+| Key            | Type   | Default                        |
+| -------------- | ------ | ------------------------------ |
+| `enabled`      | bool   | `true`                         |
+| `mode`         | string | `warn` (or `refuse`)           |
+| `refuse_after` | date   | unset (`YYYY-MM-DD`, UTC)      |
+| `ref_pattern`  | ERE    | Neutron key, `owner/repo#N`, `#N` |
+
+Warns when an `Agent` or `Task` spawn lacks a work item reference or an `Estimate: $X` line;
+`mode: refuse`, or `refuse_after` once its day arrives, makes that a refusal. `ref_pattern`
+replaces the default reference pattern. `AGENTKIT_DISPATCH_MODE`, `AGENTKIT_DISPATCH_REFUSE_AFTER`
+and `AGENTKIT_DISPATCH_REF_PATTERN` override the keys for one session. Repositories opt out with
+`git config agentkit.dispatchpolice.enabled false`.
+
 ## `wip`
 
 Read by the `wip` surface, the `plan-gate` checker and the `plan-police` hook.

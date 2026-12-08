@@ -146,11 +146,12 @@ describe('Claude Code and Codex hook wiring', () => {
       // The canonical file carries the whole wiring; a default install ships it
       // minus the kit-owned hooks: the review gate leaves the Bash kit and takes
       // the merge-shaped matcher kit with it, the memory hooks leave PostToolUse
-      // and take the SessionStart kit with them. The write-gate kit is core and
-      // stays.
-      expect(canonical.hooks.PreToolUse).toHaveLength(3);
-      expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write']);
+      // and take the SessionStart kit with them. The write-gate and agent-spawn
+      // kits are core and stay.
+      expect(canonical.hooks.PreToolUse).toHaveLength(4);
+      expect(settings.hooks.PreToolUse.map((kit: any) => kit.matcher)).toEqual(['Bash', 'Edit|Write', 'Agent|Task']);
       expect(commandNames(settings.hooks.PreToolUse[1].hooks)).toEqual(['plan-police.sh']);
+      expect(commandNames(settings.hooks.PreToolUse[2].hooks)).toEqual(['dispatch-police.sh']);
       expect(commandNames(settings.hooks.PreToolUse[0].hooks)).toEqual(
         commandNames(canonical.hooks.PreToolUse[0].hooks).filter(
           (name) => name !== 'review-police.sh',

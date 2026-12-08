@@ -90,6 +90,17 @@
         ]
       },
       {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/dispatch-police.sh",
+            "timeout": 10,
+            "statusMessage": "dispatch-police: checking work item and estimate..."
+          }
+        ]
+      },
+      {
         "matcher": ".*[Mm]erge.*",
         "hooks": [
           {

@@ -240,6 +240,19 @@ session-police:
   warn_mb: 40
   band_mb: 10
 
+dispatch-police:
+  # No work item, no dispatch: an Agent/Task spawn must name a work item (NC-135,
+  # #12, owner/repo#12) and carry an `Estimate: $X` or `Budget: about $X` line.
+  # mode: warn adds a notice; mode: refuse denies. refuse_after (YYYY-MM-DD, UTC)
+  # flips warn to refuse on that day.
+  # Env overrides: AGENTKIT_DISPATCH_MODE, AGENTKIT_DISPATCH_REFUSE_AFTER,
+  # AGENTKIT_DISPATCH_REF_PATTERN (an ERE that replaces the default ref pattern).
+  # Per-repo off switch: git config agentkit.dispatchpolice.enabled false
+  enabled: true
+  mode: warn
+  refuse_after: 2026-12-22
+  # ref_pattern: '[A-Z]{2,5}-[0-9]+|#[0-9]+'
+
 # Read by the `wip` status surface, the `plan-gate` checker, and the
 # plan-police hook. A repository's own .agentkit/config.yaml overrides this.
 wip:

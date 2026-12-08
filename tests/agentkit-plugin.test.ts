@@ -104,8 +104,10 @@ const PRE_TOOL_USE_HOOKS = [
 ];
 // Not a Bash gate: it judges the content an Edit or Write is about to land.
 const PRE_TOOL_USE_WRITE_HOOKS = ['plan-police.sh'];
+// Not a Bash gate: it judges an agent spawn, matched on Agent|Task.
+const PRE_TOOL_USE_AGENT_HOOKS = ['dispatch-police.sh'];
 const POST_TOOL_USE_HOOKS = ['format-police.sh', 'coding-police.sh', 'comment-police.sh', 'prose-police.sh'];
-const ALL_POLICE_HOOKS = [...PRE_TOOL_USE_HOOKS, ...PRE_TOOL_USE_WRITE_HOOKS, ...POST_TOOL_USE_HOOKS];
+const ALL_POLICE_HOOKS = [...PRE_TOOL_USE_HOOKS, ...PRE_TOOL_USE_WRITE_HOOKS, ...PRE_TOOL_USE_AGENT_HOOKS, ...POST_TOOL_USE_HOOKS];
 // The merge gate is consent-gated: it ships in agentkit-adversarial-review, never in core.
 const REVIEW_HOOKS = ['fail-closed-hook.sh', 'review-police.sh'];
 // The vault is the opt-in half of brain. taste-police is core with the taste
@@ -169,14 +171,16 @@ describe('agentkit plugin hooks', () => {
   test('hooks.json wires exactly the police hooks under ${CLAUDE_PLUGIN_ROOT}', () => {
     const hooks = readJson('hooks', 'hooks.json').hooks;
 
-    // Two blocks: the Bash gates, and the write gates that judge file content.
+    // Three blocks: the Bash gates, the write gates that judge file content, and the agent-spawn gate.
     // The merge-shaped matcher exists only to reach review-police, so it leaves
     // with it.
-    expect(hooks.PreToolUse).toHaveLength(2);
+    expect(hooks.PreToolUse).toHaveLength(3);
     expect(hooks.PreToolUse[0].matcher).toBe('Bash');
     expect(commandBasenames(hooks.PreToolUse[0].hooks).sort()).toEqual([...PRE_TOOL_USE_HOOKS].sort());
     expect(hooks.PreToolUse[1].matcher).toBe('Edit|Write');
     expect(commandBasenames(hooks.PreToolUse[1].hooks).sort()).toEqual([...PRE_TOOL_USE_WRITE_HOOKS].sort());
+    expect(hooks.PreToolUse[2].matcher).toBe('Agent|Task');
+    expect(commandBasenames(hooks.PreToolUse[2].hooks).sort()).toEqual([...PRE_TOOL_USE_AGENT_HOOKS].sort());
 
     expect(hooks.PostToolUse).toHaveLength(1);
     expect(hooks.PostToolUse[0].matcher).toBe('Edit|Write');

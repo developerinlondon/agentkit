@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin.json",
+  "name": "agentkit-neutron",
+  "version": "0.3.1",
+  "description": "Neutron work-item lifecycle: every piece of work and every agent dispatch runs against an item with an estimate",
+  "author": {
+    "name": "developerinlondon",
+    "url": "https://github.com/developerinlondon"
+  },
+  "skills": "./skills/"
+}

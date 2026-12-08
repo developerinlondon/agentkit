@@ -82,6 +82,17 @@
             "statusMessage": "plan-police: checking the plan's gaps..."
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/dispatch-police.sh",
+            "timeout": 10,
+            "statusMessage": "dispatch-police: checking work item and estimate..."
+          }
+        ]
       }
     ],
     "PostToolUse": [
