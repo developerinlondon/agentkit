@@ -1160,28 +1160,31 @@ merge_claude_settings() {
 			echo "[claude] Adding hooks to existing: $settings_file"
 		fi
 
-		# Deep merge, except SessionStart: `*` replaces arrays wholesale, and
-		# other tooling legitimately wires its own SessionStart entries — those
-		# must survive, so agentkit's entry appends after its old copy is
-		# stripped. The police events stay replace-semantics on purpose: there
-		# agentkit's wiring is the single source of truth.
+		# Deep merge, except the shared events: `*` replaces arrays wholesale,
+		# and other tooling legitimately wires its own SessionStart and
+		# UserPromptSubmit entries. Those must survive, so agentkit's entries
+		# append after any earlier copy of an agentkit hook is stripped. The
+		# police events stay replace-semantics on purpose: there agentkit's
+		# wiring is the single source of truth.
+		local agentkit_hooks_json
+		agentkit_hooks_json="$(for hook_file in "$REPO_DIR"/hooks/claude/*.sh; do
+			basename "$hook_file"
+		done | jq -R . | jq -s .)"
 		echo "$existing" | jq --argjson new_hooks "$hooks_json" \
-			--argjson brainHooks "$brain_hooks_json" '
-      ($new_hooks.hooks.SessionStart // []) as $ours
-      | ((.hooks // {}).SessionStart // []) as $theirs
-      | . * ($new_hooks | del(.hooks.SessionStart))
-      | .hooks.SessionStart = (
-          ($theirs
-            | map(.hooks = ((.hooks // []) | map(select(
-                ((.command // "") as $c
-                 | ($c | contains("update-notice.sh"))
-                   or (any($brainHooks[]; . as $h | $c | contains($h))))
-                | not
-              ))))
-            | map(select((.hooks | length) > 0))
-          ) + $ours
-        )
-      | if (.hooks.SessionStart | length) == 0 then del(.hooks.SessionStart) else . end
+			--argjson ourScripts "$agentkit_hooks_json" '
+      ["SessionStart", "UserPromptSubmit"] as $shared
+      | (.hooks // {}) as $before
+      | . * ($new_hooks | reduce $shared[] as $e (.; del(.hooks[$e])))
+      | reduce $shared[] as $e (.;
+          .hooks[$e] = (
+            (($before[$e] // [])
+              | map(.hooks = ((.hooks // []) | map(select(
+                  ((.command // "") as $c | any($ourScripts[]; . as $h | $c | contains($h))) | not
+                ))))
+              | map(select((.hooks | length) > 0))
+            ) + ($new_hooks.hooks[$e] // [])
+          )
+          | if (.hooks[$e] | length) == 0 then del(.hooks[$e]) else . end)
     ' >"${settings_file}.tmp"
 		mv "${settings_file}.tmp" "$settings_file"
 	else

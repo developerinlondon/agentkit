@@ -44,6 +44,8 @@ export const TEST_SLICES = {
     'tests/hooks/editor-police.test.ts',
     'tests/hooks/issue-police.test.ts',
     'tests/hooks/prose-police.test.ts',
+    'tests/hooks/selfmatch-police.test.ts',
+    'tests/hooks/session-police.test.ts',
     'tests/hooks/wait-for.test.ts',
     'tests/hooks/wait-police.test.ts',
     'tests/kubectl-police.test.ts',

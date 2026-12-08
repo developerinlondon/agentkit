@@ -225,6 +225,21 @@ wait-police:
   # Per-repo off switch: git config agentkit.waitpolice.enabled false
   enabled: true
 
+selfmatch-police:
+  # Refuses pgrep -f / pkill -f with a pattern that matches the shell running
+  # it. The Bash tool runs `bash -c '<command>'`, so a pattern without a bracket
+  # expression ('[s]lot.sh') always finds that shell.
+  # Per-repo off switch: git config agentkit.selfmatchpolice.enabled false
+  enabled: true
+
+session-police:
+  # Warns when the session transcript passes warn_mb, then every band_mb above
+  # it, so the user can /compact or hand off before the client freezes.
+  # Env overrides: AGENTKIT_SESSION_WARN_MB, AGENTKIT_SESSION_BAND_MB
+  enabled: true
+  warn_mb: 40
+  band_mb: 10
+
 # Read by the `wip` status surface, the `plan-gate` checker, and the
 # plan-police hook. A repository's own .agentkit/config.yaml overrides this.
 wip:

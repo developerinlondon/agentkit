@@ -252,6 +252,37 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, 2 * globalInstallTimeoutMs);
 
+  // Other tooling wires UserPromptSubmit too (a keyword detector, say). A
+  // wholesale replace would silently unwire it on every agentkit install.
+  test('appends session-police to UserPromptSubmit without dropping foreign entries', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      const claudeDir = join(home, '.claude');
+      mkdirSync(claudeDir, { recursive: true });
+      writeFileSync(
+        join(claudeDir, 'settings.json'),
+        JSON.stringify({
+          hooks: {
+            UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node /tmp/keyword-detector.mjs' }] }],
+          },
+        }),
+      );
+
+      let result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+      result = runGlobalInstall(home);
+      expect(result.status, result.stderr.toString()).toBe(0);
+
+      const commands = installedSettings(claudeDir).hooks.UserPromptSubmit.flatMap((kit: any) =>
+        commandNames(kit.hooks),
+      );
+      expect(commands).toEqual(['keyword-detector.mjs', 'session-police.sh']);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * globalInstallTimeoutMs);
+
   test('preserves existing top-level settings keys when merging hooks', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
 
