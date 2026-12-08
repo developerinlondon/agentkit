@@ -197,6 +197,11 @@
           },
           {
             "type": "command",
+            "command": "$HOME/.claude/hooks/jev-triage.sh",
+            "timeout": 15
+          },
+          {
+            "type": "command",
             "command": "$HOME/.claude/hooks/session-watch.sh",
             "timeout": 10
           }

@@ -39,3 +39,4 @@ skill; `product-intelligence` needs `--with product`.
 | [Find what is half done](/cookbook/find-what-is-half-done/)       | core                          |
 | [Name the person at the keyboard](/cookbook/name-the-editor/)     | core                          |
 | [Watch a long session](/cookbook/watch-a-long-session/)           | core, plus `jq`               |
+| [Triage agent messages with Jev](/cookbook/triage-agent-messages/) | core, `bun`, a TypeSafe key   |

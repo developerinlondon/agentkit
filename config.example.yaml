@@ -50,6 +50,12 @@ session-watch:
   # Opt-in; install.sh writes it to ~/.claude/settings.json env when absent.
   # auto-compact-window: 300000
 
+# jev-triage holds inter-agent messages that need nothing from a lead session in
+# a digest (UserPromptSubmit; needs a TypeSafe key). Off by default.
+jev-triage:
+  enabled: false
+  threshold: 0.15
+
 git-police:
   branch-protection:
     # Repos where direct commits/pushes to main/master are allowed.

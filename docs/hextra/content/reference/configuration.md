@@ -238,6 +238,16 @@ Warns when the session transcript passes `warn_mb` megabytes, then again every `
 `AGENTKIT_SESSION_WARN_MB` and `AGENTKIT_SESSION_BAND_MB` override both for one session. Repositories
 opt out with `git config agentkit.sessionpolice.enabled false`.
 
+## `jev-triage`
+
+| Key         | Type   | Default |
+| ----------- | ------ | ------- |
+| `enabled`   | bool   | `false` |
+| `threshold` | number | `0.15`  |
+
+Read from the global config only. A message is held when Jev's probability that it needs the lead
+is below `threshold`. See [Triage agent messages](/cookbook/triage-agent-messages/).
+
 ## `dispatch-police`
 
 | Key            | Type   | Default                        |
