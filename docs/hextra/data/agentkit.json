@@ -337,6 +337,11 @@
       "explicit": false
     },
     {
+      "id": "routing",
+      "description": "Model routing: send mechanical work to a cheaper worker model behind quality gates, with a cost ledger; the worker's endpoint is a third party",
+      "explicit": false
+    },
+    {
       "id": "workspace",
       "description": "Day-to-day admin across a self-hosted workspace: Huly work-item lifecycle plus where diagrams live and how they stay current",
       "explicit": false
@@ -446,6 +451,12 @@
       "description": "Audit and evolve the project's brain vault — prune stale or low-value notes, surface unstated principles hiding across entries, and cross-check skills against the vault for missed structural enforcement. Run periodically, after the vault has accumulated content. Triggers: \"meditate\", \"audit the brain\"."
     },
     {
+      "name": "model-routing",
+      "kit": "routing",
+      "explicit": false,
+      "description": "Use when delegating work to subagents or choosing a model for a task, when a session is burning premium-model tokens or a usage limit on mechanical work, or when setting up a cheaper worker model (a DeepSeek-class model behind an Anthropic-compatible endpoint) with a cost ledger. Covers which tier takes which task, when to escalate, the quality gates that keep cheap output from degrading the codebase, how to brief a worker, and how to report real savings."
+    },
+    {
       "name": "product-intelligence",
       "kit": "product",
       "explicit": false,
@@ -527,6 +538,7 @@
   "tools": [
     "agent-session",
     "bounded-run",
+    "cheap-worker",
     "fix-ascii-boxes.py",
     "plan-gate",
     "review-gate",
@@ -547,6 +559,12 @@
       "name": "bounded-run",
       "platforms": [
         "linux"
+      ]
+    },
+    {
+      "name": "cheap-worker",
+      "platforms": [
+        "portable"
       ]
     },
     {
@@ -687,10 +705,10 @@
   ],
   "counts": {
     "units": 18,
-    "skills": 30,
+    "skills": 31,
     "coreSkills": 20,
-    "kits": 8,
-    "tools": 9,
+    "kits": 9,
+    "tools": 10,
     "rules": 7,
     "instructions": 7,
     "plugins": 9,

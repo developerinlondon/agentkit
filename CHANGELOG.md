@@ -11,6 +11,26 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(routing): **a skill and a tool for sending mechanical work to a cheaper model without
+  lowering the bar, in a new opt-in `routing` kit.** `--with routing` installs the `model-routing`
+  skill and the `cheap-worker` tool; a default install gets neither, because the worker's endpoint
+  is a third party that sees the code in scope. The skill gives the rubric for which tier takes a
+  task (cheap worker, Sonnet, Opus), the escalation triggers, four quality gates, how to brief a
+  worker, and how to report measured savings. `cheap-worker` runs Claude Code against any
+  Anthropic-compatible endpoint with a slim config dir (`claude`), runs one headless job and
+  appends a ledger line (`run`), sums the ledger against a labelled reference tier (`savings`),
+  writes the worker's `CLAUDE.md` (`init`), and prunes old run output (`prune`). Endpoint, model,
+  key and prices come from `CHEAP_WORKER_*` variables or a config file that is parsed, never
+  sourced. The key is an environment variable or the output of a command you name. `run --model`
+  picks a model per job and prices it from a table, with cache writes priced on their own; a model
+  or job with no price or usage data is ledgered as unpriced, never free. `run --env` passes
+  variables to the worker without a command prefix, and refuses ones that would redirect it or
+  steer its shell. Every launch drops ambient provider credentials, sets
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` so the worker's Bash commands cannot read the key, refreshes
+  a managed `CLAUDE.md` block that `@`-imports every agentkit rules file, and `run` refuses a worker
+  config with no `PreToolUse` hooks unless told otherwise. `savings` counts saved dollars from
+  successful jobs only and reports failed spend on its own.
+
 ## v0.9.6 — 2026-12-06
 
 - feat(bounded-run): **a host can run up to four bounded commands at once.** An optional `SLOTS`
