@@ -312,9 +312,10 @@ if [[ -n "$SESSION_ID" ]]; then
 	SOURCE_BRANCH=$(echo "$COMMAND" | sed -nE 's/.*(--source-branch[= ]|-s[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
 	[[ -z "$SOURCE_BRANCH" ]] && SOURCE_BRANCH=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} branch --show-current 2>/dev/null || true)
 	if [[ -n "$SOURCE_BRANCH" ]]; then
-		mkdir -p "${REGISTRY%/*}" 2>/dev/null &&
+		if mkdir -p "${REGISTRY%/*}" 2>/dev/null; then
 			jq -nc --arg s "$SESSION_ID" --arg r "$REPO_KEY" --arg b "$SOURCE_BRANCH" \
 				'{session_id: $s, repo: $r, source_branch: $b}' >>"$REGISTRY" 2>/dev/null || true
+		fi
 	fi
 fi
 
