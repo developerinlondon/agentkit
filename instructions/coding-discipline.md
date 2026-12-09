@@ -94,11 +94,11 @@ git branch -vv | awk '/: gone]/ {print $1}' | xargs -r git branch -D
 - Keep one open agent-authored MR per repo by default, mirroring the mr-police limit. Explicitly
   coordinated concurrent branches may use separate worktrees, but converge before opening another
   authored MR.
-- Exception: a small change that touches no file any of your open MRs on that repo touches cannot
+- Exception: a small change that touches no lines near any open MR's changes cannot
   conflict with them, so it may open beside them. The `mr-police` hook checks this itself: it
   allows the command when the branch diff is at most 50 changed lines
-  (`AGENTKIT_MR_POLICE_SMALL_LINES`) and shares no file with any open MR, and the block message says
-  why when it does not. Where the check cannot see the situation (an unreadable diff, a stacked
+  (`AGENTKIT_MR_POLICE_SMALL_LINES`) and has no changed lines within N lines of each other in the same file as any open MR (N is
+  `AGENTKIT_MR_POLICE_HUNK_MARGIN`, default 20), and the block message says why when it does not. Where the check cannot see the situation (an unreadable diff, a stacked
   dependency it cannot detect), the manual override stays: raise the limit by one for that command
   (`AGENTKIT_MR_POLICE_MAX=<open + 1>`) and name the neighbouring MRs in the description.
 

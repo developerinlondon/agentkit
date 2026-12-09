@@ -268,6 +268,30 @@ describe('mr-police: the small, non-overlapping exception is decided by the hook
     writeFileSync(join(root, 'mr42.json'), JSON.stringify(paths.map((p) => ({ old_path: p, new_path: p }))));
   }
 
+  function openMrDiff(path: string, header: string, extra: Record<string, unknown> = {}): void {
+    const diff = `${header}\n-old\n+new\n`;
+    writeFileSync(join(root, 'mr42.json'), JSON.stringify([{ old_path: path, new_path: path, diff, ...extra }]));
+  }
+
+  // A file on base with 3000 lines; the branch edits one line at `line`.
+  function makeBigFileRepo(line: number): string {
+    const dir = join(root, `repo-busy-change-${n++}`);
+    makeRepo(dir, 'git@gitlab.example.com:group/busy.git');
+    const git = (args: string) =>
+      execSync(`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`, { cwd: dir, stdio: 'pipe' });
+    const lines = Array.from({ length: 3000 }, (_, i) => `l${i + 1}`);
+    writeFileSync(join(dir, 'hosts.yml'), lines.join('\n') + '\n');
+    git('add -A');
+    git('commit -q -m base');
+    git('update-ref refs/remotes/origin/main HEAD');
+    git('checkout -q -b feat');
+    lines[line - 1] = 'changed';
+    writeFileSync(join(dir, 'hosts.yml'), lines.join('\n') + '\n');
+    git('add -A');
+    git('commit -q -m change');
+    return dir;
+  }
+
   const create = (dir: string) => runHook(root, `cd ${dir} && glab mr create --assignee me --title x`);
 
   test('a small change sharing no file with the open MR is allowed, naming the neighbour', () => {
@@ -307,4 +331,59 @@ describe('mr-police: the small, non-overlapping exception is decided by the hook
     expect(out).toContain('"deny"');
     expect(out).toContain('could not read this branch');
   });
+
+  test('the same file changed far apart is allowed (hunk at 1300 vs 2792)', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@');
+    const out = create(dir);
+    expect(out).not.toContain('"deny"');
+    expect(out).toContain('!42');
+  });
+
+  test('the same file changed far apart is allowed when the branch hunk comes first', () => {
+    const dir = makeBigFileRepo(100);
+    openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@');
+    expect(create(dir)).not.toContain('"deny"');
+  });
+
+  test('a mode-only change has no hunk, so it counts as the whole file', () => {
+    const dir = makeBigFileRepo(2792);
+    execSync('git reset -q --hard origin/main && chmod +x hosts.yml', { cwd: dir, stdio: 'pipe' });
+    execSync('git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam mode', { cwd: dir, stdio: 'pipe' });
+    openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@');
+    expect(create(dir)).toContain('"deny"');
+  });
+
+  test('the same file changed within the margin is denied, naming both ranges', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -2800,4 +2800,4 @@');
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('hosts.yml (line 2792)');
+    expect(out).toContain('!42 also touches (lines 2800-2803)');
+  });
+
+  test('the margin is configurable', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -2800,4 +2800,4 @@');
+    const out = runHook(root, `cd ${dir} && AGENTKIT_MR_POLICE_HUNK_MARGIN=3 glab mr create --assignee me --title x`);
+    expect(out).toContain('"deny"');
+  });
+
+  test('an open MR file marked new_file counts as the whole file', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -0,0 +1,2 @@', { new_file: true });
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('the whole file');
+  });
+
+  test.each([{ collapsed: true }, { too_large: true }, { diff: '' }])(
+    'an open MR diff that cannot be placed (%o) fails closed',
+    (flag) => {
+      const dir = makeBigFileRepo(2792);
+      openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@', flag);
+      expect(create(dir)).toContain('"deny"');
+    },
+  );
 });

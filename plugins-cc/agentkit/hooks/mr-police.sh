@@ -164,21 +164,71 @@ project_path() {
 	printf '%s' "${p//\//%2F}"
 }
 
-mr_files() {
-	local out
+# Open MR changes as "M<TAB>path<TAB>start<TAB>end" (base-side lines). A new,
+# deleted, renamed, empty, collapsed or too-large diff cannot be placed, so it
+# counts as the whole file (ALL) and fails closed.
+mr_ranges() {
+	local filter out
+	# shellcheck disable=SC2016 # $f/$h/$a/$n are jq variables
+	filter='(if type == "object" then (.changes // []) else . end)[] | . as $f
+		| if ($f.new_file or $f.deleted_file or $f.renamed_file or $f.too_large or $f.collapsed or (($f.diff // "") == ""))
+			then ([$f.old_path, $f.new_path] | unique[] | "M\t\(.)\tALL\tALL")
+			else ([($f.diff | scan("(?:^|\n)@@ -([0-9]+)(?:,([0-9]+))? "))]) as $h
+				| if ($h | length) == 0 then "M\t\($f.old_path)\tALL\tALL"
+				else $h[] | (.[0] | tonumber) as $a | (if .[1] == null then 1 else (.[1] | tonumber) end) as $n
+					| "M\t\($f.old_path)\t\($a)\t\(if $n == 0 then $a else $a + $n - 1 end)" end
+			end'
 	out=$(glab api "projects/$1/merge_requests/$2/diffs?per_page=100" --paginate 2>/dev/null |
-		jq -r '.[] | .new_path, .old_path' 2>/dev/null) || out=""
+		jq -r "$filter" 2>/dev/null) || out=""
 	if [[ -z "$out" ]]; then
 		out=$(glab api "projects/$1/merge_requests/$2/changes" 2>/dev/null |
-			jq -r '.changes[] | .new_path, .old_path' 2>/dev/null) || out=""
+			jq -r "$filter" 2>/dev/null) || out=""
 	fi
 	[[ -n "$out" ]] || return 1
-	printf '%s\n' "$out" | sort -u
+	printf '%s\n' "$out"
+}
+
+# New branch changes as "B<TAB>path<TAB>start<TAB>end" (base-side lines). Pure
+# insertions count as the single line they follow; renames, and files with no
+# hunk (mode change, binary), count as the whole file.
+branch_ranges() {
+	local base="$1" head_ref="$2" new_files="$3" f hunks
+	git_in -c core.quotepath=off diff -U0 --no-renames --no-color "$base...$head_ref" 2>/dev/null |
+		awk '
+			/^diff --git / { f = $0; sub(/^diff --git a\/.* b\//, "", f) }
+			/^@@ / {
+				s = $2; sub(/^-/, "", s)
+				n = split(s, p, ",")
+				c = (n > 1) ? p[2] : 1
+				print "B\t" f "\t" p[1] "\t" ((c == 0) ? p[1] : p[1] + c - 1)
+			}'
+	git_in -c core.quotepath=off diff -M --name-status "$base...$head_ref" 2>/dev/null |
+		awk -F'\t' '/^R/ { print "B\t" $2 "\tALL\tALL"; print "B\t" $3 "\tALL\tALL" }'
+	while IFS= read -r f; do
+		hunks=$(git_in -c core.quotepath=off diff -U0 --no-renames "$base...$head_ref" -- "$f" 2>/dev/null || true)
+		[[ "$hunks" == *$'\n@@ '* ]] || printf 'B\t%s\tALL\tALL\n' "$f"
+	done <<<"$new_files"
+}
+
+# Reads B and M range lines on stdin; prints the first pair on one file whose
+# ranges lie within the margin of each other, as "path<TAB>branch<TAB>mr".
+first_hunk_overlap() {
+	awk -F'\t' -v m="$1" '
+		function label(s, e) { return (s == "ALL") ? "the whole file" : (s == e ? "line " s : "lines " s "-" e) }
+		$1 == "B" { n++; bp[n] = $2; bs[n] = $3; be[n] = $4; next }
+		$1 == "M" {
+			for (i = 1; i <= n; i++) {
+				if (bp[i] != $2) continue
+				if (bs[i] == "ALL" || $3 == "ALL" || (bs[i] + 0 <= $4 + m && $3 + 0 <= be[i] + m)) {
+					print $2 "\t" label(bs[i], be[i]) "\t" label($3, $4); exit
+				}
+			}
+		}'
 }
 
 # Sets NOTE when the new change may sit beside the open MRs, WHY when it may not.
 small_change_verdict() {
-	local small="${AGENTKIT_MR_POLICE_SMALL_LINES:-50}" head_ref base project new_files lines mr files overlap
+	local small="${AGENTKIT_MR_POLICE_SMALL_LINES:-50}" head_ref base project new_files lines mr overlap file mine theirs
 	head_ref=$(command_value '--source-branch[= ]|source_branch=')
 	head_ref="${head_ref:-HEAD}"
 	if ! base=$(diff_base) || ! new_files=$(git_in diff --name-only "$base...$head_ref" 2>/dev/null) || [[ -z "$new_files" ]]; then
@@ -196,18 +246,22 @@ small_change_verdict() {
 		WHY="the automatic small-change check could not resolve the target project."
 		return 1
 	fi
+	local margin="${AGENTKIT_MR_POLICE_HUNK_MARGIN:-20}" branch mr_lines
+	[[ "$margin" =~ ^[0-9]+$ ]] || margin=20
+	branch=$(branch_ranges "$base" "$head_ref" "$new_files")
 	for mr in $MINE; do
-		if ! files=$(mr_files "$project" "${mr#!}"); then
+		if ! mr_lines=$(mr_ranges "$project" "${mr#!}"); then
 			WHY="the automatic small-change check could not read the changed files of ${mr}."
 			return 1
 		fi
-		overlap=$(comm -12 <(printf '%s\n' "$new_files") <(printf '%s\n' "$files") | head -3 | tr '\n' ' ')
+		overlap=$(printf '%s\n%s\n' "$branch" "$mr_lines" | first_hunk_overlap "$margin")
 		if [[ -n "$overlap" ]]; then
-			WHY="the automatic small-change check found this change touches ${overlap}which ${mr} also touches."
+			IFS=$'\t' read -r file mine theirs <<<"$overlap"
+			WHY="the automatic small-change check found this change touches ${file} (${mine}), which ${mr} also touches (${theirs}), within the ${margin}-line margin (AGENTKIT_MR_POLICE_HUNK_MARGIN)."
 			return 1
 		fi
 	done
-	NOTE="mr-police: allowed beside open MR(s) $(printf '%s' "$MINE" | tr '\n' ' ')- this change is ${lines} changed line(s) (limit ${small}) and shares no file with them. Name them in the MR description."
+	NOTE="mr-police: allowed beside open MR(s) $(printf '%s' "$MINE" | tr '\n' ' ')- this change is ${lines} changed line(s) (limit ${small}) and no changed lines within ${margin} lines of theirs. Name them in the MR description."
 }
 
 if [[ "$COUNT" -ge "$MAX_OPEN" ]]; then
