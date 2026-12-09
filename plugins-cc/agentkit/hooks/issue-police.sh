@@ -140,12 +140,19 @@ for body_file in $BODY_FILES; do
 	BODY_TEXT="$BODY_TEXT"$'\n'"$(cat "$body_file" 2>/dev/null || true)"
 done
 
+# macOS without the Command Line Tools ships /usr/bin/python3 as a stub that only
+# offers the installer and exits non-zero, so presence is not proof it runs.
+python3_runs() {
+	command -v python3 >/dev/null 2>&1 || return 1
+	python3 -c '' >/dev/null 2>&1
+}
+
 # shlex, because a body is a quoted argument containing everything a regex would
 # have to survive: newlines, nested quotes, flags quoted inside prose. A single-
 # value pflag string flag overwrites on each occurrence, so the LAST one in the
 # command is what the forge actually receives — an earlier value is a decoy.
 forge_flag_value() {
-	command -v python3 >/dev/null 2>&1 || return 1
+	python3_runs || return 1
 	COMMAND="$COMMAND" python3 -c '
 import os, shlex, sys
 names = sys.argv[1:]
@@ -168,7 +175,7 @@ print(result)
 
 # The REST spelling carries the body as `--field description=…`, not as a flag.
 forge_field_value() {
-	command -v python3 >/dev/null 2>&1 || return 1
+	python3_runs || return 1
 	COMMAND="$COMMAND" python3 -c '
 import os, shlex, sys
 names = sys.argv[1:]
@@ -240,7 +247,7 @@ has_unfilled_skeleton() {
 # gate that cannot read its subject must not refuse it.
 completeness_checks() {
 	local body min max require assignee
-	command -v python3 >/dev/null 2>&1 || {
+	python3_runs || {
 		agentkit_advise_json "UNCHECKED: issue-police read no further than the disposition — python3 is missing, so the body and metadata of this issue were not examined. Install python3 to enforce issue completeness."
 		return 0
 	}
@@ -341,6 +348,7 @@ Read what the project actually offers before you choose, then pass ${flag}. Requ
 
 LABELS_WANTED=""
 
+# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
 labels_all_known() {
 	local known="$1" label
 	while IFS= read -r label; do
@@ -371,6 +379,7 @@ List what exists and pick from it: glab label list -R ${project}"
 
 # Stated in the passing direction on purpose: an unreachable forge then reads as
 # "not self" and the hook fails open, the way every other lookup here does.
+# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
 identity_is_other() {
 	[[ -n "$1" && "$1" != "$ASSIGNEE_WANTED" ]]
 }
@@ -400,10 +409,13 @@ An item assigned to the authoring agent looks owned and is not: no human is goin
 If this account genuinely owns the item, say so and let the operator assign it."
 }
 
+# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
 forge_identity_glab() { glab api /user 2>/dev/null | jq -r '.username // empty'; }
+# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
 forge_identity_gh() { gh api user 2>/dev/null | jq -r '.login // empty'; }
 
 LABEL_PROJECT=""
+# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
 forge_labels_glab() {
 	glab label list -R "$LABEL_PROJECT" -F json --per-page 100 2>/dev/null | jq -r '.[].name // empty'
 }
