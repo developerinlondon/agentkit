@@ -762,6 +762,42 @@ describe('cheap-worker house rules', () => {
     run(['claude'], { ...env(), CHEAP_WORKER_FULL: '1' });
     expect(existsSync(claudeMd())).toBe(false);
   });
+
+  test('FULL strips the auth env from the owner settings.json so it cannot override the worker endpoint', () => {
+    const dir = join(home, '.claude');
+    writeSettings(dir, {
+      env: {
+        ANTHROPIC_BASE_URL: 'http://127.0.0.1:8317',
+        ANTHROPIC_AUTH_TOKEN: 'pool-token',
+        CLAUDE_CODE_OAUTH_TOKEN: 'owner-token',
+        ANTHROPIC_MODEL: 'owner-model',
+        KEEP_ME: 'keep',
+      },
+      permissions: { allow: ['Bash(ls)'] },
+    });
+    run(['claude'], { ...baseEnv(), CHEAP_WORKER_FULL: '1' }, `${stubBin}:/usr/bin:${process.env.PATH ?? ''}`);
+    const settings = JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf-8'));
+    // Restored intact after the job: the strip only lasts for the worker's own launch.
+    expect(settings.env).toEqual({
+      ANTHROPIC_BASE_URL: 'http://127.0.0.1:8317',
+      ANTHROPIC_AUTH_TOKEN: 'pool-token',
+      CLAUDE_CODE_OAUTH_TOKEN: 'owner-token',
+      ANTHROPIC_MODEL: 'owner-model',
+      KEEP_ME: 'keep',
+    });
+    expect(settings.permissions).toEqual({ allow: ['Bash(ls)'] });
+    expect(readFileSync(calls, 'utf-8')).toContain('BASE=https://llm.example.test/anthropic MODEL=worker-model');
+  });
+
+  test('the slim config dir auth env is stripped the same way', () => {
+    writeSettings(slimDefault(), {
+      ...guardHooks,
+      env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8317', ANTHROPIC_AUTH_TOKEN: 'pool-token', KEEP_ME: 'keep' },
+    });
+    run(['claude', '-p', 'hi'], baseEnv(), `${stubBin}:/usr/bin:${process.env.PATH ?? ''}`);
+    const settings = JSON.parse(readFileSync(join(slimDefault(), 'settings.json'), 'utf-8'));
+    expect(settings.env).toEqual({ KEEP_ME: 'keep' });
+  });
 });
 
 describe('cheap-worker config file', () => {
