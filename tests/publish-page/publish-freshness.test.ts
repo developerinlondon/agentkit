@@ -38,8 +38,12 @@ afterAll(() => {
 
 const worlds: string[] = [];
 
+// The runner's own git config (signing, hooks, templates) must not reach the
+// fixture repos; identity comes from the -c flags below.
+const fixtureEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+
 function sh(cwd: string, ...args: string[]) {
-  const r = spawnSync(args[0]!, args.slice(1), { cwd, encoding: "utf8" });
+  const r = spawnSync(args[0]!, args.slice(1), { cwd, encoding: "utf8", env: fixtureEnv });
   if (r.status !== 0) throw new Error(`${args.join(" ")} failed in ${cwd}: ${r.stderr}`);
   return r.stdout;
 }
@@ -105,6 +109,7 @@ async function publish(world: { home: string; mine: string; page: string }, ...e
       // hide the fake HOME's identity from git.
       GIT_CONFIG_GLOBAL: join(world.home, ".gitconfig"),
       GIT_CONFIG_SYSTEM: "/dev/null",
+      XDG_CONFIG_HOME: join(world.home, ".config"),
       AGENTKIT_PAGES_REPO: world.mine,
       AGENTKIT_PAGES_ENDPOINT: `http://127.0.0.1:${server.port}`,
     },
