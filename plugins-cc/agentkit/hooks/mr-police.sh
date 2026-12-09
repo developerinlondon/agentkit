@@ -158,7 +158,7 @@ if [[ -n "$SESSION_ID" ]]; then
 	OWN=""
 	while IFS=$'\t' read -r iid branch; do
 		[[ -z "$iid" ]] && continue
-		if printf '%s\n' "$OWN_BRANCHES" | grep -qxF -- "$branch"; then
+		if grep -qxF -- "$branch" <<<"$OWN_BRANCHES"; then
 			OWN="${OWN}!${iid}"$'\n'
 		fi
 	done < <(printf '%s\n' "$MINE")
