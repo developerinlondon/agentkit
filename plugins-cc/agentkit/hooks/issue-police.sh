@@ -348,7 +348,7 @@ Read what the project actually offers before you choose, then pass ${flag}. Requ
 
 LABELS_WANTED=""
 
-# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
+# shellcheck disable=SC2317,SC2329 # invoked by name through agentkit_forge_verify
 labels_all_known() {
 	local known="$1" label
 	while IFS= read -r label; do
@@ -379,7 +379,7 @@ List what exists and pick from it: glab label list -R ${project}"
 
 # Stated in the passing direction on purpose: an unreachable forge then reads as
 # "not self" and the hook fails open, the way every other lookup here does.
-# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
+# shellcheck disable=SC2317,SC2329 # invoked by name through agentkit_forge_verify
 identity_is_other() {
 	[[ -n "$1" && "$1" != "$ASSIGNEE_WANTED" ]]
 }
@@ -409,13 +409,13 @@ An item assigned to the authoring agent looks owned and is not: no human is goin
 If this account genuinely owns the item, say so and let the operator assign it."
 }
 
-# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
+# shellcheck disable=SC2317,SC2329 # invoked by name through agentkit_forge_verify
 forge_identity_glab() { glab api /user 2>/dev/null | jq -r '.username // empty'; }
-# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
+# shellcheck disable=SC2317,SC2329 # invoked by name through agentkit_forge_verify
 forge_identity_gh() { gh api user 2>/dev/null | jq -r '.login // empty'; }
 
 LABEL_PROJECT=""
-# shellcheck disable=SC2329 # invoked by name through agentkit_forge_verify
+# shellcheck disable=SC2317,SC2329 # invoked by name through agentkit_forge_verify
 forge_labels_glab() {
 	glab label list -R "$LABEL_PROJECT" -F json --per-page 100 2>/dev/null | jq -r '.[].name // empty'
 }
