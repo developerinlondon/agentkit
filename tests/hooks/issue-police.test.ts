@@ -343,9 +343,14 @@ describe('issue-police: required labels are matched as literal names', () => {
 // shlex parser is gone, so the body and flags are indistinguishable from prose
 // that mentions them — and denying there blocks every issue on the host.
 describe('issue-police: no parser means no opinion', () => {
-  function withoutPython(command: string): string {
+  function withoutPython(command: string, stub = false): string {
     const bin = mkdtempSync(join(tmpdir(), 'agentkit-nopython-'));
     try {
+      if (stub) {
+        writeFileSync(join(bin, 'python3'), '#!/bin/sh\necho "xcode-select: note: No developer tools were found" >&2\nexit 1\n', {
+          mode: 0o755,
+        });
+      }
       for (const tool of ['bash', 'grep', 'sed', 'jq', 'cat', 'wc', 'tr', 'awk', 'head', 'date']) {
         const found = spawnSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf-8' }).stdout?.trim();
         if (found) symlinkSync(found, join(bin, tool));
@@ -375,6 +380,18 @@ describe('issue-police: no parser means no opinion', () => {
 
   test('the disposition gate still refuses without python3', () => {
     expect(withoutPython('glab issue create -R o/r -t x --description "no disposition here"')).toContain(
+      '"deny"',
+    );
+  });
+
+  test('a python3 that exists but cannot run counts as absent, not as a reason to refuse', () => {
+    const out = withoutPython(filed, true);
+    expect(out).not.toContain('"deny"');
+    expect(out).toContain('UNCHECKED');
+  });
+
+  test('the disposition gate still refuses when python3 is only a stub', () => {
+    expect(withoutPython('glab issue create -R o/r -t x --description "no disposition here"', true)).toContain(
       '"deny"',
     );
   });
