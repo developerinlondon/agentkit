@@ -94,6 +94,10 @@ git branch -vv | awk '/: gone]/ {print $1}' | xargs -r git branch -D
 - Keep one open agent-authored MR per repo by default, mirroring the mr-police limit. Explicitly
   coordinated concurrent branches may use separate worktrees, but converge before opening another
   authored MR.
+- Exception, taken without asking: a small change that touches no file any of your open MRs on that
+  repo touches cannot conflict with them, so it may open beside them. Raise the limit by one for
+  that command (`AGENTKIT_MR_POLICE_MAX=<open + 1>`) and name the neighbouring MRs in the
+  description. Overlapping files, or a change too large to judge at a glance, still converges first.
 
 Use the primary checkout for sequential work. Create a temporary, task-owned worktree only when a
 tool needs checkout isolation or explicitly coordinated work must proceed concurrently. Put it in a

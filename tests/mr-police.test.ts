@@ -97,6 +97,13 @@ describe('mr-police repo resolution', () => {
 });
 
 describe('mr-police threshold override', () => {
+  test('the block names the small, non-overlapping exception and the exact limit to set', () => {
+    const out = runHook(root, `cd ${repoBusy} && glab mr create --assignee me --title x`);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('touches no file that any of those open MRs touches');
+    expect(out).toContain('AGENTKIT_MR_POLICE_MAX=2');
+  });
+
   test('inline AGENTKIT_MR_POLICE_MAX raises the limit for that command', () => {
     const out = runHook(
       root,

@@ -137,8 +137,8 @@ MINE=$(glab mr list --author "$ME" ${REPO_ARG:+--repo "$REPO_ARG"} 2>/dev/null |
 COUNT=$(printf '%s\n' "$MINE" | grep -c . || true)
 
 if [[ "$COUNT" -ge "$MAX_OPEN" ]]; then
-	LIST=$(printf '%s ' $MINE)
-	deny "BLOCKED: you already have ${COUNT} open MR(s) you authored on this repo (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. If these are genuinely independent and must coexist, raise the limit by prefixing the command with AGENTKIT_MR_POLICE_MAX=<n>."
+	LIST=$(printf '%s' "$MINE" | tr '\n' ' ')
+	deny "BLOCKED: you already have ${COUNT} open MR(s) you authored on this repo (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Exception you may take without asking: if this change is small and touches no file that any of those open MRs touches, so it cannot conflict with them, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict."
 fi
 
 exit 0
