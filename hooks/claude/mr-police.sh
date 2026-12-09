@@ -136,9 +136,88 @@ ME=$(glab api /user 2>/dev/null | jq -r '.username // empty')
 MINE=$(glab mr list --author "$ME" ${REPO_ARG:+--repo "$REPO_ARG"} 2>/dev/null | grep -oE '!\b[0-9]+' | sort -u || true)
 COUNT=$(printf '%s\n' "$MINE" | grep -c . || true)
 
+git_in() { git ${TARGET_DIR:+-C "$TARGET_DIR"} "$@"; }
+
+command_value() {
+	printf '%s' "$COMMAND" | sed -nE "s/.*($1)([^[:space:]\"']+).*/\\2/p" | head -1 || true
+}
+
+diff_base() {
+	local target ref
+	target=$(command_value '--target-branch[= ]|target_branch=')
+	[[ -z "$target" ]] && target=$(git_in symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
+	local candidates=("origin/${target:-main}")
+	[[ -z "$target" ]] && candidates+=("origin/master")
+	for ref in "${candidates[@]}"; do
+		if git_in rev-parse --verify -q "${ref}^{commit}" >/dev/null 2>&1; then
+			printf '%s' "$ref"
+			return 0
+		fi
+	done
+	return 1
+}
+
+project_path() {
+	[[ -z "$REPO_ARG" ]] && return 1
+	local p
+	p=$(printf '%s' "$REPO_ARG" | sed -E 's#^[a-z+]+://([^@/]*@)?[^/]+/##; s#^[^@/]+@[^:/]+[:/]##; s#\.git$##; s#^[^/]*\.[^/]*/##')
+	printf '%s' "${p//\//%2F}"
+}
+
+mr_files() {
+	local out
+	out=$(glab api "projects/$1/merge_requests/$2/diffs?per_page=100" --paginate 2>/dev/null |
+		jq -r '.[] | .new_path, .old_path' 2>/dev/null) || out=""
+	if [[ -z "$out" ]]; then
+		out=$(glab api "projects/$1/merge_requests/$2/changes" 2>/dev/null |
+			jq -r '.changes[] | .new_path, .old_path' 2>/dev/null) || out=""
+	fi
+	[[ -n "$out" ]] || return 1
+	printf '%s\n' "$out" | sort -u
+}
+
+# Sets NOTE when the new change may sit beside the open MRs, WHY when it may not.
+small_change_verdict() {
+	local small="${AGENTKIT_MR_POLICE_SMALL_LINES:-50}" head_ref base project new_files lines mr files overlap
+	head_ref=$(command_value '--source-branch[= ]|source_branch=')
+	head_ref="${head_ref:-HEAD}"
+	if ! base=$(diff_base) || ! new_files=$(git_in diff --name-only "$base...$head_ref" 2>/dev/null) || [[ -z "$new_files" ]]; then
+		WHY="the automatic small-change check could not read this branch's diff against the target branch."
+		return 1
+	fi
+	lines=$(git_in diff --numstat "$base...$head_ref" 2>/dev/null |
+		awk '{ if ($1 == "-") s += 1000000; else s += $1 + $2 } END { print s + 0 }')
+	if [[ "$lines" -gt "$small" ]]; then
+		WHY="the automatic small-change check found ${lines} changed lines, over the ${small}-line threshold (AGENTKIT_MR_POLICE_SMALL_LINES)."
+		return 1
+	fi
+	new_files=$(printf '%s\n' "$new_files" | sort -u)
+	if ! project=$(project_path); then
+		WHY="the automatic small-change check could not resolve the target project."
+		return 1
+	fi
+	for mr in $MINE; do
+		if ! files=$(mr_files "$project" "${mr#!}"); then
+			WHY="the automatic small-change check could not read the changed files of ${mr}."
+			return 1
+		fi
+		overlap=$(comm -12 <(printf '%s\n' "$new_files") <(printf '%s\n' "$files") | head -3 | tr '\n' ' ')
+		if [[ -n "$overlap" ]]; then
+			WHY="the automatic small-change check found this change touches ${overlap}which ${mr} also touches."
+			return 1
+		fi
+	done
+	NOTE="mr-police: allowed beside open MR(s) $(printf '%s' "$MINE" | tr '\n' ' ')- this change is ${lines} changed line(s) (limit ${small}) and shares no file with them. Name them in the MR description."
+}
+
 if [[ "$COUNT" -ge "$MAX_OPEN" ]]; then
+	WHY="" NOTE=""
+	if small_change_verdict; then
+		agentkit_advise_json "$NOTE"
+		exit 0
+	fi
 	LIST=$(printf '%s' "$MINE" | tr '\n' ' ')
-	deny "BLOCKED: you already have ${COUNT} open MR(s) you authored on this repo (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Exception you may take without asking: if this change is small and touches no file that any of those open MRs touches, so it cannot conflict with them, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict."
+	deny "BLOCKED: you already have ${COUNT} open MR(s) you authored on this repo (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Why this was not allowed automatically: ${WHY} Exception you may take without asking when the automatic check cannot see the situation: if this change is small and touches no file that any of those open MRs touches, so it cannot conflict with them, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict."
 fi
 
 exit 0
