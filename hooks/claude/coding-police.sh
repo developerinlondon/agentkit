@@ -109,7 +109,7 @@ esac
 
 # Skip generated/lock files
 case "$FILE_PATH" in
-  *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|yarn.lock|pnpm-lock.yaml)
+  *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|pnpm-lock.yaml)
     exit 0 ;;
 esac
 
@@ -119,6 +119,9 @@ for pattern in "${EXCLUDE_PATTERNS[@]+"${EXCLUDE_PATTERNS[@]}"}"; do
 done
 
 [[ -f "$FILE_PATH" ]] || exit 0
+
+# Generated files carry a header saying so; the limits apply to their generator, not to them.
+grep -qiE '@generated|this file was generated|do not edit (it )?manually' <<<"$(head -n 5 "$FILE_PATH")" && exit 0
 
 VIOLATIONS=()
 
@@ -402,7 +405,7 @@ check_monolith_directory() {
       *) continue ;;
     esac
     case "$entry" in
-      *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|yarn.lock|pnpm-lock.yaml) continue ;;
+      *.lock|*.min.*|*.generated.*|*.snap|*.d.ts|package-lock.json|pnpm-lock.yaml) continue ;;
     esac
 
     excluded=false
