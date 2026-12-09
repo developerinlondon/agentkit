@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # mr-police.sh — Claude Code PreToolUse hook (matcher: Bash)
-# Blocks opening a NEW merge request while you already have open MR(s) you
-# authored on the same repo. Stops unmerged MRs from accumulating into a tangle
+# Blocks opening a NEW merge request while this session already has open MR(s)
+# it opened on the same repo (recorded in $XDG_STATE_HOME/agentkit/mr-police/
+# opened.jsonl); with no session id it counts every open MR you authored. Stops unmerged MRs from accumulating into a tangle
 # of interdependent branches — merge or close the existing one(s) first.
 #
 # The repo is resolved from the command itself, not the hook's cwd (which may
@@ -131,9 +132,40 @@ INLINE_MAX=$(echo "$COMMAND" | grep -oE '(^|[[:space:];&|])AGENTKIT_MR_POLICE_MA
 ME=$(glab api /user 2>/dev/null | jq -r '.username // empty')
 [[ -z "$ME" ]] && exit 0
 
+# Open MRs I authored on the targeted repo, as "<iid><TAB><source_branch>" lines.
 # `|| true`: zero matches must mean "no open MRs", not a pipefail crash that
 # silently fails the hook open.
-MINE=$(glab mr list --author "$ME" ${REPO_ARG:+--repo "$REPO_ARG"} 2>/dev/null | grep -oE '!\b[0-9]+' | sort -u || true)
+MINE=$(glab mr list --author "$ME" ${REPO_ARG:+--repo "$REPO_ARG"} -F json 2>/dev/null |
+	jq -r '.[] | "\(.iid)\t\(.source_branch)"' 2>/dev/null || true)
+
+# OWNER/REPO, whatever form (URL, scp-style, HOST/OWNER/REPO) named the repo.
+repo_key() {
+	printf '%s' "$1" | sed -E 's#^(ssh://)?(git@|https?://)?[^/:@]+[:/]##; s#\.git$##'
+}
+REPO_KEY=$(repo_key "$REPO_ARG")
+SESSION_ID=$(agentkit_session_id)
+[[ "$SESSION_ID" == "unknown" ]] && SESSION_ID=""
+REGISTRY="${XDG_STATE_HOME:-$HOME/.local/state}/agentkit/mr-police/opened.jsonl"
+
+SCOPE="you authored on this repo"
+if [[ -n "$SESSION_ID" ]]; then
+	SCOPE="opened by this session on this repo"
+	OWN_BRANCHES=""
+	if [[ -r "$REGISTRY" ]]; then
+		OWN_BRANCHES=$(jq -r --arg s "$SESSION_ID" --arg r "$REPO_KEY" \
+			'select(.session_id == $s and .repo == $r) | .source_branch' "$REGISTRY" 2>/dev/null || true)
+	fi
+	OWN=""
+	while IFS=$'\t' read -r iid branch; do
+		[[ -z "$iid" ]] && continue
+		if grep -qxF -- "$branch" <<<"$OWN_BRANCHES"; then
+			OWN="${OWN}!${iid}"$'\n'
+		fi
+	done < <(printf '%s\n' "$MINE")
+	MINE="$OWN"
+else
+	MINE=$(printf '%s\n' "$MINE" | cut -f1 | grep -v '^$' | sed 's/^/!/' || true)
+fi
 COUNT=$(printf '%s\n' "$MINE" | grep -c . || true)
 
 git_in() { git ${TARGET_DIR:+-C "$TARGET_DIR"} "$@"; }
@@ -226,7 +258,7 @@ first_hunk_overlap() {
 		}'
 }
 
-# Sets NOTE when the new change may sit beside the open MRs, WHY when it may not.
+# Sets SMALL_NOTE when the new change may sit beside the open MRs, WHY when it may not.
 small_change_verdict() {
 	local small="${AGENTKIT_MR_POLICE_SMALL_LINES:-50}" head_ref base project new_files lines mr overlap file mine theirs
 	head_ref=$(command_value '--source-branch[= ]|source_branch=')
@@ -261,17 +293,29 @@ small_change_verdict() {
 			return 1
 		fi
 	done
-	NOTE="mr-police: allowed beside open MR(s) $(printf '%s' "$MINE" | tr '\n' ' ')- this change is ${lines} changed line(s) (limit ${small}) and no changed lines within ${margin} lines of theirs. Name them in the MR description."
+	SMALL_NOTE="mr-police: allowed beside open MR(s) $(printf '%s' "$MINE" | tr '\n' ' ')- this change is ${lines} changed line(s) (limit ${small}) and no changed lines within ${margin} lines of theirs. Name them in the MR description."
 }
 
 if [[ "$COUNT" -ge "$MAX_OPEN" ]]; then
-	WHY="" NOTE=""
+	LIST="${MINE//$'\n'/ }"
+	NOTE="" WHY=""
+	[[ -z "$SESSION_ID" ]] && NOTE=" The hook received no session id, so it counted every open MR on the account rather than only this session's."
 	if small_change_verdict; then
-		agentkit_advise_json "$NOTE"
-		exit 0
+		agentkit_advise_json "$SMALL_NOTE"
+	else
+		deny "BLOCKED: you already have ${COUNT} open MR(s) ${SCOPE} (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Why this was not allowed automatically: ${WHY} Exception you may take without asking when the automatic check cannot see the situation: if this change is small and cannot conflict with those open MRs, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict.${NOTE}"
 	fi
-	LIST=$(printf '%s' "$MINE" | tr '\n' ' ')
-	deny "BLOCKED: you already have ${COUNT} open MR(s) you authored on this repo (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Why this was not allowed automatically: ${WHY} Exception you may take without asking when the automatic check cannot see the situation: if this change is small and touches no file that any of those open MRs touches, so it cannot conflict with them, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict."
+fi
+
+# Remember what this session opened, so its next creation counts only its own MRs.
+if [[ -n "$SESSION_ID" ]]; then
+	SOURCE_BRANCH=$(echo "$COMMAND" | sed -nE 's/.*(--source-branch[= ]|-s[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
+	[[ -z "$SOURCE_BRANCH" ]] && SOURCE_BRANCH=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} branch --show-current 2>/dev/null || true)
+	if [[ -n "$SOURCE_BRANCH" ]]; then
+		mkdir -p "${REGISTRY%/*}" 2>/dev/null &&
+			jq -nc --arg s "$SESSION_ID" --arg r "$REPO_KEY" --arg b "$SOURCE_BRANCH" \
+				'{session_id: $s, repo: $r, source_branch: $b}' >>"$REGISTRY" 2>/dev/null || true
+	fi
 fi
 
 exit 0

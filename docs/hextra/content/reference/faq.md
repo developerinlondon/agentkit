@@ -145,9 +145,14 @@ merges make stacked branches conflict once the first one lands. That one is
 
 ## Why can I not open a second merge request?
 
-`mr-police` blocks a new MR while you already have one open that you authored on that repo, so
-unmerged MRs cannot stack up. The ceiling is `1` by default and is raised per command:
-`AGENTKIT_MR_POLICE_MAX=2 glab mr create …`.
+`mr-police` blocks a new MR while this session already has one open on that repo, so unmerged MRs
+cannot stack up. Each allowed creation is recorded in
+`$XDG_STATE_HOME/agentkit/mr-police/opened.jsonl` (session id, repo, source branch), so sessions
+sharing one forge account do not block each other. A hook call with no session id counts every
+open MR on the account instead. The ceiling is `1` by default and is raised per command:
+`AGENTKIT_MR_POLICE_MAX=2 glab mr create …`. A small change (50 lines or fewer) whose changed lines
+sit more than 20 lines from any counted MR's changes in the same file is allowed without that
+prefix (`AGENTKIT_MR_POLICE_SMALL_LINES`, `AGENTKIT_MR_POLICE_HUNK_MARGIN`).
 
 ## Do repository-level config files work?
 
