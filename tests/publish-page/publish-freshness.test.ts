@@ -101,6 +101,10 @@ async function publish(world: { home: string; mine: string; page: string }, ...e
     env: {
       ...process.env,
       HOME: world.home,
+      // Named outright: a runner that sets GIT_CONFIG_GLOBAL would otherwise
+      // hide the fake HOME's identity from git.
+      GIT_CONFIG_GLOBAL: join(world.home, ".gitconfig"),
+      GIT_CONFIG_SYSTEM: "/dev/null",
       AGENTKIT_PAGES_REPO: world.mine,
       AGENTKIT_PAGES_ENDPOINT: `http://127.0.0.1:${server.port}`,
     },
