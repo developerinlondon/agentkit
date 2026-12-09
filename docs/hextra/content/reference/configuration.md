@@ -77,7 +77,10 @@ assigning to itself produces an item that looks owned and is not.
 | `require-issue-reference` | bool | `false` | refuse a merge request whose body names no issue                   |
 | `forbid-closing-keywords` | bool | `false` | refuse `close`/`fix`/`resolve`/`implement` next to an issue number |
 
-The open-MR cap is separate and set by `AGENTKIT_MR_POLICE_MAX` in the environment, not here.
+The open-MR cap is separate and set by `AGENTKIT_MR_POLICE_MAX` in the environment, not here. It
+counts the open MRs the current session opened, read from
+`$XDG_STATE_HOME/agentkit/mr-police/opened.jsonl`; with no session id it counts every open MR on
+the account.
 
 `forbid-closing-keywords` stays off by default because auto-close is the behaviour most projects
 want. Turn it on where completion is the requester's call to make after verifying, not the merge's.
