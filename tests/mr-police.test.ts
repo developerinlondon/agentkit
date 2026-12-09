@@ -25,7 +25,7 @@ function makeRepo(dir: string, originUrl: string): void {
 
 function runHook(cwd: string, command: string): string {
   const input = JSON.stringify({ tool_input: { command } });
-  const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, SHIM_LOG: shimLog };
+  const env = { ...process.env, PATH: `${join(root, 'bin')}:${process.env.PATH}`, SHIM_LOG: shimLog, SHIM_DIR: root };
   delete env.AGENTKIT_MR_POLICE_MAX;
   delete env.GITLAB_HOST;
   const res = spawnSync('bash', [HOOK], { cwd, input, encoding: 'utf-8', env });
@@ -49,6 +49,8 @@ echo "\${GITLAB_HOST:-nohost}|$*" >> "$SHIM_LOG"
 case "$1 $2" in
   "api /user") echo '{"username":"tester"}' ;;
   "mr list") [[ "$*" == *busy* ]] && echo '[{"iid":42,"source_branch":"feat/mine"}]' || echo '[]' ;;
+  "api projects/"*)
+    [[ "$2" =~ merge_requests/([0-9]+)/ ]] && [[ -f "$SHIM_DIR/mr\${BASH_REMATCH[1]}.json" ]] && cat "$SHIM_DIR/mr\${BASH_REMATCH[1]}.json" ;;
 esac
 exit 0
 `;
@@ -62,6 +64,7 @@ exit 0
 
 afterEach(() => {
   rmSync(shimLog, { force: true });
+  rmSync(join(root, 'mr42.json'), { force: true });
 });
 
 afterAll(() => {
@@ -102,6 +105,7 @@ function runSessionHook(cwd: string, command: string, sessionId: string | undefi
     ...process.env,
     PATH: `${join(root, 'bin')}:${process.env.PATH}`,
     SHIM_LOG: shimLog,
+    SHIM_DIR: root,
     XDG_STATE_HOME: stateHome,
   };
   delete env.AGENTKIT_MR_POLICE_MAX;
@@ -171,6 +175,13 @@ describe('mr-police per-session count', () => {
 });
 
 describe('mr-police threshold override', () => {
+  test('the block names the small, non-overlapping exception and the exact limit to set', () => {
+    const out = runHook(root, `cd ${repoBusy} && glab mr create --assignee me --title x`);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('cannot conflict with those open MRs');
+    expect(out).toContain('AGENTKIT_MR_POLICE_MAX=2');
+  });
+
   test('inline AGENTKIT_MR_POLICE_MAX raises the limit for that command', () => {
     const out = runHook(
       root,
@@ -304,4 +315,171 @@ describe('mr-police: closing keywords decide completion for someone else', () =>
       ),
     ).toBe(false);
   });
+});
+
+describe('mr-police: the small, non-overlapping exception is decided by the hook', () => {
+  let n = 0;
+
+  function makeChangeRepo(files: Record<string, string>): string {
+    const dir = join(root, `repo-busy-change-${n++}`);
+    makeRepo(dir, 'git@gitlab.example.com:group/busy.git');
+    const git = (args: string) =>
+      execSync(`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`, { cwd: dir, stdio: 'pipe' });
+    writeFileSync(join(dir, 'base.txt'), 'base\n');
+    git('add -A');
+    git('commit -q -m base');
+    git('update-ref refs/remotes/origin/main HEAD');
+    git('checkout -q -b feat');
+    for (const [name, body] of Object.entries(files)) {
+      mkdirSync(join(dir, name, '..'), { recursive: true });
+      writeFileSync(join(dir, name), body);
+    }
+    git('add -A');
+    git('commit -q -m change');
+    return dir;
+  }
+
+  function openMrFiles(...paths: string[]): void {
+    writeFileSync(join(root, 'mr42.json'), JSON.stringify(paths.map((p) => ({ old_path: p, new_path: p }))));
+  }
+
+  function openMrDiff(path: string, header: string, extra: Record<string, unknown> = {}): void {
+    const diff = `${header}\n-old\n+new\n`;
+    writeFileSync(join(root, 'mr42.json'), JSON.stringify([{ old_path: path, new_path: path, diff, ...extra }]));
+  }
+
+  // A file on base with 3000 lines; the branch edits one line at `line`.
+  function makeBigFileRepo(line: number): string {
+    const dir = join(root, `repo-busy-change-${n++}`);
+    makeRepo(dir, 'git@gitlab.example.com:group/busy.git');
+    const git = (args: string) =>
+      execSync(`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`, { cwd: dir, stdio: 'pipe' });
+    const lines = Array.from({ length: 3000 }, (_, i) => `l${i + 1}`);
+    writeFileSync(join(dir, 'hosts.yml'), lines.join('\n') + '\n');
+    git('add -A');
+    git('commit -q -m base');
+    git('update-ref refs/remotes/origin/main HEAD');
+    git('checkout -q -b feat');
+    lines[line - 1] = 'changed';
+    writeFileSync(join(dir, 'hosts.yml'), lines.join('\n') + '\n');
+    git('add -A');
+    git('commit -q -m change');
+    return dir;
+  }
+
+  const create = (dir: string) => runHook(root, `cd ${dir} && glab mr create --assignee me --title x`);
+
+  test('a small change sharing no file with the open MR is allowed, naming the neighbour', () => {
+    const dir = makeChangeRepo({ 'src/new.txt': 'a\nb\nc\n' });
+    openMrFiles('docs/other.md');
+    const out = create(dir);
+    expect(out).not.toContain('"deny"');
+    expect(out).toContain('!42');
+  });
+
+  test('under the per-session count the exception sees this session’s MRs and the allowed MR is registered', () => {
+    const dir = makeChangeRepo({ 'src/new.txt': 'a\n' });
+    openMrFiles('docs/other.md');
+    const state = mkdtempSync(join(tmpdir(), 'agentkit-mrstate-'));
+    try {
+      const cmd = `cd ${dir} && glab mr create --assignee me --source-branch feat/mine --title x`;
+      execSync('git branch -m feat feat/mine', { cwd: dir, stdio: 'pipe' });
+      mkdirSync(join(state, 'agentkit', 'mr-police'), { recursive: true });
+      writeFileSync(
+        join(state, 'agentkit', 'mr-police', 'opened.jsonl'),
+        JSON.stringify({ session_id: 'sess-a', repo: 'group/busy', source_branch: 'feat/mine' }) + '\n',
+      );
+      const out = runSessionHook(root, cmd, 'sess-a', state);
+      expect(out).not.toContain('"deny"');
+      expect(out).toContain('!42');
+      expect(readFileSync(join(state, 'agentkit', 'mr-police', 'opened.jsonl'), 'utf-8').trim().split('\n')).toHaveLength(2);
+    } finally {
+      rmSync(state, { force: true, recursive: true });
+    }
+  });
+
+  test('a change touching a file the open MR also touches is denied, naming file and MR', () => {
+    const dir = makeChangeRepo({ 'src/new.txt': 'a\n' });
+    openMrFiles('src/new.txt');
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('src/new.txt');
+    expect(out).toContain('!42 also touches');
+  });
+
+  test('a change over the line threshold is denied, naming the count', () => {
+    const dir = makeChangeRepo({ 'src/big.txt': 'x\n'.repeat(60) });
+    openMrFiles('docs/other.md');
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('60 changed lines');
+  });
+
+  test('an open MR whose file list cannot be read fails closed', () => {
+    const dir = makeChangeRepo({ 'src/new.txt': 'a\n' });
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('could not read the changed files of !42');
+  });
+
+  test('a branch with no readable diff against the target fails closed', () => {
+    const out = runHook(root, `cd ${repoBusy} && glab mr create --assignee me --title x`);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('could not read this branch');
+  });
+
+  test('the same file changed far apart is allowed (hunk at 1300 vs 2792)', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@');
+    const out = create(dir);
+    expect(out).not.toContain('"deny"');
+    expect(out).toContain('!42');
+  });
+
+  test('the same file changed far apart is allowed when the branch hunk comes first', () => {
+    const dir = makeBigFileRepo(100);
+    openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@');
+    expect(create(dir)).not.toContain('"deny"');
+  });
+
+  test('a mode-only change has no hunk, so it counts as the whole file', () => {
+    const dir = makeBigFileRepo(2792);
+    execSync('git reset -q --hard origin/main && chmod +x hosts.yml', { cwd: dir, stdio: 'pipe' });
+    execSync('git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam mode', { cwd: dir, stdio: 'pipe' });
+    openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@');
+    expect(create(dir)).toContain('"deny"');
+  });
+
+  test('the same file changed within the margin is denied, naming both ranges', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -2800,4 +2800,4 @@');
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('hosts.yml (line 2792)');
+    expect(out).toContain('!42 also touches (lines 2800-2803)');
+  });
+
+  test('the margin is configurable', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -2800,4 +2800,4 @@');
+    const out = runHook(root, `cd ${dir} && AGENTKIT_MR_POLICE_HUNK_MARGIN=3 glab mr create --assignee me --title x`);
+    expect(out).toContain('"deny"');
+  });
+
+  test('an open MR file marked new_file counts as the whole file', () => {
+    const dir = makeBigFileRepo(2792);
+    openMrDiff('hosts.yml', '@@ -0,0 +1,2 @@', { new_file: true });
+    const out = create(dir);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('the whole file');
+  });
+
+  test.each([{ collapsed: true }, { too_large: true }, { diff: '' }])(
+    'an open MR diff that cannot be placed (%o) fails closed',
+    (flag) => {
+      const dir = makeBigFileRepo(2792);
+      openMrDiff('hosts.yml', '@@ -1298,3 +1298,3 @@', flag);
+      expect(create(dir)).toContain('"deny"');
+    },
+  );
 });

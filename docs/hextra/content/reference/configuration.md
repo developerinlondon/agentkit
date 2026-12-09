@@ -80,7 +80,9 @@ assigning to itself produces an item that looks owned and is not.
 The open-MR cap is separate and set by `AGENTKIT_MR_POLICE_MAX` in the environment, not here. It
 counts the open MRs the current session opened, read from
 `$XDG_STATE_HOME/agentkit/mr-police/opened.jsonl`; with no session id it counts every open MR on
-the account.
+the account. A small change that does not touch lines near those MRs' changes in the same file
+is allowed beside them (`AGENTKIT_MR_POLICE_SMALL_LINES`, default 50;
+`AGENTKIT_MR_POLICE_HUNK_MARGIN`, default 20).
 
 `forbid-closing-keywords` stays off by default because auto-close is the behaviour most projects
 want. Turn it on where completion is the requester's call to make after verifying, not the merge's.
