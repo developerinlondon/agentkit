@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, afterAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, afterAll, describe, expect, test } from 'bun:test';
 import { execSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 // a `cd <path>` prefix), not the hook's cwd, and honor an inline
 // AGENTKIT_MR_POLICE_MAX. Tests run against a glab shim so nothing talks to a
 // real GitLab: the shim answers `api /user` and `mr list`, reporting one open
-// MR whenever its arguments mention "busy", and logs every invocation.
+// MR (iid 42, branch feat/mine) whenever its arguments mention "busy", and logs every invocation.
 
 const HOOK = join(import.meta.dir, '..', 'hooks', 'claude', 'mr-police.sh');
 
@@ -48,7 +48,7 @@ beforeAll(() => {
 echo "\${GITLAB_HOST:-nohost}|$*" >> "$SHIM_LOG"
 case "$1 $2" in
   "api /user") echo '{"username":"tester"}' ;;
-  "mr list") [[ "$*" == *busy* ]] && echo '!42 open change' ;;
+  "mr list") [[ "$*" == *busy* ]] && echo '[{"iid":42,"source_branch":"feat/mine"}]' || echo '[]' ;;
 esac
 exit 0
 `;
@@ -93,6 +93,80 @@ describe('mr-police repo resolution', () => {
     const out = runHook(repoBusy, 'glab mr create --assignee me --title x');
     expect(out).toContain('"deny"');
     expect(shimCalls()).toContain('--repo git@gitlab.example.com:group/busy.git');
+  });
+});
+
+function runSessionHook(cwd: string, command: string, sessionId: string | undefined, stateHome: string): string {
+  const input = JSON.stringify({ session_id: sessionId, tool_input: { command } });
+  const env = {
+    ...process.env,
+    PATH: `${join(root, 'bin')}:${process.env.PATH}`,
+    SHIM_LOG: shimLog,
+    XDG_STATE_HOME: stateHome,
+  };
+  delete env.AGENTKIT_MR_POLICE_MAX;
+  delete env.GITLAB_HOST;
+  return spawnSync('bash', [HOOK], { cwd, input, encoding: 'utf-8', env }).stdout ?? '';
+}
+
+describe('mr-police per-session count', () => {
+  const create = (repo: string, extra = '') =>
+    `cd ${repo} && ${extra}glab mr create --assignee me --source-branch feat/mine --title x`;
+  let state: string;
+  const registry = () => join(state, 'agentkit', 'mr-police', 'opened.jsonl');
+  const registryText = () => {
+    try {
+      return readFileSync(registry(), 'utf-8');
+    } catch {
+      return '';
+    }
+  };
+
+  beforeEach(() => {
+    state = mkdtempSync(join(tmpdir(), 'agentkit-mrstate-'));
+  });
+  afterEach(() => {
+    rmSync(state, { force: true, recursive: true });
+  });
+
+  test('an MR opened by another session does not block this one', () => {
+    expect(runSessionHook(root, create(repoFree), 'sess-a', state)).not.toContain('"deny"');
+    const out = runSessionHook(root, create(repoBusy), 'sess-b', state);
+    expect(out).not.toContain('"deny"');
+  });
+
+  test('this session’s own open MR blocks, and the message says so', () => {
+    expect(runSessionHook(root, create(repoBusy), 'sess-a', state)).not.toContain('"deny"');
+    const out = runSessionHook(root, create(repoBusy), 'sess-a', state);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('opened by this session on this repo');
+    expect(out).toContain('!42');
+  });
+
+  test('the inline override still lifts the limit', () => {
+    runSessionHook(root, create(repoBusy), 'sess-a', state);
+    const out = runSessionHook(root, create(repoBusy, 'AGENTKIT_MR_POLICE_MAX=2 '), 'sess-a', state);
+    expect(out).not.toContain('"deny"');
+  });
+
+  test('with no session id the per-account count applies, and the message says so', () => {
+    const out = runSessionHook(root, create(repoBusy), undefined, state);
+    expect(out).toContain('"deny"');
+    expect(out).toContain('no session id');
+    expect(registryText()).toBe('');
+  });
+
+  test('the registry line is written on allow and not on deny', () => {
+    runSessionHook(root, create(repoBusy), 'sess-a', state);
+    const lines = registryText().trim().split('\n');
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0])).toEqual({
+      session_id: 'sess-a',
+      repo: 'group/busy',
+      source_branch: 'feat/mine',
+    });
+    expect(runSessionHook(root, create(repoBusy), 'sess-a', state)).toContain('"deny"');
+    expect(registryText().trim().split('\n')).toHaveLength(1);
   });
 });
 
