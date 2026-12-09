@@ -137,8 +137,14 @@ jobs:
       - name: Select critical or affected test mode
         id: test-mode
         run: |
+          # The full suite is Ubuntu's job: the Mac pool is slow and shared, so
+          # it runs only the affected tasks other than test-full.
           if moon query affected | jq -e '.tasks | has("agentkit:test-full")' >/dev/null; then
-            echo 'mode=full' >> "$GITHUB_OUTPUT"
+            if [ "$RUNNER_OS" = "macOS" ]; then
+              echo 'mode=affected-except-full' >> "$GITHUB_OUTPUT"
+            else
+              echo 'mode=full' >> "$GITHUB_OUTPUT"
+            fi
           else
             echo 'mode=affected' >> "$GITHUB_OUTPUT"
           fi
@@ -150,6 +156,13 @@ jobs:
       - name: Run affected Moon tasks
         if: steps.test-mode.outputs.mode == 'affected'
         run: moon ci
+
+      - name: Run affected Moon tasks except the full suite
+        if: steps.test-mode.outputs.mode == 'affected-except-full'
+        run: |
+          targets=$(moon query affected | jq -r '.tasks | keys[] | select(. != "agentkit:test-full")')
+          # shellcheck disable=SC2086
+          moon ci $targets
 
   full:
     name: Full suite (${{ join(matrix.os, ' ') }})

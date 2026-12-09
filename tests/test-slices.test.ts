@@ -44,17 +44,20 @@ const CRITICAL_INPUTS = [
   'bun.lock',
   'config.example.yaml',
   'docs/review-process.md',
-  'hooks/**/*',
+  'hooks/claude/fail-closed-hook.sh',
+  'hooks/claude/lib/**/*',
+  'hooks/claude/settings.json',
+  'hooks/codex/**/*',
   'install.sh',
-  'instructions/coding-discipline.md',
-  'instructions/evidence-gated-review.md',
   'lib/install-platform.sh',
   'lib/skill-kits.sh',
   'moon.yml',
   'package.json',
   'plugins-cc/agentkit-product/skills/product-review/**/*',
   'plugins-cc/agentkit/.claude-plugin/plugin.json',
-  'plugins-cc/agentkit/hooks/**/*',
+  'plugins-cc/agentkit/hooks/fail-closed-hook.sh',
+  'plugins-cc/agentkit/hooks/hooks.json',
+  'plugins-cc/agentkit/hooks/lib/**/*',
   'plugins-cc/agentkit-adversarial-review/**/*',
   'plugins-cc/agentkit/skills/autonomous-workflow/**/*',
   'plugins-cc/agentkit/skills/product-review/**/*',
@@ -449,6 +452,12 @@ tasks:
     );
     expect(workflow).toMatch(
       /if: steps\.test-mode\.outputs\.mode == 'affected'[\s\S]*run: moon ci/,
+    );
+    expect(workflow).toMatch(
+      /\[ "\$RUNNER_OS" = "macOS" \]; then\s+echo 'mode=affected-except-full'/,
+    );
+    expect(workflow).toMatch(
+      /mode == 'affected-except-full'[\s\S]*select\(\. != "agentkit:test-full"\)[\s\S]*moon ci \$targets/,
     );
   });
 });
