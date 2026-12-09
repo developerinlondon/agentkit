@@ -456,8 +456,9 @@ tasks:
     expect(workflow).toMatch(
       /\[ "\$RUNNER_OS" = "macOS" \]; then\s+echo 'mode=affected-except-full'/,
     );
+    expect(workflow).toContain("runner.os == 'macOS' && '--concurrency 2'");
     expect(workflow).toMatch(
-      /mode == 'affected-except-full'[\s\S]*select\(\. != "agentkit:test-full"\)[\s\S]*moon ci \$targets/,
+      /mode == 'affected-except-full'[\s\S]*select\(\. != "agentkit:test-full"\)[\s\S]*moon ci --concurrency 2 \$targets/,
     );
   });
 });

@@ -155,14 +155,16 @@ jobs:
 
       - name: Run affected Moon tasks
         if: steps.test-mode.outputs.mode == 'affected'
-        run: moon ci
+        # The shared Mac saturates under moon's default parallelism, and
+        # browser and deadline-bound tests then time out.
+        run: moon ci ${{ runner.os == 'macOS' && '--concurrency 2' || '' }}
 
       - name: Run affected Moon tasks except the full suite
         if: steps.test-mode.outputs.mode == 'affected-except-full'
         run: |
           targets=$(moon query affected | jq -r '.tasks | keys[] | select(. != "agentkit:test-full")')
           # shellcheck disable=SC2086
-          moon ci $targets
+          moon ci --concurrency 2 $targets
 
   full:
     name: Full suite (${{ join(matrix.os, ' ') }})
