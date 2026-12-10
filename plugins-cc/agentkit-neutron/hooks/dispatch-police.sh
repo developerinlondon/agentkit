@@ -34,13 +34,14 @@ TEXT=$(agentkit_jq_raw -r '[(.tool_input.prompt // .toolInput.prompt // ""), (.t
 CUSTOM_REF="${AGENTKIT_DISPATCH_REF_PATTERN:-$(agentkit_hook_string dispatch-police ref_pattern)}"
 if [[ -n "$CUSTOM_REF" ]]; then
 	grep -E -e "$CUSTOM_REF" </dev/null >/dev/null 2>&1
-	((($? == 2))) && CUSTOM_REF=""
+	(($? == 2)) && CUSTOM_REF=""
 fi
 # Uppercase-dash-number tokens that are not work items.
 NOT_A_REF='^(UTF|SHA|ISO|RFC|AES|RSA|TLS|GPT|CVE|MD|HTTP|TCP|UDP|IPV|PD|PR|COVID)-[0-9]'
 # Words that make a following #N a count rather than an item.
 NOT_A_NUMBERED='^(step|no|number|phase|option|item|point|rule|case|part|slice|figure|fig|table|line|row|column)[[:space:]]'
 BOUND='(^|[^A-Za-z0-9_#/-])'
+# shellcheck disable=SC2016 # ERE pattern; the dollars are literal.
 ESTIMATE_PATTERN='^[^:]{0,20}(estimate|budget)[[:space:]]*[:=][^$0-9:]{0,15}(\$[[:space:]]*[0-9]|[0-9][0-9.,]*[[:space:]]*(usd|dollars)|usd[[:space:]]*[0-9])'
 
 grep_refs() { grep -oE -e "$1" <<<"$TEXT" 2>/dev/null; }

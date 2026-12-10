@@ -166,10 +166,11 @@ for kit in core adversarial-review brain neutron; do
 			# shellcheck disable=SC2016 # launcher text is generated, not expanded here.
 			printf 'exec bash "${BASH_SOURCE[0]%%/*}/../%s.sh"' "$name"
 			for tok in "${tokens[@]:1}"; do
-				case "$tok" in
 				# shellcheck disable=SC2016 # launcher text is generated, not expanded here.
+				case "$tok" in
 				*hooks/*.sh) printf ' "${BASH_SOURCE[0]%%/*}/../%s"' "$(basename "$tok")" ;;
-				*) printf ' %q' "$tok" ;;
+				*[!A-Za-z0-9._/-]* | '') printf ' %q' "$tok" ;;
+				*) printf " '%s'" "$tok" ;;
 				esac
 			done
 			printf '\n'

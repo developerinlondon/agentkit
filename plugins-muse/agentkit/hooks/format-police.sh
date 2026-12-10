@@ -47,7 +47,7 @@ else
   # Check mise-managed installs
   MISE_DIR="$HOME/.local/share/mise/installs/dprint"
   if [[ -d "$MISE_DIR" ]]; then
-    LATEST=$(ls -1 "$MISE_DIR" 2>/dev/null | sort -V | tail -1)
+    LATEST=$(find "$MISE_DIR" -mindepth 1 -maxdepth 1 -exec basename {} \; 2>/dev/null | sort -V | tail -1)
     if [[ -n "$LATEST" && -x "$MISE_DIR/$LATEST/dprint" ]]; then
       DPRINT="$MISE_DIR/$LATEST/dprint"
     fi

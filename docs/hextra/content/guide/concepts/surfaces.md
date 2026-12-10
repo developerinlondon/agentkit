@@ -6,12 +6,12 @@ weight: 1
 One idea organises the kit: **each surface trades reach for force.** What arrives everywhere can
 only advise. What cannot be skipped acts at exactly one point — the tool call.
 
-| Surface | Activation | Force | Lives in |
-| --- | --- | --- | --- |
-| Skills | the agent invokes one on demand | advisory | `skills/<name>/SKILL.md` |
-| Rules + instructions | glob match, or always-on global prompt | always-on context | `rules/` · `instructions/` |
-| Hooks + policies | fire at the tool call | refuse | `hooks/` · `plugins/` · `policies/` |
-| Tools | replace the command | change what is possible | `tools/` |
+| Surface              | Activation                             | Force                   | Lives in                            |
+| -------------------- | -------------------------------------- | ----------------------- | ----------------------------------- |
+| Skills               | the agent invokes one on demand        | advisory                | `skills/<name>/SKILL.md`            |
+| Rules + instructions | glob match, or always-on global prompt | always-on context       | `rules/` · `instructions/`          |
+| Hooks + policies     | fire at the tool call                  | refuse                  | `hooks/` · `plugins/` · `policies/` |
+| Tools                | replace the command                    | change what is possible | `tools/`                            |
 
 Reading down that table is reading force increasing and reach shrinking. A skill can say "never run
 an unbounded build" and be right, and the agent can still not load it. A hook that refuses the
@@ -28,15 +28,15 @@ of the four — see [what lands where](/guide/start/what-lands-where/).
 ## One unit, up to three implementations
 
 A "police unit" is a policy, not a file. Each is compiled into the native extension mechanism of
-every harness that can hold it. `pkg-police` — one rule, *use the manager this project's lockfile
-names* — exists as:
+every harness that can hold it. `pkg-police` — one rule, _use the manager this project's lockfile
+names_ — exists as:
 
-| File | Mechanism | Reaches |
-| --- | --- | --- |
-| `hooks/claude/pkg-police.sh` | `PreToolUse` command hook | Claude Code, Grok CLI |
-| `hooks/launchers/<id>.sh` (generated) | Muse plugin hook | Muse Code |
-| `plugins/pkg-police.ts` | OpenCode plugin | OpenCode |
-| `policies/codex/pkg-police.rules` | argv-prefix exec policy | Codex CLI |
+| File                                  | Mechanism                 | Reaches               |
+| ------------------------------------- | ------------------------- | --------------------- |
+| `hooks/claude/pkg-police.sh`          | `PreToolUse` command hook | Claude Code, Grok CLI |
+| `hooks/launchers/<id>.sh` (generated) | Muse plugin hook          | Muse Code             |
+| `plugins/pkg-police.ts`               | OpenCode plugin           | OpenCode              |
+| `policies/codex/pkg-police.rules`     | argv-prefix exec policy   | Codex CLI             |
 
 Three implementations, five clients: Grok and Muse reuse the Claude-format hooks rather than
 carrying their own — Muse's copies are generated into a plugin package by
