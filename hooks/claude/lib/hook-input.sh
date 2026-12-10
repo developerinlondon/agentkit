@@ -1,10 +1,12 @@
 # shellcheck shell=bash
-# Shared Pre/PostToolUse input helpers for Claude Code and Grok CLI.
+# Shared Pre/PostToolUse input helpers for Claude Code, Grok CLI, and Muse Code.
 # Source from a police hook:
 #   # shellcheck source=lib/hook-input.sh
 #   source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/hook-input.sh"
 #
 # Grok sends camelCase (toolName, toolInput, sessionId). Claude sends snake_case.
+# Muse Code sends Claude's snake_case keys but names its tools
+# bash/write_file/edit_file, so those names join the family map below.
 # Matchers already alias tool names; scripts must still read both key styles and
 # treat Grok tool names as their Claude family (Bash/Edit/Write).
 
@@ -57,7 +59,7 @@ agentkit_file_path() {
 
 agentkit_edit_text() {
 	agentkit_jq_raw -r '
-    .tool_input.new_string // .tool_input.content // .tool_input.newString //
+    .tool_input.new_string // .tool_input.content // .tool_input.replace // .tool_input.newString //
     .toolInput.new_string // .toolInput.content // .toolInput.newString // empty'
 }
 
@@ -70,8 +72,9 @@ agentkit_tool_family() {
 	fi
 	case "$t" in
 	Bash | bash | run_terminal_command | Shell | shell) printf '%s' 'Bash' ;;
-	Edit | edit | MultiEdit | multi_edit | search_replace | StrReplace | str_replace) printf '%s' 'Edit' ;;
-	Write | write | create_file | Create | create) printf '%s' 'Write' ;;
+	Edit | edit | edit_file | MultiEdit | multi_edit | search_replace | StrReplace | str_replace) printf '%s' 'Edit' ;;
+	Write | write | write_file | create_file | Create | create) printf '%s' 'Write' ;;
+	Read | read | read_file) printf '%s' 'Read' ;;
 	*) printf '%s' "$t" ;;
 	esac
 }

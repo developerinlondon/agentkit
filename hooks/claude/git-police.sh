@@ -20,6 +20,7 @@ AGENTKIT_CONFIG="${XDG_CONFIG_HOME:-${HOME:-}/.config}/agentkit/config.yaml"
 # failing is one of the ways this hook dies. If the command was never read
 # there is nothing to judge, so that case reports rather than refuses: a
 # machine without jq must not lose the ability to commit.
+# shellcheck disable=SC2329 # invoked by name from the EXIT trap below.
 on_unexpected_exit() {
 	local code=$?
 	[[ $code -eq 0 ]] && return 0

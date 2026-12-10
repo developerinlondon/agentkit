@@ -59,6 +59,7 @@ trap 'rm -f "$tmp"' EXIT
 			case "$f" in "$section"/*) count=$((count + 1)) ;; esac
 		done <<<"$disk"
 		if [[ "$max_per_section" -gt 0 && "$count" -gt "$max_per_section" ]]; then
+			# shellcheck disable=SC2016 # the backticks are literal guidance for the reader.
 			printf -- '- %s notes — `ls %s/%s/` then read what matches\n' "$count" "$(basename "$vault_dir")" "$section"
 			continue
 		fi

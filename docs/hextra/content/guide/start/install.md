@@ -7,7 +7,8 @@ agentkit installs one canonical copy of its skills, rules, instructions, hooks a
 `~/.agentkit`, then links or copies that copy per client. Skills and rules are symlinked into
 OpenCode, Claude Code and Grok, so edits to the canon reach them directly. Codex, the OpenCode
 plugins and the executables on your `PATH` get real copies, refreshed on the next install run rather
-than immediately.
+than immediately. Muse Code reads skills and rules through the same `~/.agents` links, and gets
+its hooks through generated plugins when `--muse-plugin` is passed.
 
 ## Pick a door
 
@@ -16,6 +17,7 @@ than immediately.
 | **Bootstrap one-liner** | everything, from the newest release tag               | you want the normal install and trust the source |
 | **Clone first**         | everything, from whatever you cloned                  | you want to read the scripts before running them |
 | **Claude plugin**       | hooks, skills, tools, MCP — no always-on instructions | Claude Code is your only harness                 |
+| **Muse plugin**         | hooks as generated Muse plugins; advisory links stay  | Muse is your harness, enforcement included       |
 | **Skills only**         | `SKILL.md` files and nothing else                     | you want the playbooks without any enforcement   |
 
 {{< tabs >}}
@@ -116,17 +118,18 @@ agent asked to run the line above _after_ the kit is installed will be refused.
 
 ## What the installer accepts
 
-| Flag                 | Effect                                                                                                             |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `--global`           | Install for every tool and project on this machine. Without it, the installer runs in project mode.                |
-| `<target-dir>`       | A bare argument is the project directory for project mode. Defaults to the current directory.                      |
-| `--with <kit>`       | Add an optional skill kit. Repeatable. The `--with=<kit>` form also works.                                         |
-| `--without <kit>`    | Drop a kit from the selection and from the remembered set. Repeatable. `core` cannot be dropped.                   |
-| `--all`              | Select every declared kit _except_ those marked explicit in the manifest.                                          |
-| `--no-prompt`        | Never run the kit wizard, even on a terminal.                                                                      |
-| `--claude-plugin`    | Global only. Wire Claude Code through the plugin marketplace instead of copying hooks and merging `settings.json`. |
-| `--no-session-scope` | Global only. Skip the per-session systemd shims, the slice unit and the shell profile block.                       |
-| `-h`, `--help`       | Print usage.                                                                                                       |
+| Flag                 | Effect                                                                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--global`           | Install for every tool and project on this machine. Without it, the installer runs in project mode.                                           |
+| `<target-dir>`       | A bare argument is the project directory for project mode. Defaults to the current directory.                                                 |
+| `--with <kit>`       | Add an optional skill kit. Repeatable. The `--with=<kit>` form also works.                                                                    |
+| `--without <kit>`    | Drop a kit from the selection and from the remembered set. Repeatable. `core` cannot be dropped.                                              |
+| `--all`              | Select every declared kit _except_ those marked explicit in the manifest.                                                                     |
+| `--no-prompt`        | Never run the kit wizard, even on a terminal.                                                                                                 |
+| `--claude-plugin`    | Global only. Wire Claude Code through the plugin marketplace instead of copying hooks and merging `settings.json`.                            |
+| `--muse-plugin`      | Global only. Install the generated Muse plugins (one per selected hook kit) and approve their hooks. Without it, Muse gets skills/rules only. |
+| `--no-session-scope` | Global only. Skip the per-session systemd shims, the slice unit and the shell profile block.                                                  |
+| `-h`, `--help`       | Print usage.                                                                                                                                  |
 
 Exit codes matter if you script around it:
 
@@ -138,6 +141,7 @@ Exit codes matter if you script around it:
 | unknown kit name                     | `1`  |
 | `--with` / `--without` with no value | `1`  |
 | `--claude-plugin` without `--global` | `1`  |
+| `--muse-plugin` without `--global`   | `1`  |
 
 Environment inputs, rather than flags, are listed in the
 [environment reference](/reference/environment/).

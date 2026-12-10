@@ -6,8 +6,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 /**
  * Police hooks used to read only Claude snake_case (`tool_input`, `tool_name`).
  * Grok stdin is camelCase (`toolInput`, `toolName`) and uses different tool
- * names. A harness that lists the hooks as loaded but never feeds a shape the
- * scripts understand is fail-open enforcement — this file pins both shapes.
+ * names. Muse stdin is Claude snake_case with its own tool names
+ * (`bash`/`write_file`/`edit_file`), probed live against Muse 1.4.28.
+ * A harness that lists the hooks as loaded but never feeds a shape the
+ * scripts understand is fail-open enforcement — this file pins every shape.
  */
 const repoRoot = dirname(import.meta.dir);
 const hooksDir = join(repoRoot, 'hooks', 'claude');
@@ -61,7 +63,7 @@ function hasDualDenyShape(stdout: string, topLevel: 'deny' | 'block'): boolean {
   }
 }
 
-describe('hook payload compat (Claude + Grok)', () => {
+describe('hook payload compat (Claude + Grok + Muse)', () => {
   const forcePush = 'git push --force origin main';
   const claudeForce = {
     tool_name: 'Bash',
@@ -224,5 +226,69 @@ describe('hook payload compat (Claude + Grok)', () => {
     });
     expect(status).toBe(0);
     expect(isDeny(stdout)).toBe(false);
+  });
+
+  const museForce = {
+    tool_name: 'bash',
+    tool_input: { command: forcePush, description: 'probe', workdir: '/tmp' },
+    session_id: 'test-muse',
+  };
+
+  test('git-police denies force push on Muse bash shape', () => {
+    const { stdout } = runHook('git-police.sh', museForce);
+    expect(isDeny(stdout)).toBe(true);
+    expect(stdout).toContain('Force push');
+  });
+
+  test('git-police deny on Muse shape validates against the shape Claude accepts', () => {
+    const { stdout } = runHook('git-police.sh', museForce);
+    expect(acceptedByClaude(stdout)).toBe(true);
+  });
+
+  test('pkg-police denies npm install on Muse bash shape', () => {
+    const { stdout } = runHook('pkg-police.sh', {
+      tool_name: 'bash',
+      tool_input: { command: 'npm install lodash', description: 'probe', workdir: '/tmp' },
+    });
+    expect(isDeny(stdout)).toBe(true);
+    expect(stdout).toMatch(/bun/i);
+  });
+
+  test('format-police accepts Muse edit_file tool family (no crash)', () => {
+    const { status } = runHook('format-police.sh', {
+      tool_name: 'edit_file',
+      tool_input: { path: '/tmp/agentkit-format-probe.ts', find: 'a', replace: 'b' },
+    });
+    expect(status).toBe(0);
+  });
+
+  test('coding-police accepts Muse write_file tool family', () => {
+    const { status, stdout } = runHook('coding-police.sh', {
+      tool_name: 'write_file',
+      tool_input: { path: '/tmp/agentkit-coding-probe.ts', content: 'const x = 1\n' },
+    });
+    expect(status).toBe(0);
+    expect(stdout).not.toMatch(/permissionDecision":"deny"/);
+  });
+
+  test('review-police treats Muse bash as Bash family (not MCP exit)', () => {
+    const { stdout, status } = runHook('review-police.sh', {
+      tool_name: 'bash',
+      tool_input: { command: 'echo hello', description: 'probe', workdir: '/tmp' },
+      session_id: 'test-review-muse',
+    });
+    expect(status).toBe(0);
+    expect(isDeny(stdout)).toBe(false);
+  });
+
+  test('review-police denies a merge command on Muse bash shape', () => {
+    const { stdout, status } = runHook('review-police.sh', {
+      tool_name: 'bash',
+      tool_input: { command: 'glab mr merge 999', description: 'probe', workdir: '/tmp' },
+      session_id: 'test-review-muse-deny',
+    });
+    expect(status).toBe(0);
+    expect(isDeny(stdout)).toBe(true);
+    expect(stdout).toContain('BLOCKED');
   });
 });

@@ -1,0 +1,89 @@
+# shellcheck shell=bash
+# Shell command text read the way bash would split it, not pattern-matched over
+# the raw text. agentkit_tokenize <max-separators> runs one linear awk pass
+# over stdin that splits the command into simple segments on ; & && | || ( ) {
+# } and unquoted newlines and tokenises each with shell quoting honoured and
+# nothing expanded, so an unexpanded $(…) stays the literal text it is.
+# Segments arrive \002-terminated with tokens \003-separated. A comment runs
+# from an unquoted # at a token boundary to the end of its line. A
+# substitution, `…` or $(…), opens a new segment even inside double quotes,
+# since bash runs it. A heredoc body is data, not code: bash does not quote-
+# parse it, so on << the delimiter is noted and the body lines are swallowed at
+# the next unquoted newline. A segment still inside an open quote at the end is
+# marked with a leading \005 and skipped, because bash refuses such a command
+# outright. More separators than the budget allows yields a lone \006 record
+# before any tokenising. A BSD awk measures the whole string on every substr
+# and copies it on every concatenation, so characters are read from a split
+# array and output is collected in one, never grown in place. The stream ends
+# with a lone \007 record; a reader that never sees it is reading a tokenizer
+# that died part-way.
+agentkit_tokenize() {
+	LC_ALL=C awk -v maxsep="$1" '
+	function put(x) { buf[++nb] = x }
+	function endtok() { if (intok) { put("\003"); intok = 0 } }
+	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
+	BEGIN { RS = "\001" }
+	{
+		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0
+		if (gsub(/[;&|(){}`\n]|<</, "&", s) > maxsep) { printf "\006\002"; exit }
+		for (i = 1; i <= n; i++) {
+			c = ch[i]
+			if (q == "" && c == "#" && !intok) {
+				while (i < n && ch[i + 1] != "\n") i++
+				continue
+			}
+			if (q == "" && c == "<" && ch[i + 1] == "<" && ch[i + 2] == "<") {
+				endtok(); i += 2; continue
+			}
+			if (q == "" && c == "<" && ch[i + 1] == "<") {
+				endtok()
+				i += 2; if (ch[i] == "-") i++
+				while (ch[i] == " " || ch[i] == "\t") i++
+				for (j = i; j <= n; j++) {
+					c = ch[j]
+					if (c == " " || c == "\t" || c == "\n" || c == ";" || c == "|" || c == "&" || c == ")") break
+				}
+				d = substr(s, i, j - i); gsub(/[\047"\\]/, "", d)
+				hd[++nhd] = d; i = j - 1; continue
+			}
+			if (q == "" && c == "\n" && nhd > 0) {
+				endtok(); flush("")
+				for (h = 1; h <= nhd; h++) {
+					while (i <= n) {
+						for (j = i + 1; j <= n && ch[j] != "\n"; j++) ;
+						line = substr(s, i + 1, j - i - 1); i = j
+						t = line; sub(/^\t+/, "", t)
+						if (t == hd[h]) break
+					}
+				}
+				nhd = 0; i--; continue
+			}
+			if (q != "") {
+				if (c == q) { q = "" }
+				else if (q == "\"" && (c == "`" || (c == "$" && ch[i + 1] == "("))) {
+					endtok(); flush(""); q = ""; reopen = 1
+					if (c == "$") i++
+				}
+				else if (q == "\"" && c == "\\" && ch[i + 1] == "\n") { i++ }
+				else if (q == "\"" && c == "\\") { i++; put(ch[i]) }
+				else { put(c) }
+				intok = 1; continue
+			}
+			if (c == "\047" || c == "\"") { q = c; intok = 1; continue }
+			if (c == "\\" && ch[i + 1] == "\n") { i++; continue }
+			if (c == "\\") { i++; put(ch[i]); intok = 1; continue }
+			if (c == " " || c == "\t") { endtok(); continue }
+			if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}" || c == "`" || c == "\n") {
+				endtok(); flush("")
+				if (reopen && (c == "`" || c == ")")) { q = "\""; reopen = 0; intok = 1; continue }
+				d = ch[i + 1]
+				if ((c == "&" && d == "&") || (c == "|" && d == "|")) i++
+				continue
+			}
+			put(c); intok = 1
+		}
+		endtok()
+		flush(q != "" ? "\005" : "")
+	}
+	END { printf "\007\002" }'
+}

@@ -30,7 +30,13 @@ agentkit_forge_store() {
 	file="$(agentkit_forge_cache_file "$1")"
 	mkdir -p "$(dirname "$file")" 2>/dev/null || return 0
 	tmp="$(mktemp "${file}.XXXXXX")" || return 0
-	printf '%s' "$2" >"$tmp" && mv -f "$tmp" "$file" || rm -f "$tmp"
+	if ! printf '%s' "$2" >"$tmp"; then
+		rm -f "$tmp"
+		return 0
+	fi
+	if ! mv -f "$tmp" "$file"; then
+		rm -f "$tmp"
+	fi
 }
 
 # Cached value for <key>, or the output of <command…> stored under it. An empty

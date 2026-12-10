@@ -3,7 +3,12 @@
 # No vault → silent no-op, so the hook is safe to ship globally.
 set -euo pipefail
 
-cat >/dev/null
+_input=$(cat)
+# Matcher-less harnesses (Muse) fire SessionStart for every source; Claude's
+# matcher already restricts this script to startup|resume. An empty source
+# (direct invocation in tests) keeps the old behaviour.
+_source=$(printf '%s' "$_input" | jq -r '.source // empty' 2>/dev/null || true)
+case "$_source" in '' | startup | resume) ;; *) exit 0 ;; esac
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/brain-config.sh"
 

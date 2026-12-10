@@ -82,6 +82,7 @@ unquote() {
 }
 
 config_entries() {
+	# shellcheck disable=SC2016 # awk program; single quotes delimit it.
 	"$AWK_BIN" '
     /^[^[:space:]#]/ {
       section = ""
@@ -248,6 +249,7 @@ deny() {
 }
 
 split_segments() {
+	# shellcheck disable=SC2016 # awk program; single quotes delimit it.
 	"$AWK_BIN" '
     function emit() {
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", segment)
@@ -544,6 +546,7 @@ is_read_only_diagnostic() {
 
 is_trusted_runner() {
 	# agentkit-run is the pre-rename compat alias installed as a symlink.
+	# shellcheck disable=SC2016,SC2088 # literal token spellings to match, not expansions.
 	case "$EXECUTABLE_TOKEN" in
 	bounded-run | '$HOME/.local/bin/bounded-run' | '~/.local/bin/bounded-run' | ./.claude/tools/bounded-run)
 		return 0
@@ -555,18 +558,6 @@ is_trusted_runner() {
 	/home/*/.local/bin/agentkit-run | */plugins/*/tools/agentkit-run) return 0 ;;
 	*) return 1 ;;
 	esac
-}
-
-unwrap_environment() {
-	local index=0
-	[[ "$EXECUTABLE" == env ]] || return 0
-	while [[ "${ARGS[$index]:-}" == -* \
-		|| "${ARGS[$index]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
-		index=$((index + 1))
-	done
-	[[ -n "${ARGS[$index]:-}" ]] || return 0
-	EXECUTABLE="${ARGS[$index]##*/}"
-	ARGS=("${ARGS[@]:$((index + 1))}")
 }
 
 parse_wrapped_command() {

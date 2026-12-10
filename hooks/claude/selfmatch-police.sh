@@ -77,7 +77,10 @@ full_match_pattern() {
 			;;
 		esac
 	done
-	((full)) && [[ -n "$PATTERN" ]]
+	if ((full)) && [[ -n "$PATTERN" ]]; then
+		return 0
+	fi
+	return 1
 }
 
 # Whether the pattern matches the command text as the wrapper shell will hold
