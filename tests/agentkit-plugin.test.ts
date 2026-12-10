@@ -193,8 +193,9 @@ describe('agentkit plugin hooks', () => {
       for (const script of NEUTRON_HOOKS) expect(JSON.stringify(group)).not.toContain(script);
     }
 
-    expect(hooks.PostToolUse).toHaveLength(1);
+    expect(hooks.PostToolUse).toHaveLength(2);
     expect(hooks.PostToolUse[0].matcher).toBe('Edit|Write');
+    expect(commandBasenames(hooks.PostToolUse[1].hooks)).toEqual(['session-watch.sh']);
     expect(commandBasenames(hooks.PostToolUse[0].hooks).sort()).toEqual([...POST_TOOL_USE_HOOKS].sort());
 
     // Every command must resolve inside the plugin, never a ~/.claude path.

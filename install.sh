@@ -1252,6 +1252,44 @@ merge_claude_settings() {
 		echo "$hooks_json" | jq '.' >"$settings_file"
 		echo "[claude] Created: $settings_file"
 	fi
+
+	if [[ "$settings_file" == "$HOME/.claude/settings.json" ]]; then
+		set_auto_compact_window "$settings_file"
+	fi
+}
+
+# Opt-in: a global auto-compaction window would hurt implementer sessions that
+# need the model's full window, so nothing is written unless
+# AGENTKIT_AUTO_COMPACT_WINDOW or session-watch.auto-compact-window in
+# config.yaml names a value. Lead launchers normally export
+# CLAUDE_CODE_AUTO_COMPACT_WINDOW per session instead. Written into the
+# user-level settings env block only when the key is absent, so a value set by
+# hand or with /autocompact is never replaced.
+set_auto_compact_window() {
+	local settings_file="$1" window config
+	config="${XDG_CONFIG_HOME:-$HOME/.config}/agentkit/config.yaml"
+	window="${AGENTKIT_AUTO_COMPACT_WINDOW:-}"
+	if [[ -z "$window" && -f "$config" ]]; then
+		window="$(awk '
+			/^[^[:space:]#]/ { in_section = ($0 ~ /^session-watch:/); next }
+			in_section && $1 == "auto-compact-window:" {
+				sub(/^[[:space:]]*auto-compact-window:[[:space:]]*/, "")
+				sub(/[[:space:]]+#.*$/, "")
+				gsub(/["\047]/, "")
+				print
+				exit
+			}
+		' "$config")"
+	fi
+	case "$window" in "" | off | none | false | 0) return 0 ;; esac
+	if ! jq -e '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW' "$settings_file" >/dev/null 2>&1; then
+		jq --arg w "$window" '.env = ((.env // {}) + {CLAUDE_CODE_AUTO_COMPACT_WINDOW: $w})' \
+			"$settings_file" >"${settings_file}.tmp" && mv "${settings_file}.tmp" "$settings_file"
+		echo "[claude] Set env.CLAUDE_CODE_AUTO_COMPACT_WINDOW=$window in $settings_file"
+	else
+		echo "[claude] Kept existing env.CLAUDE_CODE_AUTO_COMPACT_WINDOW in $settings_file"
+	fi
+	return 0
 }
 
 # ─── Codex CLI: Review Gate Hook ────────────────────────────────────────────
@@ -1722,6 +1760,22 @@ install_config() {
 		echo "[config] Created default config: $config_file"
 		echo "[config] Edit to customize: $config_file"
 	fi
+}
+
+# Handoff files are local session state, so no repo should show them as changes.
+install_git_excludes() {
+	local excludes dir
+	excludes=$(git config --global core.excludesFile 2>/dev/null || true)
+	[[ -n "$excludes" ]] || excludes="${XDG_CONFIG_HOME:-$HOME/.config}/git/ignore"
+	case "$excludes" in
+	"~/"*) excludes="$HOME/${excludes#\~/}" ;;
+	esac
+	dir="${excludes%/*}"
+	[[ "$dir" == "$excludes" ]] && dir="."
+	mkdir -p "$dir"
+	grep -qxF '.agentkit/handoff.md' "$excludes" 2>/dev/null ||
+		printf '.agentkit/handoff.md\n' >>"$excludes"
+	echo "[git] Handoff files excluded globally: $excludes"
 }
 
 # ─── Uninstall ───────────────────────────────────────────────────────────────
@@ -2226,6 +2280,10 @@ if [[ "$GLOBAL" == true ]]; then
 	write_persisted_kits
 	echo "[kits] Selected: $SELECTED_KITS ($KITS_STATE_FILE)"
 	write_version_stamp
+	echo ""
+
+	echo "--- Git global excludes ---"
+	install_git_excludes
 	echo ""
 
 	# ── Shared content root (single copy) ──

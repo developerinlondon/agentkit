@@ -11,6 +11,27 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(jev-triage): **Jev judgments for a lead's message triage, a worker audit and task routing,
+  behind one `agentkit` tool.** `jev-triage.sh` (`UserPromptSubmit`, off by default) holds
+  inter-agent messages that Jev says need no decision from the lead in a per-session digest,
+  never a human prompt and never a message carrying an exact pass-through marker, and the next real turn is
+  told what was held. `agentkit audit` flags a worker report that worked around a blocked action
+  or strayed from its task; `agentkit route` prints mechanical, standard or hard mapped to
+  deepseek, sonnet or opus. With no key or a failed call each does nothing and says UNCHECKED.
+
+- feat(session-watch): **long sessions get a size-and-cost watch, a handoff file and per-role
+  thresholds.** `session-watch.sh` (`UserPromptSubmit`, `PostToolUse`) reads the session
+  transcript's tail, tracks context tokens and API-equivalent cost, and injects one short reminder
+  to refresh the handoff file when either crosses the soft band, then an urgent one at the hard
+  band, staying quiet until the band changes. It never blocks. Bands follow `AGENTKIT_SESSION_ROLE`:
+  lead 200k/300k tokens, implementer (default) 500k/800k, worker 150k/250k, with cost bands scaled
+  to match. The handoff lives at `<repo>/.agentkit/handoff.md`, else
+  `~/.agentkit/handoff/<cwd-slug>.md`, or wherever `AGENTKIT_HANDOFF_PATH` points.
+  `session-watch-compact.sh` (`PreCompact`) keeps the handoff path and open decisions in the
+  summary; `session-handoff.sh` (`SessionStart`) injects a recent handoff. The installer appends
+  its `UserPromptSubmit` and `PreCompact` entries instead of replacing other tools', and writes
+  `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` only when asked. A `session-watch-statusline` tool prints
+  a `ctx N% · $X` segment.
 - feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
   estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an
   item (`NC-135`, `#12`, `owner/repo#12`) and carry an `Estimate: $X` or `Budget: about $X` line.

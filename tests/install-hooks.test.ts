@@ -164,9 +164,10 @@ describe('Claude Code and Codex hook wiring', () => {
       );
       // The update-notice kit is core and stays; only the memory-inject kit
       // leaves with the brain kit.
-      expect(canonical.hooks.SessionStart).toHaveLength(2);
-      expect(settings.hooks.SessionStart).toHaveLength(1);
+      expect(canonical.hooks.SessionStart).toHaveLength(3);
+      expect(settings.hooks.SessionStart).toHaveLength(2);
       expect(commandNames(settings.hooks.SessionStart[0].hooks)).toEqual(['update-notice.sh']);
+      expect(commandNames(settings.hooks.SessionStart[1].hooks)).toEqual(['session-handoff.sh']);
       for (const kits of Object.values<any>(settings.hooks)) {
         for (const kit of kits) {
           for (const entry of kit.hooks) {
@@ -207,7 +208,7 @@ describe('Claude Code and Codex hook wiring', () => {
       const settings = installedSettings(claudeDir);
 
       expect(commandNames(settings.hooks.PostToolUse[0].hooks)).toContain('memory-index.sh');
-      expect(settings.hooks.SessionStart).toHaveLength(2);
+      expect(settings.hooks.SessionStart).toHaveLength(3);
       expect(commandNames(settings.hooks.SessionStart[1].hooks)).toEqual(['memory-inject.sh']);
       for (const kits of Object.values<any>(settings.hooks)) {
         for (const kit of kits) {
@@ -277,6 +278,74 @@ describe('Claude Code and Codex hook wiring', () => {
     }
   }, 2 * globalInstallTimeoutMs);
 
+  test('session-watch keeps other tools\' UserPromptSubmit and PreCompact hooks and does not duplicate on re-install', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const claudeDir = join(home, '.claude');
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(
+      join(claudeDir, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          UserPromptSubmit: [{ hooks: [{ type: 'command', command: '/opt/other/prompt-hook.sh' }] }],
+          PreCompact: [{ hooks: [{ type: 'command', command: '/opt/other/compact-hook.sh' }] }],
+        },
+      }),
+    );
+
+    try {
+      for (let pass = 0; pass < 2; pass++) {
+        const result = runGlobalInstall(home);
+        expect(result.status, result.stderr.toString()).toBe(0);
+      }
+      const settings = installedSettings(claudeDir);
+      const names = (event: string) => settings.hooks[event].flatMap((kit: any) => commandNames(kit.hooks));
+      expect(names('UserPromptSubmit')).toEqual(['prompt-hook.sh', 'session-police.sh', 'jev-triage.sh', 'session-watch.sh']);
+      expect(names('PreCompact')).toEqual(['compact-hook.sh', 'session-watch-compact.sh']);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('leaves the auto-compact window unset by default and never replaces an existing value', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const claudeDir = join(home, '.claude');
+    mkdirSync(claudeDir, { recursive: true });
+
+    try {
+      expect(runGlobalInstall(home).status).toBe(0);
+      expect(installedSettings(claudeDir).env).toBeUndefined();
+
+      expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '300000' }).status).toBe(0);
+      const settings = installedSettings(claudeDir);
+      expect(settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('300000');
+
+      settings.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = '200000';
+      writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify(settings));
+      expect(runGlobalInstall(home, { AGENTKIT_AUTO_COMPACT_WINDOW: '400000' }).status).toBe(0);
+      expect(installedSettings(claudeDir).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('200000');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('the auto-compact window honours the config key and an off switch', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+    const other = mkdtempSync(join(tmpdir(), 'agentkit-hooks-'));
+
+    try {
+      mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
+      writeFileSync(join(home, '.config', 'agentkit', 'config.yaml'), 'session-watch:\n  auto-compact-window: 350000 # lead\n');
+      expect(runGlobalInstall(home).status).toBe(0);
+      expect(installedSettings(join(home, '.claude')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('350000');
+
+      expect(runGlobalInstall(other, { AGENTKIT_AUTO_COMPACT_WINDOW: 'off' }).status).toBe(0);
+      expect(installedSettings(join(other, '.claude')).env).toBeUndefined();
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+      rmSync(other, { recursive: true, force: true });
+    }
+  }, globalInstallTimeoutMs);
+
   // Other tooling wires UserPromptSubmit too (a keyword detector, say). A
   // wholesale replace would silently unwire it on every agentkit install.
   test('appends session-police to UserPromptSubmit without dropping foreign entries', () => {
@@ -302,7 +371,7 @@ describe('Claude Code and Codex hook wiring', () => {
       const commands = installedSettings(claudeDir).hooks.UserPromptSubmit.flatMap((kit: any) =>
         commandNames(kit.hooks),
       );
-      expect(commands).toEqual(['keyword-detector.mjs', 'session-police.sh']);
+      expect(commands).toEqual(['keyword-detector.mjs', 'session-police.sh', 'jev-triage.sh', 'session-watch.sh']);
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
@@ -635,4 +704,34 @@ install_codex_review_hooks "$2"`,
       rmSync(root, { force: true, recursive: true });
     }
   });
+});
+
+describe('global git excludes', () => {
+  const noGlobal = { GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' };
+
+  test('creates the default excludes file and adds the entry only once', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-excludes-'));
+    const excludes = join(home, '.config', 'git', 'ignore');
+    try {
+      expect(runGlobalInstall(home, noGlobal).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+      expect(runGlobalInstall(home, noGlobal).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test("appends to a configured core.excludesFile, expanding a leading ~", () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-excludes-'));
+    const gitconfig = join(home, 'gitconfig');
+    const excludes = join(home, 'global-ignore');
+    try {
+      writeFileSync(gitconfig, '[core]\n\texcludesFile = ~/global-ignore\n');
+      expect(runGlobalInstall(home, { ...noGlobal, GIT_CONFIG_GLOBAL: gitconfig }).status).toBe(0);
+      expect(readFileSync(excludes, 'utf-8')).toBe('.agentkit/handoff.md\n');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
 });

@@ -26,6 +26,36 @@ review:
   # local-checks: affected
   # evidence-note: always
 
+# session-watch reminds the model to keep .agentkit/handoff.md current as the
+# session's context and API-equivalent cost grow. It never blocks. Every key
+# also reads AGENTKIT_SESSION_WATCH_<KEY>; a repo's .agentkit/config.yaml wins.
+session-watch:
+  enabled: true
+  # Threshold defaults come from the role (AGENTKIT_SESSION_ROLE: lead,
+  # implementer, worker; default implementer). Set a key here to override it, or
+  # prefix it with the role (lead-soft-cost-usd) to override one role.
+  # soft-context-tokens: 500k
+  # hard-context-tokens: 800k
+  # soft-cost-usd: 600
+  # hard-cost-usd: 1500
+  # Real work runs once per this many calls or seconds, whichever comes first.
+  check-every-calls: 15
+  check-every-seconds: 90
+  # Repeat the hard-band reminder every this many user prompts.
+  renag-prompts: 5
+  # Default: <repo>/.agentkit/handoff.md, else ~/.agentkit/handoff/<cwd-slug>.md.
+  # handoff-path: .agentkit/handoff.md
+  handoff-max-age-days: 7
+  handoff-inject-chars: 6000
+  # Opt-in; install.sh writes it to ~/.claude/settings.json env when absent.
+  # auto-compact-window: 300000
+
+# jev-triage holds inter-agent messages that need nothing from a lead session in
+# a digest (UserPromptSubmit; needs a TypeSafe key). Off by default.
+jev-triage:
+  enabled: false
+  threshold: 0.15
+
 git-police:
   branch-protection:
     # Repos where direct commits/pushes to main/master are allowed.
