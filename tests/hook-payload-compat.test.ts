@@ -280,4 +280,15 @@ describe('hook payload compat (Claude + Grok + Muse)', () => {
     expect(status).toBe(0);
     expect(isDeny(stdout)).toBe(false);
   });
+
+  test('review-police denies a merge command on Muse bash shape', () => {
+    const { stdout, status } = runHook('review-police.sh', {
+      tool_name: 'bash',
+      tool_input: { command: 'glab mr merge 999', description: 'probe', workdir: '/tmp' },
+      session_id: 'test-review-muse-deny',
+    });
+    expect(status).toBe(0);
+    expect(isDeny(stdout)).toBe(true);
+    expect(stdout).toContain('BLOCKED');
+  });
 });
