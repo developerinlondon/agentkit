@@ -15,6 +15,7 @@ sit untouched alongside.
 | OpenCode | `~/.agents/` | symlinks to canon | instruction paths appended to the `instructions[]` array, deduped |
 | OpenCode plugins | `~/.config/opencode/plugins/` | real file copies | — |
 | Claude Code | `~/.claude/` | symlinks to canon | the `hooks` object in `settings.json`; marker-delimited blocks in `CLAUDE.md` |
+| Muse Code | `~/.agents/` (shared with OpenCode) | symlinks to canon | none — hooks land as installed plugins from `plugins-muse/` (`--muse-plugin`) |
 | Grok CLI | `~/.grok/` | symlinks to canon | none — instructions land in the rules directory, which loads always-on |
 | Codex CLI | `$CODEX_HOME` (default `~/.codex`) | real copies | `developer_instructions` in `config.toml`; `PreToolUse` entries in `hooks.json` |
 | PATH tools | `~/.local/bin/` | real copies | — |
@@ -41,6 +42,11 @@ prompts rather than skill folders.
 **The Claude `settings.json` merge overlays the whole `hooks` object.** Pre-existing non-agentkit
 entries under the events the kit defines are replaced rather than merged alongside. Entries under
 any other event survive.
+
+Muse Code has no settings hook merge: `--muse-plugin` installs the generated `plugins-muse/`
+trees synced from the same `hooks/claude/` sources by `scripts/sync-muse-plugin.sh`. Plugin hooks
+key on `event` alone (the manifest rejects `matcher`), so the scripts self-filter by tool family —
+the Grok arrangement, reached by generation rather than by sharing the settings file.
 
 ## Symlink or copy
 
@@ -115,6 +121,7 @@ install with a different prefix.
 | Wizard | possible | never |
 | Session shims and slice | yes, on Linux | never |
 | `--claude-plugin` | allowed | rejected, exit 1 |
+| Muse plugin (`--muse-plugin`) | generated plugins installed + approved | rejected, exit 1 |
 
 Project mode pins one repository to the kit's behaviour without touching the machine. Global mode is
 the normal one.

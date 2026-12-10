@@ -34,13 +34,16 @@ names* — exists as:
 | File | Mechanism | Reaches |
 | --- | --- | --- |
 | `hooks/claude/pkg-police.sh` | `PreToolUse` command hook | Claude Code, Grok CLI |
+| `hooks/launchers/<id>.sh` (generated) | Muse plugin hook | Muse Code |
 | `plugins/pkg-police.ts` | OpenCode plugin | OpenCode |
 | `policies/codex/pkg-police.rules` | argv-prefix exec policy | Codex CLI |
 
-Three implementations, four clients: Grok reuses the Claude-format hooks rather than carrying its
-own. The shared input helper reads both key styles — Grok sends `toolName`/`toolInput`, Claude sends
-`tool_name`/`tool_input` — and maps Grok tool names onto Claude's `Bash`/`Edit`/`Write` families, so
-one script serves both.
+Three implementations, five clients: Grok and Muse reuse the Claude-format hooks rather than
+carrying their own — Muse's copies are generated into a plugin package by
+`scripts/sync-muse-plugin.sh`, the same way `scripts/sync-cc-plugin.sh` packages them for Claude.
+The shared input helper reads both key styles — Grok sends `toolName`/`toolInput`, Claude and Muse
+send `tool_name`/`tool_input` — and maps harness tool names onto Claude's `Bash`/`Edit`/`Write`
+families, so one script serves all three.
 
 ```mermaid
 flowchart LR
@@ -50,6 +53,7 @@ flowchart LR
   unit --> rules["pkg-police.rules<br/>argv-prefix policy"]
   sh --> cc["Claude Code"]
   sh --> gk["Grok CLI"]
+  sh --> muse["Muse Code<br/>(generated plugin)"]
   ts --> oc["OpenCode"]
   rules --> cx["Codex CLI"]
 ```
@@ -67,7 +71,9 @@ Current coverage, generated from the tree:
 
 The last column is packaging, not a fourth mechanism. `scripts/sync-cc-plugin.sh` copies
 `hooks/claude/` into the Claude Code plugins verbatim, so a packaged hook is the same script reaching
-you by a different route. A test in the repository fails if a copy ever differs from its source.
+you by a different route. `scripts/sync-muse-plugin.sh` does the same for Muse, adding a generated
+launcher per hook ID because Muse forbids two hook IDs sharing one source path. A test in the
+repository fails if a copy ever differs from its source.
 
 ## Platform is metadata, not filename knowledge
 

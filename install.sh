@@ -10,7 +10,7 @@ usage() {
 Usage: ./install.sh [options] [target-project-dir]
 
 Installs agentkit (skills + rules + plugins + hooks + tools + policies) for all
-supported AI coding tools: OpenCode, Claude Code, Codex CLI, and Grok CLI.
+supported AI coding tools: OpenCode, Claude Code, Codex CLI, Grok CLI, and Muse Code.
 
 Options:
   --global             Install globally (all tools, all projects)
@@ -47,6 +47,12 @@ Options:
                        copying hooks/skills and merging settings.json. The two
                        modes are mutually exclusive — plugin hooks.json on top
                        of settings.json hooks would fire every hook twice.
+  --muse-plugin        Global only: also install the generated Muse plugins
+                       (plugins-muse/, one per selected hook kit) and approve
+                       their hook definitions. Without it Muse gets the
+                       advisory surface only (skills/rules via the ~/.agents
+                       links every install already writes); hooks there run
+                       solely as plugins, so there is no settings merge.
   --no-session-scope   Global only: skip the per-session resource shims that
                        run each agent CLI in its own systemd scope, and leave
                        ~/.bashrc untouched.
@@ -61,7 +67,8 @@ Options:
                        $CODEX_HOME/hooks.json, ~/.bashrc). Anything the
                        installer did not write is left alone, including
                        ~/.config/agentkit/config.yaml. Add --claude-plugin to
-                       also uninstall the Claude plugins and marketplace.
+                       also uninstall the Claude plugins and marketplace, and
+                       --muse-plugin to also uninstall the Muse plugins.
   --purge-config       With --uninstall: also delete ~/.config/agentkit/config.yaml.
   target-project-dir   Project directory to install into (default: current dir)
 
@@ -75,6 +82,8 @@ Global install locations:
   Claude Code: ~/.claude/skills|hooks|tools → ~/.agentkit/… (per entry)
                ~/.claude/settings.json (hooks section merged)
                (--claude-plugin: agentkit plugin via marketplace instead)
+  Muse Code:   skills/rules via the ~/.agents links above (Muse reads them)
+               (--muse-plugin: generated plugins from plugins-muse/)
   Grok CLI:    ~/.grok/skills|rules → ~/.agentkit/… (per entry)
                instructions also land as ~/.grok/rules/*.md for always-on load
   Codex CLI:   $CODEX_HOME when set, otherwise ~/.codex
@@ -92,6 +101,7 @@ Examples:
   ./install.sh --global               # Install for all tools globally
   ./install.sh --global --with product   # …plus the opt-in product skills
   ./install.sh --global --claude-plugin  # Claude Code via plugin, rest as usual
+  ./install.sh --global --muse-plugin    # …plus Muse hooks via generated plugins
   ./install.sh                        # Install into current project
   ./install.sh ~/code/my-project      # Install into specific project
   ./install.sh --global --uninstall   # Remove the global install
@@ -106,6 +116,7 @@ USAGE
 AGENTKIT_HOME="${AGENTKIT_HOME:-$HOME/.agentkit}"
 
 CLAUDE_PLUGIN=false
+MUSE_PLUGIN=false
 SESSION_SCOPE=true
 UNINSTALL=false
 PURGE_CONFIG=false
@@ -124,6 +135,7 @@ while [[ $# -gt 0 ]]; do
 	-h | --help) usage ;;
 	--global) GLOBAL=true ;;
 	--claude-plugin) CLAUDE_PLUGIN=true ;;
+	--muse-plugin) MUSE_PLUGIN=true ;;
 	--no-session-scope) SESSION_SCOPE=false ;;
 	--uninstall) UNINSTALL=true ;;
 	--purge-config) PURGE_CONFIG=true ;;
@@ -160,6 +172,11 @@ done
 
 if [[ "$CLAUDE_PLUGIN" == true && "$GLOBAL" != true ]]; then
 	echo "ERROR: --claude-plugin requires --global (plugins are user-level)." >&2
+	exit 1
+fi
+
+if [[ "$MUSE_PLUGIN" == true && "$GLOBAL" != true ]]; then
+	echo "ERROR: --muse-plugin requires --global (plugins are user-level)." >&2
 	exit 1
 fi
 
@@ -1397,7 +1414,7 @@ remove_codex_review_hooks() {
 
 # ─── Per-Session Resource Shims ──────────────────────────────────────────────
 
-readonly SESSION_RUNTIMES=(claude codex opencode grok)
+readonly SESSION_RUNTIMES=(claude codex opencode grok muse)
 
 install_session_shims() {
 	local shim_dir="$1"
@@ -1706,6 +1723,96 @@ install_claude_plugin() {
 	done
 
 	echo "[claude] Plugin ready — restart Claude Code to load it."
+}
+
+# Muse plugins exist only for kits that carry hooks (core always; the
+# adversarial-review, brain, and neutron kits). Skills reach Muse through the
+# ~/.agents links every install already writes; this is the hooks route.
+muse_plugin_targets() {
+	local kit
+	printf '%s ' "$(kit_plugin_id core)"
+	for kit in adversarial-review brain neutron; do
+		if kit_selected "$kit"; then
+			printf '%s ' "$(kit_plugin_id "$kit")"
+		fi
+	done
+}
+
+muse_plugin_is_installed() {
+	printf '%s' "$2" | jq -e --arg id "$1" '.plugins[] | select(.plugin.id == $id)' >/dev/null 2>&1
+}
+
+install_muse_plugin() {
+	if ! command -v muse &>/dev/null; then
+		echo "[muse] WARNING: muse CLI not found — cannot install the Muse plugins."
+		return 1
+	fi
+	if ! command -v jq &>/dev/null; then
+		echo "[muse] ERROR: jq is required to inspect the installed Muse plugin state." >&2
+		return 1
+	fi
+
+	local installed_plugins
+	if ! installed_plugins="$(muse plugins list --json)"; then
+		echo "[muse] ERROR: could not inspect installed Muse plugins." >&2
+		return 1
+	fi
+	if ! printf '%s' "$installed_plugins" | jq -e '.plugins | type == "array"' >/dev/null 2>&1; then
+		echo "[muse] ERROR: muse plugins list returned malformed JSON." >&2
+		return 1
+	fi
+
+	local targets plugin_id
+	targets="$(muse_plugin_targets)"
+	# A kit deselected since the last install must stop firing its hooks.
+	for plugin_id in agentkit agentkit-adversarial-review agentkit-brain agentkit-neutron; do
+		case " $targets " in
+		*" $plugin_id "*) continue ;;
+		esac
+		if muse_plugin_is_installed "$plugin_id" "$installed_plugins"; then
+			echo "[muse] Removing deselected plugin: $plugin_id"
+			muse plugins remove "$plugin_id" >/dev/null || echo "[muse] WARNING: failed to remove $plugin_id." >&2
+		fi
+	done
+
+	for plugin_id in $targets; do
+		if [[ ! -d "$REPO_DIR/plugins-muse/$plugin_id/.muse-plugin" ]]; then
+			echo "[muse] ERROR: $REPO_DIR/plugins-muse/$plugin_id is missing — run scripts/sync-muse-plugin.sh first." >&2
+			return 1
+		fi
+		if muse_plugin_is_installed "$plugin_id" "$installed_plugins"; then
+			echo "[muse] Updating plugin: $plugin_id"
+			if ! muse plugins update "$plugin_id" >/dev/null; then
+				echo "[muse] ERROR: failed to update $plugin_id." >&2
+				return 1
+			fi
+		else
+			echo "[muse] Installing plugin: $plugin_id"
+			if ! muse plugins install "$REPO_DIR/plugins-muse/$plugin_id" >/dev/null; then
+				echo "[muse] ERROR: failed to install $plugin_id." >&2
+				return 1
+			fi
+		fi
+		# Approve trusts the current capability definitions. The flag itself
+		# is the consent: without --muse-plugin this function never runs.
+		if ! muse plugins approve "$plugin_id" >/dev/null; then
+			echo "[muse] ERROR: failed to approve $plugin_id." >&2
+			return 1
+		fi
+	done
+
+	if ! installed_plugins="$(muse plugins list --json)"; then
+		echo "[muse] ERROR: could not verify the installed Muse plugins." >&2
+		return 1
+	fi
+	for plugin_id in $targets; do
+		if ! muse_plugin_is_installed "$plugin_id" "$installed_plugins"; then
+			echo "[muse] ERROR: $plugin_id is not installed after installation or update." >&2
+			return 1
+		fi
+	done
+
+	echo "[muse] Plugins ready — restart Muse to load them."
 }
 
 # ─── User Config (~/.config/agentkit/) ───────────────────────────────────────
@@ -2070,6 +2177,24 @@ uninstall_claude_plugins() {
 	return 0
 }
 
+uninstall_muse_plugins() {
+	if ! command -v muse >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+		echo "[uninstall] WARNING: muse and jq are needed to remove the Muse plugins." >&2
+		return 0
+	fi
+	local installed plugin_id
+	installed="$(muse plugins list --json 2>/dev/null)" || installed=""
+	printf '%s' "$installed" | jq -e '.plugins | type == "array"' >/dev/null 2>&1 || installed='{"plugins":[]}'
+
+	for plugin_id in agentkit agentkit-adversarial-review agentkit-brain agentkit-neutron; do
+		if muse_plugin_is_installed "$plugin_id" "$installed"; then
+			echo "[uninstall] Uninstalling Muse plugin: $plugin_id"
+			muse plugins remove "$plugin_id" || echo "[uninstall] WARNING: failed to remove Muse plugin $plugin_id." >&2
+		fi
+	done
+	return 0
+}
+
 uninstall_global() {
 	echo "Uninstalling agentkit globally"
 	echo "Shared root: $AGENTKIT_HOME"
@@ -2115,6 +2240,12 @@ uninstall_global() {
 	drop_empty_dir "$HOME/.claude/tools"
 	if [[ "$CLAUDE_PLUGIN" == true ]]; then
 		uninstall_claude_plugins
+	fi
+	echo ""
+
+	echo "--- Muse Code ---"
+	if [[ "$MUSE_PLUGIN" == true ]]; then
+		uninstall_muse_plugins
 	fi
 	echo ""
 
@@ -2296,6 +2427,16 @@ if [[ "$GLOBAL" == true ]]; then
 		echo ""
 	fi
 
+	# ── Muse Code ──
+	if [[ "$MUSE_PLUGIN" == true ]]; then
+		echo "--- Muse Code (plugins) ---"
+		install_muse_plugin
+		MUSE_MODE="plugin (one per selected hook kit: $SELECTED_KITS)"
+		echo ""
+	else
+		MUSE_MODE="advisory only (skills/rules via ~/.agents links; pass --muse-plugin for hooks)"
+	fi
+
 	# ── OpenCode ── (after Claude, so the hooks it would duplicate are wired)
 	OPENCODE_PLUGINS="$HOME/.config/opencode/plugins"
 	echo "--- OpenCode (TypeScript plugins) ---"
@@ -2357,6 +2498,7 @@ if [[ "$GLOBAL" == true ]]; then
 	echo "  Rules links:     ~/.agents/rules, ~/.claude/rules, ~/.grok/rules"
 	echo "  OpenCode:        $OPENCODE_PLUGINS/ (auto-loaded)"
 	echo "  Claude Code:     $CLAUDE_MODE"
+	echo "  Muse Code:       $MUSE_MODE"
 	echo "  Grok CLI:        skills+rules links; instructions in ~/.grok/rules/"
 	echo "  PATH tools:      $PATH_TOOLS/"
 	[[ "$SESSION_SCOPE" == true ]] && echo "  Session shims:   $SESSION_SHIMS/ (prepended to PATH in ~/.bashrc)"
