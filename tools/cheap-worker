@@ -280,12 +280,34 @@ prepare_worker_dir() {
 # Exports the worker environment in this process, then execs claude. Used inside a subshell by
 # `run` and directly by `claude`, so the job's variables never reach the tool's own process.
 launch_worker() {
-	local key="$1" v pair
+	local key="$1" v pair _cfgdir="" _settings="" _stripped="" _full_backup="" _rc=0
 	shift
 	unset CHEAP_WORKER_API_KEY CHEAP_WORKER_KEY_CMD
 	for v in "${!ANTHROPIC_@}" "${!CLAUDE_CODE_USE_@}"; do
 		unset "$v"
 	done
+	# A settings.json env block in the worker's config dir overrides the process env in
+	# Claude Code, so strip the auth keys from it before exec (FULL mode uses the owner's
+	# ~/.claude/settings.json, which points at the local pool with its own proxy token).
+	{
+		if [[ -n "${CHEAP_WORKER_FULL:-}" ]]; then _cfgdir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; else _cfgdir=$(worker_config_dir); fi
+		_settings="${_cfgdir}/settings.json"
+		if [[ -f "$_settings" ]] && command -v jq >/dev/null 2>&1; then
+			if [[ -n "${CHEAP_WORKER_FULL:-}" ]]; then
+				_full_backup=$(mktemp "${_settings}.fullbak.XXXXXX") || die 'could not back up settings.json before stripping it' 1
+				cp "$_settings" "$_full_backup" || die 'could not back up settings.json before stripping it' 1
+			fi
+			_stripped=$(mktemp "${_settings}.XXXXXX") || die 'could not create a temp file next to settings.json' 1
+			if jq 'del(.env.ANTHROPIC_BASE_URL, .env.ANTHROPIC_AUTH_TOKEN, .env.ANTHROPIC_API_KEY, .env.ANTHROPIC_MODEL)
+				| del(.env.CLAUDE_CODE_OAUTH_TOKEN) | del(.env.ANTHROPIC_DEFAULT_OPUS_MODEL,
+				.env.ANTHROPIC_DEFAULT_SONNET_MODEL, .env.ANTHROPIC_DEFAULT_HAIKU_MODEL, .env.CLAUDE_CODE_SUBAGENT_MODEL)' \
+				"$_settings" >"$_stripped" && cat "$_stripped" >"$_settings"; then :; else
+				rm -f "$_stripped"; die 'could not strip the auth env from settings.json' 1
+			fi
+			rm -f "$_stripped"
+		fi
+		unset _settings _stripped
+	}
 	export ANTHROPIC_BASE_URL="$CHEAP_WORKER_BASE_URL"
 	export ANTHROPIC_AUTH_TOKEN="$key"
 	export ANTHROPIC_MODEL="$CHEAP_WORKER_MODEL"
@@ -300,7 +322,12 @@ launch_worker() {
 		export "${pair?}"
 	done
 	if [[ -n "${CHEAP_WORKER_FULL:-}" ]]; then
-		exec "$CLAUDE_BIN" "$@"
+		"$CLAUDE_BIN" "$@"; _rc=$?
+		if [[ -n "${_full_backup:-}" ]]; then
+			cat "$_full_backup" >"${_cfgdir}/settings.json" 2>/dev/null
+			rm -f "$_full_backup"
+		fi
+		exit "$_rc"
 	fi
 	export CLAUDE_CONFIG_DIR="$WORKER_DIR"
 	local mcp="${CHEAP_WORKER_MCP_CONFIG:-}"
