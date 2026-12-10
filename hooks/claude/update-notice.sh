@@ -15,6 +15,13 @@ lib="$(cd "$(dirname "$0")" 2>/dev/null && pwd)/lib/latest-tag.sh"
 # shellcheck source=lib/latest-tag.sh
 . "$lib"
 
+# Matcher-less harnesses (Muse) fire SessionStart for every source; Claude's
+# matcher already restricts this script to startup. An empty source (direct
+# invocation in tests) keeps the old behaviour.
+_input=$(cat 2>/dev/null || true)
+_source=$(printf '%s' "$_input" | jq -r '.source // empty' 2>/dev/null || true)
+case "$_source" in '' | startup) ;; *) exit 0 ;; esac
+
 [ -r "$STAMP" ] || exit 0
 installed=$(head -n1 "$STAMP" 2>/dev/null)
 case "$installed" in v[0-9]*) ;; *) exit 0 ;; esac
