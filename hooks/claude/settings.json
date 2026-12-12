@@ -146,6 +146,15 @@
             "statusMessage": "memory-index: syncing the vault index..."
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/session-watch.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Notification": [
@@ -185,6 +194,16 @@
             "type": "command",
             "command": "$HOME/.claude/hooks/session-police.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/jev-triage.sh",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/session-watch.sh",
+            "timeout": 10
           }
         ]
       }
@@ -206,6 +225,27 @@
           {
             "type": "command",
             "command": "$HOME/.claude/hooks/memory-inject.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/session-handoff.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/.claude/hooks/session-watch-compact.sh",
             "timeout": 10
           }
         ]

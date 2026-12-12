@@ -112,6 +112,15 @@
             "statusMessage": "prose-police: checking for AI writing tells..."
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-watch.sh",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Notification": [
@@ -151,6 +160,16 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-police.sh",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/jev-triage.sh",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-watch.sh",
+            "timeout": 10
           }
         ]
       }
@@ -163,6 +182,27 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/update-notice.sh",
             "timeout": 8
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-handoff.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-watch-compact.sh",
+            "timeout": 10
           }
         ]
       }

@@ -199,6 +199,29 @@ Refuses to end a turn while delegated work is still running with no bounded poll
 artefact. Repositories opt out without touching the global config:
 `git config agentkit.waitpolice.enabled false`.
 
+## `session-watch`
+
+| Key                    | Type   | Default                                                           |
+| ---------------------- | ------ | ----------------------------------------------------------------- |
+| `enabled`              | bool   | `true`                                                            |
+| `soft-context-tokens`  | tokens | by role: lead `200k`, implementer `500k`, worker `150k`            |
+| `hard-context-tokens`  | tokens | by role: lead `300k`, implementer `800k`, worker `250k`            |
+| `soft-cost-usd`        | number | by role: lead `240`, implementer `600`, worker `180`               |
+| `hard-cost-usd`        | number | by role: lead `600`, implementer `1500`, worker `450`              |
+| `check-every-calls`    | int    | `15`                                                              |
+| `check-every-seconds`  | int    | `90`                                                              |
+| `renag-prompts`        | int    | `5`                                                               |
+| `handoff-path`         | path   | `<repo>/.agentkit/handoff.md`, else `~/.agentkit/handoff/<cwd-slug>.md` |
+| `handoff-max-age-days` | int    | `7`                                                               |
+| `handoff-inject-chars` | int    | `6000` (capped at `9000`)                                         |
+| `auto-compact-window`  | tokens | unset; read by the installer only                                 |
+
+The role comes from `AGENTKIT_SESSION_ROLE` (`lead`, `implementer`, `worker`; anything else is
+`implementer`). Prefix a key with the role, as in `lead-soft-cost-usd`, to scope it to one role.
+Read from the global config and from `<repo>/.agentkit/config.yaml`, the repo winning, and
+overridden by `AGENTKIT_SESSION_WATCH_*` variables. Repositories opt out with
+`git config agentkit.sessionwatch.enabled false`. See [Watch a long
+session](/cookbook/watch-a-long-session/).
 ## `selfmatch-police`
 
 | Key       | Type | Default |
@@ -219,6 +242,16 @@ out with `git config agentkit.selfmatchpolice.enabled false`.
 Warns when the session transcript passes `warn_mb` megabytes, then again every `band_mb` above it.
 `AGENTKIT_SESSION_WARN_MB` and `AGENTKIT_SESSION_BAND_MB` override both for one session. Repositories
 opt out with `git config agentkit.sessionpolice.enabled false`.
+
+## `jev-triage`
+
+| Key         | Type   | Default |
+| ----------- | ------ | ------- |
+| `enabled`   | bool   | `false` |
+| `threshold` | number | `0.15`  |
+
+Read from the global config only. A message is held when Jev's probability that it needs the lead
+is below `threshold`. See [Triage agent messages](/cookbook/triage-agent-messages/).
 
 ## `dispatch-police`
 
