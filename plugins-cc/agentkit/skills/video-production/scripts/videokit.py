@@ -250,7 +250,16 @@ def cmd_mix(args) -> None:
     chains = []
     for i, _ in enumerate(inputs):
         gain = args.bed_db if i == 0 else args.stem_db
-        chains.append(f"[{i}:a]volume={gain}dB[v{i}]")
+        # A bed that carries unwanted voices keeps its texture if you thin the
+        # band the voices live in instead of ducking the whole recording.
+        if i == 0 and args.bed_hp:
+            chains.append(
+                f"[{i}:a]highpass=f={args.bed_hp}:poles=2,volume={gain}dB[v{i}]")
+        elif i == 0 and args.bed_lp:
+            chains.append(
+                f"[{i}:a]lowpass=f={args.bed_lp}:poles=2,volume={gain}dB[v{i}]")
+        else:
+            chains.append(f"[{i}:a]volume={gain}dB[v{i}]")
     mix_in = "".join(f"[v{i}]" for i in range(len(inputs)))
     filt = ";".join(chains) + f";{mix_in}amix=inputs={len(inputs)}:duration=longest:dropout_transition=0,alimiter=limit=0.95"
     if pad_to:
@@ -389,6 +398,11 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--stem", dest="stems", action="append", default=[])
     q.add_argument("--bed-db", type=float, default=-14.0)
     q.add_argument("--stem-db", type=float, default=0.0)
+    q.add_argument("--bed-hp", type=float, default=0.0,
+                   help="high-pass the bed (Hz) to thin out voices under it "
+                        "while keeping the texture above them")
+    q.add_argument("--bed-lp", type=float, default=0.0,
+                   help="low-pass the bed (Hz) to keep rumble and drop voices")
     q.add_argument("--video")
     q.add_argument("--pad-to", type=float)
     q.add_argument("-o", "--output", required=True)
