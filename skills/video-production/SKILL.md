@@ -43,13 +43,13 @@ Run `python3 scripts/videokit.py --help` for the exact interface. It needs
 
 ## Choosing the approach
 
-| Situation | Approach | Why |
-| --- | --- | --- |
-| Keep the source motion and camera, swap in a known face | identity `video-swap` | Highest fidelity to the original. **It maps identity onto the source bodies** — anatomy, build and gender read-through do not change. |
-| Source bodies are wrong (male frame, muscular arms, wrong build) | recreate with references | Only a recreate regenerates anatomy. Accepts losing exact source fidelity. |
-| Need >30s in one pass | check for a long-form model first (some do 45s with audio) | Every stitch is a seam. |
-| Insert or replace one beat | element/image-to-video insert into the original timeline | Cheapest way to fix a section without re-rendering the rest. |
-| Dialogue or new voice needed | model with native audio, or a separate sound pass | See audio below. |
+| Situation                                                        | Approach                                                   | Why                                                                                                                                   |
+| ---------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Keep the source motion and camera, swap in a known face          | identity `video-swap`                                      | Highest fidelity to the original. **It maps identity onto the source bodies** — anatomy, build and gender read-through do not change. |
+| Source bodies are wrong (male frame, muscular arms, wrong build) | recreate with references                                   | Only a recreate regenerates anatomy. Accepts losing exact source fidelity.                                                            |
+| Need >30s in one pass                                            | check for a long-form model first (some do 45s with audio) | Every stitch is a seam.                                                                                                               |
+| Insert or replace one beat                                       | element/image-to-video insert into the original timeline   | Cheapest way to fix a section without re-rendering the rest.                                                                          |
+| Dialogue or new voice needed                                     | model with native audio, or a separate sound pass          | See audio below.                                                                                                                      |
 
 Do not use a swap to fix a body: it cannot. Do not use a recreate to preserve a
 specific performance: it will not.
