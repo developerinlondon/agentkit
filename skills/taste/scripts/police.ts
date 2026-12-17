@@ -19,6 +19,10 @@ export const MATCH_DEADLINE_MS = 250;
 // the thread's start, and its taking up of each match, have a cap of their own; the match deadline
 // begins only once the thread has the match in hand.
 export const MATCH_STARTUP_MS = 5000;
+// Bun 1.3.4 can drop a message posted to a thread that has only just reported it is up: about one
+// in 2,000 posts in a 21,000-start run on a loaded Mac, and the thread then never answers. Pickup
+// takes a few milliseconds, so a match nobody has taken up after this long is posted again.
+export const MATCH_REPOST_MS = 250;
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 
@@ -92,6 +96,7 @@ class BoundedMatcher {
   }
 
   private ready: Promise<string | undefined> | undefined;
+  private posted = 0;
 
   async test(pattern: string, command: string, capture?: boolean): Promise<MatchOutcome> {
     this.ready ??= this.start();
@@ -102,26 +107,45 @@ class BoundedMatcher {
     }
     const worker = this.worker as Worker;
     const subject = command.slice(0, MAX_SUBJECT_LENGTH);
+    const id = ++this.posted;
 
     return await new Promise<MatchOutcome>((resolve) => {
+      const post = () => worker.postMessage({ id, pattern, subject, capture: capture === true });
+      const repost = setInterval(post, MATCH_REPOST_MS);
+      let timer: ReturnType<typeof setTimeout> | undefined = undefined;
+      let settled = false;
+      const settle = (outcome: MatchOutcome) => {
+        settled = true;
+        clearTimeout(timer);
+        clearInterval(repost);
+        resolve(outcome);
+      };
       const skip = (skipped: string) => {
         this.stop();
-        resolve({ skipped });
+        settle({ skipped });
       };
-      let timer = setTimeout(
+      timer = setTimeout(
         () => skip(`its rule.match thread did not take up the match within ${MATCH_STARTUP_MS}ms`),
         MATCH_STARTUP_MS,
       );
 
+      // A match posted again can be answered twice, and the thread is shared with the next match:
+      // only the first answers to this one count.
+      let started = false;
       worker.onmessage = (event: MessageEvent) => {
-        clearTimeout(timer);
         const result = event.data as {
+          id?: number;
           started?: boolean;
           matched?: boolean;
           captures?: string[];
           failed?: string;
         };
+        // A reposted match is taken up twice; the deadline runs from the first take-up only.
+        if (settled || result.id !== id || (result.started === true && started)) return;
+        clearTimeout(timer);
+        clearInterval(repost);
         if (result.started === true) {
+          started = true;
           timer = setTimeout(
             () =>
               skip(
@@ -132,19 +156,18 @@ class BoundedMatcher {
           );
           return;
         }
-        resolve(
+        settle(
           result.failed === undefined
             ? { matched: result.matched === true, captures: result.captures ?? [] }
             : { skipped: `its rule.match could not be run: ${result.failed}` },
         );
       };
       worker.onerror = (event: ErrorEvent) => {
-        clearTimeout(timer);
         this.stop();
-        resolve({ skipped: `its rule.match could not be run: ${event.message}` });
+        settle({ skipped: `its rule.match could not be run: ${event.message}` });
       };
 
-      worker.postMessage({ pattern, subject, capture: capture === true });
+      post();
     });
   }
 
