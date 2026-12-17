@@ -77,6 +77,9 @@ function dryRun(cwd: string): { code: number; stdout: string; stderr: string } {
   const result = Bun.spawnSync({
     cmd: ['bun', 'install', '--frozen-lockfile', '--dry-run'],
     cwd,
+    // Offline on purpose: detecting drift needs no registry, and a test that
+    // reaches one is at the mercy of the runner's proxy.
+    env: { ...process.env, BUN_CONFIG_REGISTRY: 'http://127.0.0.1:9/' },
     stdout: 'pipe',
     stderr: 'pipe',
   });
@@ -94,7 +97,9 @@ describe('skills/diagram/bun.lock is checked without a full install', () => {
     try {
       cpSync(join(diagramDir, 'bun.lock'), join(dir, 'bun.lock'));
       const pkg = JSON.parse(readFileSync(join(diagramDir, 'package.json'), 'utf-8'));
-      pkg.dependencies = { ...pkg.dependencies, 'left-pad': '^1.3.0' };
+      // A removal is seen against the lockfile alone; an addition would have to
+      // resolve the new package from a registry first.
+      delete pkg.dependencies[Object.keys(pkg.dependencies).sort()[0] as string];
       writeFileSync(join(dir, 'package.json'), JSON.stringify(pkg, null, 2));
 
       const result = dryRun(dir);
