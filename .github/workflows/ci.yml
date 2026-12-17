@@ -341,9 +341,9 @@ jobs:
     name: Publish the Pages worker
     # The worker is a live service: every main push deploys main's head
     # (migrations are a no-op when none are pending), as do releases and manual
-    # publishes. Deploying unconditionally means a superseded run can never
-    # leave a merged worker change undeployed, and a drifted worker shows up at
-    # once instead of when a later deploy fails against it.
+    # publishes of main's head. Deploying whether or not the worker changed means
+    # a superseded run can never leave a merged change undeployed, and a drifted
+    # worker shows up at once instead of when a later deploy fails against it.
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || (github.event_name == 'workflow_dispatch' && inputs.publish)
@@ -364,16 +364,33 @@ jobs:
           fetch-tags: true
           fetch-depth: 0
 
+      - name: Deploy only main's current head
+        id: current
+        # A tag or manual publish of an older commit, or a queued main run that
+        # main has already moved past, would put an older worker back live.
+        run: |
+          git fetch --quiet origin main
+          head=$(git rev-parse origin/main)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Pages worker not deployed::$GITHUB_SHA is not main's head ($head); the run for main's head deploys it"
+          fi
+
       - name: Install pinned Moon, Bun and Node toolchains
+        if: steps.current.outputs.deploy == 'true'
         uses: ./.github/actions/install-toolchain
         with:
           # Holds publish secrets: never run binaries a cache entry supplied.
           use-cache: "false"
 
       - name: Install worker dependencies from the lockfile
+        if: steps.current.outputs.deploy == 'true'
         run: bun install --frozen-lockfile --cwd pages/worker
 
       - name: Apply Pages D1 migrations
+        if: steps.current.outputs.deploy == 'true'
         working-directory: pages/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
@@ -390,6 +407,7 @@ jobs:
           node node_modules/wrangler/bin/wrangler.js d1 migrations apply agentkit-pages --remote
 
       - name: Deploy the worker
+        if: steps.current.outputs.deploy == 'true'
         working-directory: pages/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

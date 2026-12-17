@@ -7,7 +7,7 @@ interface Job {
   if?: string;
   needs?: string[];
   concurrency?: { group: string; 'cancel-in-progress': boolean | string };
-  steps?: { name?: string; if?: string; run?: string }[];
+  steps?: { id?: string; name?: string; if?: string; run?: string; uses?: string }[];
 }
 
 const workflow = YAML.parse(
@@ -26,9 +26,26 @@ describe('every merge to main deploys the Pages worker', () => {
     expect(publish.if).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
   });
 
-  test('no step can skip the deploy on a main push', () => {
-    const conditional = (publish.steps ?? []).filter((step) => step.if !== undefined).map((step) => step.name);
-    expect(conditional).toEqual([]);
+  test('the only thing that can skip the deploy is the commit not being main\'s head', () => {
+    const steps = publish.steps ?? [];
+    const conditions = [...new Set(steps.filter((step) => step.if !== undefined).map((step) => step.if))];
+    expect(conditions).toEqual(["steps.current.outputs.deploy == 'true'"]);
+    const gate = steps.find((step) => step.id === 'current');
+    expect(gate?.if).toBeUndefined();
+    expect(gate?.run).toContain('git rev-parse origin/main');
+    expect(gate?.run).toMatch(/"\$head" = "\$GITHUB_SHA"/);
+    expect(gate?.run).toContain('::notice');
+  });
+
+  test('every deploying step waits for that check', () => {
+    const steps = publish.steps ?? [];
+    const check = steps.findIndex((step) => step.id === 'current');
+    const deploying = steps.filter((step) => /wrangler|bun install|install-toolchain/.test(`${step.run ?? ''}${step.uses ?? ''}`));
+    expect(deploying.length).toBeGreaterThan(0);
+    for (const step of deploying) {
+      expect(steps.indexOf(step)).toBeGreaterThan(check);
+      expect(step.if).toBe("steps.current.outputs.deploy == 'true'");
+    }
   });
 
   test('migrations run after a recorded bookmark and before the deploy', () => {
