@@ -51,6 +51,13 @@ function repo(tags: string[]): string {
   return dir;
 }
 
+// The first exec of a file just written is slow on macOS (security scanning of a
+// new executable), and under load it outlasts the check's own 3 s git deadline.
+// Paying that here keeps the deadline measuring the code, not the machine.
+function warmed(path: string): void {
+  Bun.spawnSync({ cmd: [path], stdout: 'ignore', stderr: 'ignore' });
+}
+
 // A git that fails the way we need it to. Dubious ownership needs a checkout
 // owned by another uid, which a test cannot make; what the code reads is the
 // exit status and the message, and those a stub reproduces exactly.
@@ -59,6 +66,7 @@ function stubGit(message: string, code: number): string {
   const path = join(dir, 'git');
   writeFileSync(path, `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(message)} >&2\nexit ${code}\n`);
   chmodSync(path, 0o755);
+  warmed(path);
   return dir;
 }
 
@@ -79,6 +87,7 @@ function translatedGit(): string {
       + 'exit 128\n',
   );
   chmodSync(path, 0o755);
+  warmed(path);
   return dir;
 }
 
