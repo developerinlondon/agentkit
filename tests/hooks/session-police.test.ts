@@ -48,14 +48,16 @@ function warning(env: Record<string, string> = {}, session = 's1'): string | nul
   if (out.trim() === '') return null;
   const parsed = JSON.parse(out);
   expect(parsed.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
-  expect(parsed.systemMessage).toBe(parsed.hookSpecificOutput.additionalContext);
+  if (parsed.systemMessage !== undefined) expect(parsed.systemMessage).toBe(parsed.hookSpecificOutput.additionalContext);
   return parsed.hookSpecificOutput.additionalContext;
 }
 
 describe('session-police', () => {
   test('stays silent below the 40 MB default, where healthy sessions run', () => {
     sizeTo(39);
-    expect(warning()).toBeNull();
+    expect(warning()).not.toContain('transcript is');
+    sizeTo(15);
+    expect(warning({}, 'quiet')).toBeNull();
   });
 
   test('warns at the default threshold and tells the agent to tell the user', () => {
@@ -148,5 +150,29 @@ describe('session-police', () => {
   test('the plugin copy is the same hook', () => {
     sizeTo(45);
     expect(run({}, 'p', pluginHook)).toBe(run({}, 'q'));
+  });
+
+  test('tells the agent the milestone restart rule once, after real work, with no size warning', () => {
+    sizeTo(25);
+    const message = warning() as string;
+    expect(message).toContain('handoff memory');
+    expect(message).toContain('continue <project> from the handoff');
+    expect(message).toContain('Never recommend a restart while builders are mid-task');
+    expect(message).not.toContain('transcript is');
+    expect(warning()).toBeNull();
+    expect(warning({}, 'other-session')).not.toBeNull();
+  });
+
+  test('the size warning carries the rule too, so a restart is not urged mid-build', () => {
+    sizeTo(55);
+    const message = warning() as string;
+    expect(message).toContain('handoff memory');
+    expect(message).toContain('unless the session is already unresponsive');
+  });
+
+  test('the milestone note honors the off switch and the remind_mb override', () => {
+    sizeTo(25);
+    expect(warning({ AGENTKIT_SKIP_HOOKS: 'session-police' })).toBeNull();
+    expect(warning({ AGENTKIT_SESSION_REMIND_MB: '30' }, 'raised')).toBeNull();
   });
 });

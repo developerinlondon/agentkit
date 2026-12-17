@@ -408,6 +408,17 @@ describeLinux('bounded-run environment allowlist', () => {
     expect(readFileSync(systemdLog, 'utf-8')).toContain('D2_BIN=/opt/d2-candidate/d2\n');
   });
 
+  test('passes the cargo target dir through, so parallel worktrees keep private build dirs', () => {
+    const result = runRunner(['--profile', 'canary', '--', '/bin/true'], {
+      CARGO_TARGET_DIR: '/var/build/cargo/wt-a',
+      CARGO_BUILD_TARGET_DIR: '/var/build/cargo/wt-a',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const log = readFileSync(systemdLog, 'utf-8');
+    expect(log).toContain('CARGO_TARGET_DIR=/var/build/cargo/wt-a\n');
+    expect(log).toContain('CARGO_BUILD_TARGET_DIR=/var/build/cargo/wt-a\n');
+  });
+
   test('drops an unlisted variable, so the allowlist is not merely additive', () => {
     const result = runRunner(['--profile', 'canary', '--', '/bin/true'], {
       D2_BIN_TYPO: '/opt/d2-candidate/d2',

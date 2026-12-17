@@ -11,6 +11,20 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(tools): **`bounded-run` passes `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET_DIR` into the unit.**
+  Both were missing from the environment allowlist, so parallel worktrees with private target dirs
+  all fell back to one shared dir and broke each other's builds (`E0463`). Still an explicit
+  allowlist, never the whole environment.
+- feat(hooks): **`session-police` reminds the agent of the milestone restart rule.** Once per session
+  past `remind_mb` (20 MB), and inside every size warning: keep a handoff memory current, suggest
+  "continue <project> from the handoff" only at a checkpoint with no sub-agents or tasks running,
+  and never mid-build unless the session is unresponsive. An instruction, not a detector: a prompt
+  hook cannot see running sub-agents.
+- feat(hooks): **`xtrace-police` blocks xtrace on secret-touching commands.** `bash -x`, `set -x` and
+  `curl -v`/`--trace` are refused when the command also names `openbao`, `bao-kv`, a `*-token`,
+  `secrets/` or `TOKEN`; `bash -x script.sh` also reads the script. Off with
+  `AGENTKIT_SKIP_HOOKS=xtrace-police`, `enabled: false` under `xtrace-police:`, or
+  `git config agentkit.xtracepolice.enabled false`.
 - feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
   estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an
   item (`NC-135`, `#12`, `owner/repo#12`) and carry an `Estimate: $X` or `Budget: about $X` line.

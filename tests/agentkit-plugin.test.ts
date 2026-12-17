@@ -99,6 +99,7 @@ const PRE_TOOL_USE_HOOKS = [
   'mr-police.sh',
   'resource-police.sh',
   'selfmatch-police.sh',
+  'xtrace-police.sh',
   'taste-police.sh',
   'prose-police.sh',
   'editor-police.sh',

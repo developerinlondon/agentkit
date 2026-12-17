@@ -48,6 +48,12 @@
           },
           {
             "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/xtrace-police.sh",
+            "timeout": 10,
+            "statusMessage": "xtrace-police: checking xtrace near secrets..."
+          },
+          {
+            "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/hooks/mr-police.sh",
             "timeout": 15,
             "statusMessage": "mr-police: checking for unmerged MRs..."

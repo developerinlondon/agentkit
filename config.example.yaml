@@ -232,6 +232,13 @@ selfmatch-police:
   # Per-repo off switch: git config agentkit.selfmatchpolice.enabled false
   enabled: true
 
+xtrace-police:
+  # Refuses bash -x, set -x and curl -v/--trace on a command that also touches
+  # openbao, bao-kv, a *-token file, secrets/ or TOKEN: xtrace prints every
+  # expanded value, so the secret lands in the transcript.
+  # Per-repo off switch: git config agentkit.xtracepolice.enabled false
+  enabled: true
+
 session-police:
   # Warns when the session transcript passes warn_mb, then every band_mb above
   # it, so the user can hand off to a fresh session before the client freezes.
@@ -239,6 +246,10 @@ session-police:
   enabled: true
   warn_mb: 40
   band_mb: 10
+  # Once per session past remind_mb, reminds the agent to keep a handoff memory
+  # and to suggest a restart only at a checkpoint with no builders running.
+  # Env override: AGENTKIT_SESSION_REMIND_MB
+  remind_mb: 20
 
 # Names the Neutron project this machine works against. dispatch-police and the
 # neutron-work-lifecycle skill act only where a project is named here or by

@@ -36,7 +36,26 @@ whole_number "$WARN_MB" || WARN_MB=40
 BYTES=$(stat -c %s "$TRANSCRIPT" 2>/dev/null || stat -f %z "$TRANSCRIPT" 2>/dev/null) || exit 0
 [[ "$BYTES" =~ ^[0-9]+$ ]] || exit 0
 MB=$((BYTES / 1048576))
-((MB >= WARN_MB)) || exit 0
+
+HANDOFF_RULE="Keep a handoff memory current after each milestone (what is done, what is verified, what is next, branch and MR links). When no background sub-agent or task is running and the work sits at a checkpoint (all agents idle, a PR ready, or merged), tell the user it is a good moment to restart with \"continue <project> from the handoff\". Never recommend a restart while builders are mid-task, unless the session is already unresponsive."
+
+# A session past remind_mb has done real work: say the milestone rule once, on
+# the next prompt, as agent-only context. The harness gives a prompt hook no
+# reliable view of running sub-agents, so this is an instruction, not a check.
+if ((MB < WARN_MB)); then
+	REMIND_MB="${AGENTKIT_SESSION_REMIND_MB:-$(agentkit_hook_setting session-police remind_mb)}"
+	whole_number "$REMIND_MB" || REMIND_MB=20
+	((MB >= REMIND_MB)) || exit 0
+	agentkit_hook_off session-police agentkit.sessionpolice.enabled "$(agentkit_workdir)" && exit 0
+	SESSION=$(agentkit_session_id | LC_ALL=C tr -cd 'A-Za-z0-9_-')
+	RSTATE="${HOME:-/tmp}/.agentkit/session-police/${SESSION:-unknown}.remind"
+	[[ -e "$RSTATE" ]] && exit 0
+	mkdir -p "${RSTATE%/*}" 2>/dev/null && : >"$RSTATE" 2>/dev/null
+	jq -n --arg m "session-police (restart hygiene): $HANDOFF_RULE" '{
+	  hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}
+	}'
+	exit 0
+fi
 
 agentkit_hook_off session-police agentkit.sessionpolice.enabled "$(agentkit_workdir)" && exit 0
 BAND_MB="${AGENTKIT_SESSION_BAND_MB:-$(agentkit_hook_setting session-police band_mb)}"
@@ -57,7 +76,7 @@ if mkdir -p "${STATE%/*}" 2>/dev/null && printf '%s\n' "$BAND" >"$STATE.$$" 2>/d
 	mv -f "$STATE.$$" "$STATE" 2>/dev/null || rm -f "$STATE.$$"
 fi
 
-MSG="session-police: this session's transcript is ${MB} MB (warning threshold ${WARN_MB} MB). Sessions this large have frozen the client outright: the main thread pinned, no input accepted, recoverable only by killing it. Tell the user now, before doing the task, that this session is at risk of freezing, and recommend handing off to a fresh session (write a short handoff of the current state first). /compact relieves context but appends to the same transcript file, so it does not reduce the file size and will not stop this warning. Next warning at $((WARN_MB + BAND * BAND_MB)) MB."
+MSG="session-police: this session's transcript is ${MB} MB (warning threshold ${WARN_MB} MB). Sessions this large have frozen the client outright: the main thread pinned, no input accepted, recoverable only by killing it. Tell the user now, before doing the task, that this session is at risk of freezing, and recommend handing off to a fresh session (write a short handoff of the current state first). $HANDOFF_RULE /compact relieves context but appends to the same transcript file, so it does not reduce the file size and will not stop this warning. Next warning at $((WARN_MB + BAND * BAND_MB)) MB."
 jq -n --arg m "$MSG" '{
   systemMessage: $m,
   hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $m}
