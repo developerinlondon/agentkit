@@ -50,7 +50,7 @@ Run `python3 scripts/videokit.py --help` for the exact interface. It needs
 | Need >30s in one pass                                            | check for a long-form model first (some do 45s with audio) | Every stitch is a seam.                                                                                                               |
 | Insert or replace one beat                                       | element/image-to-video insert into the original timeline   | Cheapest way to fix a section without re-rendering the rest.                                                                          |
 | Dialogue or new voice needed                                     | model with native audio, or a separate sound pass          | See audio below.                                                                                                                      |
-| Keep the performance and timing, new person or scene             | motion transfer                                            | Keeps the driving clip's motion; builds a new whole frame.                                                                           |
+| Keep the performance and timing, new person or scene             | motion transfer                                            | Keeps the driving clip's motion; builds a new whole frame.                                                                            |
 | Change only the mouth on existing footage                        | lipsync                                                    | Leaves every other pixel and the audio alone.                                                                                         |
 
 Do not use a swap to fix a body: it cannot. Do not use a recreate to preserve a
