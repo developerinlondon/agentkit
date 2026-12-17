@@ -66,10 +66,6 @@ additive (expand, then contract in a later release): no `DROP`, no table rebuild
 `users`: every child table cascades from it, and a page row lost that way reads as public.
 Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`.
 
-The job deploys only when its commit is main's current head; any other ref, including a manual
-publish of a hotfix branch, skips the deploy with a notice. There is no branch break-glass deploy:
-land the fix on main, or run wrangler by hand as a recorded incident.
-
 The publish workflow uses a D1-scoped token
 for migrations and the existing Worker deployment token for the script itself. Never deploy a
 Worker that references a schema migration before the migration has succeeded.

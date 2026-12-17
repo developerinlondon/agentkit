@@ -23,9 +23,7 @@ permissions:
   contents: read
 
 concurrency:
-  # The event is part of the group so a scheduled or manual run on main never
-  # displaces a pending push run, which is the one that deploys.
-  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   # Main deploys the Pages worker, and a cancelled deploy is a merged change that
   # never ships. Main runs queue instead; when GitHub drops a pending run for a
   # newer one, the newer commit contains the dropped one, so it ships too.
