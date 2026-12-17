@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- docs: **rule catalogue** page under Reference, generated from `rules/` like the skill catalogue.
 ## v0.9.7 — 2026-12-17
 
 - fix(ci): **the docs data file is checked against the tree.** CI ran `sync-docs-facts.ts --check` but never `docs/hextra/scripts/facts.ts --check`, which owns `docs/hextra/data/agentkit.json`, so new rules and skills could be missing from the reference tables unnoticed. The check now runs in the docs job, and `rules/` counts as a docs input. Data regenerated.
