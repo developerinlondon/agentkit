@@ -112,7 +112,7 @@ class BoundedMatcher {
     return await new Promise<MatchOutcome>((resolve) => {
       const post = () => worker.postMessage({ id, pattern, subject, capture: capture === true });
       const repost = setInterval(post, MATCH_REPOST_MS);
-      let timer: ReturnType<typeof setTimeout>;
+      let timer: ReturnType<typeof setTimeout> | undefined = undefined;
       let settled = false;
       const settle = (outcome: MatchOutcome) => {
         settled = true;
