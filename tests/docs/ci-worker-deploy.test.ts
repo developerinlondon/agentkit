@@ -94,7 +94,7 @@ describe('a superseded main push confirms its change shipped or goes red', () =>
 case "$2" in
   */commits/main) echo headsha ;;
   */runs\\?*) echo 42 ;;
-  */jobs*) n=$(($(cat "${dir}/polls" 2>/dev/null || echo 0) + 1)); echo "$n" > "${dir}/polls"; sed -n "\${n}p" "${dir}/states" ;;
+  */jobs*) head -1 "${dir}/states"; sed -i 1d "${dir}/states" ;;
 esac
 `);
       chmodSync(join(dir, 'gh'), 0o755);
