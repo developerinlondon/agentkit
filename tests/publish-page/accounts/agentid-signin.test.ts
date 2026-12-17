@@ -141,6 +141,67 @@ describe('AgentID sign-in keeps existing accounts', () => {
   });
 });
 
+// Runs `competitor` the first time the worker prepares SQL starting with
+// `prefix`, which is where a concurrent callback would interleave.
+function raceBefore(setup: Setup, prefix: string, competitor: string) {
+  const binding = setup.env.DB as { prepare(sql: string): unknown };
+  const prepare = binding.prepare.bind(binding);
+  let fired = false;
+  setup.env.DB = {
+    ...binding,
+    prepare(sql: string) {
+      if (!fired && sql.trimStart().startsWith(prefix)) {
+        fired = true;
+        setup.database.sqlite.run(competitor);
+      }
+      return prepare(sql);
+    },
+  };
+}
+
+describe('concurrent first sign-ins', () => {
+  test('two subjects racing on one new email: the loser gets a 409, not a 500', async () => {
+    const setup = await accountEnv();
+    raceBefore(
+      setup,
+      'INSERT INTO users',
+      "INSERT INTO users (id, email, display_name, created_at) VALUES ('usr_winner', 'race@example.com', 'W', 1)",
+    );
+    const loser = await signIn(setup, { sub: 'usr_loser', email: 'race@example.com', email_verified: true });
+
+    expect(loser.response.status).toBe(409);
+    expect(setup.database.sqlite.query("SELECT 1 AS x FROM users WHERE id = 'usr_loser'").get()).toBeNull();
+  });
+
+  test('two subjects racing to link one existing account: only one identity lands', async () => {
+    const setup = await accountEnv();
+    raceBefore(
+      setup,
+      'INSERT INTO identities',
+      `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
+       VALUES ('agentid', 'usr_winner', 'user-a', 'owner@example.com', 1, 1)`,
+    );
+    const loser = await signIn(setup, { sub: 'usr_loser', email: 'owner@example.com', email_verified: true });
+
+    expect(loser.response.status).toBe(409);
+    expect(setup.database.sqlite.query(
+      "SELECT subject FROM identities WHERE user_id = 'user-a' AND provider = 'agentid'",
+    ).all()).toEqual([{ subject: 'usr_winner' }]);
+  });
+
+  test('the database itself refuses a second AgentID identity on one account', async () => {
+    const setup = await accountEnv();
+    setup.database.sqlite.run(
+      "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('agentid', 'usr_one', 'user-a', 1)",
+    );
+    expect(() =>
+      setup.database.sqlite.run(
+        "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('agentid', 'usr_two', 'user-a', 1)",
+      )
+    ).toThrow();
+  });
+});
+
 describe('the callback belongs to the browser that started it', () => {
   test('a callback without the state cookie signs nobody in', async () => {
     const setup = await accountEnv();

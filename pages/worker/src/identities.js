@@ -59,6 +59,10 @@ export async function resolveSignIn(env, provider, userinfo) {
     await env.DB.prepare(
       "INSERT INTO users (id, email, display_name, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
     ).bind(userId, email, name, now()).run();
+    // Another subject may have taken the email between the check and the insert.
+    const mine = await env.DB.prepare("SELECT 1 AS mine FROM users WHERE id = ? AND lower(email) = ?")
+      .bind(userId, email).first();
+    if (!mine) return null;
   }
   await env.DB.prepare(
     `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)

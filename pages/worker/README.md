@@ -60,7 +60,9 @@ The publish workflow records a D1 Time Travel bookmark, then applies D1 migratio
 the Worker. Because the old Worker briefly runs against the new schema, migrations must be
 additive (expand, then contract in a later release): no `DROP`, no table rebuild. Never rebuild
 `users`: every child table cascades from it, and a page row lost that way reads as public.
-Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`. It uses a D1-scoped token
+Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`.
+
+The publish workflow uses a D1-scoped token
 for migrations and the existing Worker deployment token for the script itself. Never deploy a
 Worker that references a schema migration before the migration has succeeded.
 
