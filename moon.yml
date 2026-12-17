@@ -86,6 +86,7 @@ fileGroups:
     - "plugins/*.ts"
     - "plugins-cc/*/hooks/**/*"
     - "policies/**/*"
+    - "rules/**/*"
     - "scripts/sync-docs-facts.ts"
     - "skills/**/*"
     - "tools/**/*"
