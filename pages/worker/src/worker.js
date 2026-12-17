@@ -248,6 +248,11 @@ async function handlePublish(request, env, slug) {
     return new Response("page must be 1 byte to 5 MB\n", { status: 413 });
   }
   if (gate.user) {
+    // Content without a row has no known owner; claiming it would let any
+    // account replace someone else's page.
+    if (!(await pageRecord(env, slug)) && await env.PAGES.head(gate.key)) {
+      return new Response("forbidden: this page has no owner record\n", { status: 403 });
+    }
     const claim = await claimPage(env, slug, gate.user.id, requestedTitle(request));
     if (claim === "forbidden") return new Response("forbidden\n", { status: 403 });
     if (claim === "quota") return new Response("page quota exceeded\n", { status: 429 });
@@ -674,7 +679,7 @@ async function handlePagesRequest(request, env, path) {
   if (path === "") return servePage(env, "_site/pages-index.html", PAGE_HEADERS);
   if (!SLUG_RE.test(path)) return html(404, NOT_FOUND, PAGE_HEADERS);
   const page = await pageRecord(env, path);
-  const grant = await pageReadGrant(request, env, page, path);
+  const grant = await pageReadGrant(request, env, page);
   const url = new URL(request.url);
   // No row means nobody can be granted it, so signing in cannot help.
   if (!grant.allowed && !page) return html(404, NOT_FOUND, PAGE_HEADERS);

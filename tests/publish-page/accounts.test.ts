@@ -1023,7 +1023,7 @@ describe('owner share shell and menu', () => {
     expect(response.headers.get('content-security-policy')).not.toContain('connect-src');
   });
 
-  test('share-link readers and allowlisted pre-account pages are served byte-identical plain content', async () => {
+  test('share-link readers and public example pages are served byte-identical plain content', async () => {
     const setup = await accountEnv();
     expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
     const share = await worker.fetch(
@@ -1036,6 +1036,9 @@ describe('owner share shell and menu', () => {
     );
     const { url } = await share.json() as { url: string };
     expect(await (await worker.fetch(new Request(url), setup.env)).text()).toBe('<h1>private</h1>');
+    setup.database.sqlite.run(
+      "INSERT INTO pages (slug, owner_id, visibility, created_at, updated_at) VALUES ('skill-test', 'user-a', 'public', 1, 1)",
+    );
     setup.pages.writes.set('pages/skill-test/index.html', { body: '<h1>legacy</h1>' });
     expect(await (await worker.fetch(new Request(`${PAGES_URL}/skill-test`), setup.env)).text()).toBe('<h1>legacy</h1>');
   });
