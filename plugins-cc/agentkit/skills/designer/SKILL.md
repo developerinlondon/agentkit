@@ -192,6 +192,27 @@ hand-drawn semantics no page CSS carries. Inventing a component above the
 grammar's floor is encouraged when the subject demands one — keep it on the
 page's tokens. Never ASCII art.
 
+## UI baseline — any app UI, not static doc pages
+
+Real app surfaces (and mockups of them) carry this baseline; the owner's `ui-baseline`
+taste is the canonical copy — re-read it before starting and before calling the work done.
+
+- **Inline edit**: every field the user may change is click-to-edit — Enter saves, Esc
+  cancels, optimistic with rollback, plain text when not permitted, recorded in history.
+- **Whole rows and cards link**: inner buttons keep their own action; real hrefs
+  (ctrl-click opens a new tab); hover and focus states.
+- **Breadcrumbs**: one component; every crumb but the last is a link; `aria-current` on the last.
+- **Account menu with Sign out**, visible when the sidebar is folded and on mobile.
+- **Avatars** for every person and agent, from the upstream source of truth with an
+  initials or identicon fallback, and a way to update them.
+- **Delete/remove** for every object the user can create: confirm destructive actions,
+  a restore window for big ones, audited.
+- **States and access**: empty, loading, error; keyboard navigation; light/dark; 390px mobile.
+
+**Verification — browser click-through (required).** Before reporting app UI done, drive
+it in a real browser: exercise each item above, at 390px and in both themes, and report
+what was clicked. Unit tests alone never satisfy this. Static doc pages are exempt.
+
 ## Do not ship the templated look
 
 Where the user pins a direction, follow it exactly. Otherwise never spend the
