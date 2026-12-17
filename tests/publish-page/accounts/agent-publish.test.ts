@@ -278,6 +278,22 @@ describe('owner controls', () => {
   });
 });
 
+describe('audit retention', () => {
+  test('the daily trigger deletes audit rows older than 90 days and keeps the rest', async () => {
+    const s = await setup();
+    const day = 24 * 3600;
+    const now = Math.floor(Date.now() / 1000);
+    const insert = s.database.sqlite.prepare(
+      "INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome) VALUES (?, 'user-a', 'p', ?, 'agentid', 'publish', 'ok')",
+    );
+    insert.run(now - 91 * day, 'old');
+    insert.run(now - 89 * day, 'recent');
+    insert.run(now, 'today');
+    await worker.scheduled({} as ScheduledController, s.env);
+    expect(rows(s, 'SELECT actor FROM page_audit ORDER BY at')).toEqual([{ actor: 'recent' }, { actor: 'today' }]);
+  });
+});
+
 describe('JWKS cache', () => {
   const env = () => ({
     OIDC_ISSUER: ISSUER,

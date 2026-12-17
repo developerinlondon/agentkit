@@ -259,8 +259,9 @@ slide with nothing but a kicker and an `h2` above them.
 - Agent identity: with `AGENTKIT_PAGES_AGENT` (or `AGENTID_AGENT`) naming a key under
   `~/.config/agentid/*/agents/<name>.json`, each run exchanges that key for a short-lived AgentID
   token and publishes as the agent itself; the token is never written or printed. This applies
-  only to the default endpoint, needs the agent granted AgentKit Pages in the AgentID console,
-  and falls back to the device token otherwise. `--whoami` prints which identity a run would use.
+  only to the default endpoint and needs the agent granted AgentKit Pages in the AgentID console.
+  A named agent that cannot take this path (overridden endpoint, Pages not yet an AgentID
+  service) publishes with the device token and says why; a failed key exchange stops the run. `--whoami` prints which identity a run would use.
   An agent touches only pages it published, and `--share` needs the owner to allow agent sharing
   on the dashboard.
 - Themes are bundled with the skill; if a clone of `gitlab.com/agentkit/agentkit-pages`

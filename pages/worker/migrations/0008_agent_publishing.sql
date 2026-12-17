@@ -27,3 +27,4 @@ CREATE TABLE IF NOT EXISTS page_audit (
 );
 CREATE INDEX IF NOT EXISTS page_audit_at ON page_audit(at);
 CREATE INDEX IF NOT EXISTS page_audit_account_actor ON page_audit(account_id, actor);
+CREATE INDEX IF NOT EXISTS page_audit_actor_at ON page_audit(actor, at);

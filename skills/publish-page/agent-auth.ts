@@ -101,6 +101,16 @@ export async function agentFetch(
   return response;
 }
 
+// Only an unnamed agent falls back silently. A named agent that cannot take
+// the AgentID path is told why; one whose mint fails stops the run instead,
+// since a device-token page would be one the agent can never update.
+export function deviceFallbackNotice(choice: AgentChoice): string | null {
+  if (!choice.agentName || agentPathEnabled(choice)) return null;
+  return `publish-page: using the device token, not agent "${choice.agentName}": ${
+    describeIdentity(choice).replace(/^device token \((.*)\)$/, "$1")
+  }`;
+}
+
 export function describeIdentity(choice: AgentChoice): string {
   if (!choice.agentName) return "device token (no AGENTKIT_PAGES_AGENT or AGENTID_AGENT set)";
   if (!isDefaultEndpoint(choice.endpoint)) return `device token (endpoint ${choice.endpoint} is not the default)`;

@@ -6,6 +6,7 @@ import {
   agentFetch,
   agentKeyPath,
   agentPathEnabled,
+  deviceFallbackNotice,
   isDefaultEndpoint,
   mintAgentToken,
   PAGES_SERVICE_DID,
@@ -102,5 +103,29 @@ describe('publish.ts mints AgentID tokens only for the real Pages', () => {
     const after = files(root).map((p) => readFileSync(join(root, p), 'utf8'));
     expect(after).toEqual(before);
     expect(after.join('')).not.toContain('jwt-secret-value');
+  });
+
+  test('a named agent is told why it publishes with the device token; an unnamed one is not', () => {
+    expect(deviceFallbackNotice({ endpoint: 'https://account.agentkit.sbs', agentName: undefined, serviceDid: SERVICE })).toBeNull();
+    expect(deviceFallbackNotice({ endpoint: 'https://account.agentkit.sbs', agentName: 'bot', serviceDid: SERVICE })).toBeNull();
+    expect(deviceFallbackNotice({ endpoint: 'https://pages.example.test', agentName: 'bot', serviceDid: SERVICE }))
+      .toBe('publish-page: using the device token, not agent "bot": endpoint https://pages.example.test is not the default');
+    expect(deviceFallbackNotice({ endpoint: 'https://account.agentkit.sbs', agentName: 'bot', serviceDid: '' }))
+      .toContain('AgentKit Pages is not yet an AgentID service');
+  });
+
+  test('a named agent whose mint fails stops the run instead of falling back', async () => {
+    const { root } = await keyRoot();
+    const choice = { endpoint: 'https://account.agentkit.sbs', agentName: 'k7mq2xw9ab3c', serviceDid: SERVICE, keyRoot: root };
+    const down = (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    const neverCalled: string[] = [];
+    await expect(agentFetch(choice, async (token) => { neverCalled.push(token); return new Response('ok'); }, down))
+      .rejects.toThrow('fetch failed');
+    await expect(agentFetch({ ...choice, agentName: 'absent' }, async (token) => { neverCalled.push(token); return new Response('ok'); }, down))
+      .rejects.toThrow(/no AgentID key for agent "absent"/);
+    writeFileSync(join(root, 'prod', 'agents', 'k7mq2xw9ab3c.json'), JSON.stringify({ did: AGENT_DID }));
+    await expect(agentFetch(choice, async (token) => { neverCalled.push(token); return new Response('ok'); }, down))
+      .rejects.toThrow(/is not an AgentID agent key/);
+    expect(neverCalled).toEqual([]);
   });
 });

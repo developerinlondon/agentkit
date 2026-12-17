@@ -3,7 +3,7 @@ import { lintFigures } from "./lint.ts";
 import { bundledThemePath, renderThemed } from "./render-html.ts";
 import { deviceRequestError, fetchWithDeviceAuthorization, loadOrAuthorize } from "./auth.ts";
 import { shouldCommitCanonical } from "./publish-policy.ts";
-import { agentFetch, agentPathEnabled, DEFAULT_ENDPOINT, describeIdentity } from "./agent-auth.ts";
+import { agentFetch, agentPathEnabled, DEFAULT_ENDPOINT, describeIdentity, deviceFallbackNotice } from "./agent-auth.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -37,6 +37,8 @@ if (process.argv.includes("--whoami")) {
   process.exit(0);
 }
 const useAgent = agentPathEnabled(agentChoice);
+const fallbackNotice = deviceFallbackNotice(agentChoice);
+if (fallbackNotice) console.error(fallbackNotice);
 
 const explicitSlug = arg("slug");
 const name = arg("name");
