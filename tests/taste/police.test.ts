@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import {
   evaluateCommand,
   MATCH_DEADLINE_MS,
-  MATCH_REPOST_MS,
   MATCH_STARTUP_MS,
   MAX_SUBJECT_LENGTH,
 } from '../../skills/taste/scripts/police.ts';
@@ -514,6 +513,21 @@ async function evaluatorWithDroppedFirstMatch() {
   );
 }
 
+// Same, but every answer the thread gives is sent a second time just before it handles the next
+// match: a stale answer to the previous match, landing while the next one is in flight, which is
+// what a reposted match produces. Deterministic: no timing decides when the stale answer arrives.
+async function evaluatorWithStaleReplies() {
+  return await evaluatorWithThread(
+    (source) =>
+      `${source}\nconst handle = self.onmessage;\nconst send = globalThis.postMessage;\nlet stale = [];\n`
+      + 'self.onmessage = (event) => {\n'
+      + '  for (const reply of stale.splice(0)) send(reply);\n'
+      + '  globalThis.postMessage = (reply) => { stale.push(reply); send(reply); };\n'
+      + '  try { handle.call(self, event); } finally { globalThis.postMessage = send; }\n'
+      + '};\n',
+  );
+}
+
 async function evaluatorWithThread(rewrite: (source: string) => string, startupCapMs?: number) {
   const scriptDir = sandbox({});
   cpSync(join(repoRoot, 'skills', 'taste', 'scripts'), scriptDir, { recursive: true });
@@ -588,11 +602,10 @@ describe('starting the matching thread is not matching', () => {
     expect(performance.now() - started).toBeLessThan(MATCH_STARTUP_MS / 2);
   });
 
-  // The first rule's match is posted again before the thread answers it, so its second answer
-  // lands while the next rule's match is in flight. Read as that match's answer, it would let the
-  // command through.
+  // The first rule's answer arrives a second time while the next rule's match is in flight. Read as
+  // that match's answer, it would let the command through.
   test('a second answer to an earlier match is not the next match\'s answer', async () => {
-    const slow = await evaluatorWithSlowPickup(MATCH_REPOST_MS * 1.2);
+    const replaying = await evaluatorWithStaleReplies();
     const other: Rule = { kind: 'command', match: 'git push', remedy: 'Not this one.', override: 'AGENTKIT_OTHER' };
     const where = project({
       '.agentkit/tastes/a-other.md': taste(
@@ -602,7 +615,7 @@ describe('starting the matching thread is not matching', () => {
       '.agentkit/tastes/release-tier.md': releaseTier(),
     });
 
-    const verdict = await slow.evaluateCommand(askFor(where));
+    const verdict = await replaying.evaluateCommand(askFor(where));
 
     expect(verdict.decision).toBe('deny');
     expect(verdict.reason).toContain('release-tier');

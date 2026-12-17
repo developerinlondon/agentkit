@@ -131,17 +131,21 @@ class BoundedMatcher {
 
       // A match posted again can be answered twice, and the thread is shared with the next match:
       // only the first answers to this one count.
+      let started = false;
       worker.onmessage = (event: MessageEvent) => {
-        if (settled || (event.data as { id?: number }).id !== id) return;
-        clearTimeout(timer);
-        clearInterval(repost);
         const result = event.data as {
+          id?: number;
           started?: boolean;
           matched?: boolean;
           captures?: string[];
           failed?: string;
         };
+        // A reposted match is taken up twice; the deadline runs from the first take-up only.
+        if (settled || result.id !== id || (result.started === true && started)) return;
+        clearTimeout(timer);
+        clearInterval(repost);
         if (result.started === true) {
+          started = true;
           timer = setTimeout(
             () =>
               skip(
