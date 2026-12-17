@@ -9,6 +9,15 @@ import { proposedTags } from './tag-command.ts';
 // session a moment rather than the hook's whole budget.
 export const GIT_TIMEOUT_MS = 3000;
 
+// A test that stubs git needs the verdict, not a race against a loaded machine,
+// so it may widen the deadline. The hook never sets this.
+export const GIT_TIMEOUT_ENV = 'AGENTKIT_TASTE_GIT_TIMEOUT_MS';
+
+function gitTimeout(env: Record<string, string | undefined>): number {
+  const wanted = Number(env[GIT_TIMEOUT_ENV]);
+  return Number.isInteger(wanted) && wanted > 0 ? wanted : GIT_TIMEOUT_MS;
+}
+
 interface Tag {
   text: string;
   version: Version;
@@ -130,7 +139,8 @@ async function repositoryTags(
   callerEnv: Record<string, string | undefined>,
 ): Promise<Tags> {
   const env = askedInC(callerEnv);
-  const inside = await runBounded(['git', '-C', cwd, 'rev-parse', '--git-dir'], cwd, env, GIT_TIMEOUT_MS);
+  const timeout = gitTimeout(callerEnv);
+  const inside = await runBounded(['git', '-C', cwd, 'rev-parse', '--git-dir'], cwd, env, timeout);
   if (inside.code === null || inside.timedOut) {
     return { unchecked: `git could not be run in ${cwd} — ${firstLine(inside.err)}` };
   }
@@ -139,7 +149,7 @@ async function repositoryTags(
     return { unchecked: `git could not read the repository at ${cwd} — ${firstLine(inside.err)}` };
   }
 
-  const listed = await runBounded(['git', '-C', cwd, 'tag', '--list'], cwd, env, GIT_TIMEOUT_MS);
+  const listed = await runBounded(['git', '-C', cwd, 'tag', '--list'], cwd, env, timeout);
   if (!listed.ok) {
     return { unchecked: `git could not list the tags in ${cwd} — ${firstLine(listed.err)}` };
   }
