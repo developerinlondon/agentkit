@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -370,20 +370,39 @@ describe('editor-police: which commands and repos it judges', () => {
     tool('set', 'ana', '--session', SESSION);
     const cwd = join(root, 'myorg', 'docs', 'wiki');
     mkdirSync(cwd, { recursive: true });
-    const cases: [string, string][] = [
-      ['a;'.repeat(20000) + 'git commit -m x', 'more than 12000 statement separators'],
-      ['x <<E '.repeat(13000) + '\ngit commit -m x', 'more than 12000 statement separators'],
-      [`cat <<E\n${'l\n'.repeat(12001)}E\ngit commit -m x`, 'more than 12000 statement separators'],
-      [`git commit -m "${'a'.repeat(300000)}"`, 'more than 262144 bytes'],
-      [`git commit -m "${'\u{1F600}'.repeat(70000)}"`, 'more than 262144 bytes'],
-      ['eval;'.repeat(1499) + 'git commit -m x', 'more than 100 nested shell commands'],
+    // Wall time depends on the machine; what makes the refusal cheap is that the
+    // tokenizer is never reached (byte bound) or stops at its separator count
+    // before reading a character (separator bound). A shim awk records both.
+    const shimDir = join(root, 'awk-shim');
+    const log = join(root, 'awk-shim.log');
+    mkdirSync(shimDir, { recursive: true });
+    const realAwk = spawnSync('bash', ['-c', 'command -v awk'], { encoding: 'utf-8' }).stdout.trim();
+    writeFileSync(
+      join(shimDir, 'awk'),
+      `#!/bin/bash\necho call >> "${log}"\n"${realAwk}" "$@" | tee -a "${log}.out"\nexit "\${PIPESTATUS[0]}"\n`,
+      { mode: 0o755 },
+    );
+    const shimmed = { PATH: `${shimDir}:${process.env.PATH}` };
+    const cases: [string, string, 'untouched' | 'stops-at-count' | 'any'][] = [
+      ['a;'.repeat(20000) + 'git commit -m x', 'more than 12000 statement separators', 'stops-at-count'],
+      ['x <<E '.repeat(13000) + '\ngit commit -m x', 'more than 12000 statement separators', 'stops-at-count'],
+      [`cat <<E\n${'l\n'.repeat(12001)}E\ngit commit -m x`, 'more than 12000 statement separators', 'stops-at-count'],
+      [`git commit -m "${'a'.repeat(300000)}"`, 'more than 262144 bytes', 'untouched'],
+      [`git commit -m "${'\u{1F600}'.repeat(70000)}"`, 'more than 262144 bytes', 'untouched'],
+      ['eval;'.repeat(1499) + 'git commit -m x', 'more than 100 nested shell commands', 'any'],
     ];
-    for (const [cmd, why] of cases) {
-      const started = Date.now();
-      const out = runHook(`${cmd} --trailer="${TRAILER}"`, { cwd });
-      expect(Date.now() - started, why).toBeLessThan(BUDGET_MS);
+    for (const [cmd, why, tokenizer] of cases) {
+      rmSync(log, { force: true });
+      rmSync(`${log}.out`, { force: true });
+      const out = runHook(`${cmd} --trailer="${TRAILER}"`, { cwd, extra: shimmed });
       expect(out, why).toContain('UNCHECKED');
       expect(out, why).toContain(why);
+      const calls = existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n').filter((l) => l === 'call').length : 0;
+      if (tokenizer === 'untouched') expect(calls, why).toBe(0);
+      if (tokenizer === 'stops-at-count') {
+        expect(calls, why).toBe(1);
+        expect(JSON.stringify(readFileSync(`${log}.out`, 'latin1')), why).toBe('"\\u0006\\u0002\\u0007\\u0002"');
+      }
     }
   });
 

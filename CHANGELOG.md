@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- docs: **rule catalogue** page under Reference, generated from `rules/` like the skill catalogue.
 - fix(taste): **a blocking taste's refusal is no longer lost when Bun drops the first match posted to the matching thread.** On Bun 1.3.4 a message posted the moment a new thread reports it is up is sometimes never delivered (10 of 21,000 starts on a loaded Mac, one in about 2,000; none when the post waits 20ms), and the thread then never answers. The hook waited the whole 5s start cap and allowed the command as `UNCHECKED`, which failed `tests/taste/target-repo.test.ts` in CI after 5009ms. A match nobody has taken up within 250ms is now posted again, and answers carry the match's id so a second answer to an earlier match cannot be read as the next one's. Under the same load, 13 of 24,000 evaluations wrongly allowed a blocked command before (worst 5004ms) and none of 24,000 after (worst 254ms). Tests drop the first match and delay the thread's answers, and fail against the old behaviour.
 
 ## v0.9.7 — 2026-12-17
