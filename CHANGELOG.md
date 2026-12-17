@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(rules): **`ui-baseline` rule** points every harness at the `ui-baseline` taste for app UI work, with a required real-browser click-through before UI is called done. `designer` carries the checklist.
 - feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
   estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an
   item (`NC-135`, `#12`, `owner/repo#12`) and carry an `Estimate: $X` or `Budget: about $X` line.
