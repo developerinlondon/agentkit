@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- docs(skills): **`video-production` carries provider traps from real jobs.** Motion transfer and lipsync join the approach guide, plus how to get a source clip into a generator and the Higgsfield and aggregator (SpicyAPI) traps: schema-keyed media roles, `rawUrl` results, HEVC output, trained-character bodies, per-model limits and expiring result URLs.
 ## v0.9.10 — 2026-12-17
 
 ## v0.9.9 — 2026-12-17
