@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -10,6 +10,7 @@ const MUTATE = process.env.AGENTKIT_MUTATE ?? join(import.meta.dir, '..', '..', 
 
 let root: string;
 let target: string;
+let scratchRoot: string;
 
 const SOURCE = ['export const LIMIT = 10;', 'export const NAME = "agentkit";', ''].join('\n');
 
@@ -17,6 +18,9 @@ function mutate(args: string[], testCommand: string): ReturnType<typeof spawnSyn
   return spawnSync('bash', [MUTATE, '--file', target, ...args, '--test', testCommand], {
     encoding: 'utf-8',
     cwd: root,
+    // The scratch dir is made under TMPDIR; a private one keeps a test that
+    // sweeps agentkit-mutate.* from tampering with another test file's run.
+    env: { ...process.env, TMPDIR: scratchRoot },
   });
 }
 
@@ -33,6 +37,8 @@ function suite(redWhen: string): string {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'agentkit-mutate-'));
+  scratchRoot = join(root, 'scratch');
+  mkdirSync(scratchRoot);
   target = join(root, 'source.ts');
   writeFileSync(target, SOURCE);
 });
