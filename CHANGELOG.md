@@ -17,6 +17,8 @@ pin the diagrams module.
   account. Sign-in state is now bound to the starting browser, invite grant and revoke share one
   ASCII-case predicate, and the per-account page cap is 1000. A push to main that changes
   `pages/worker` now deploys it, migrations first.
+## v0.9.7 — 2026-12-17
+
 - fix(ci): **the docs data file is checked against the tree.** CI ran `sync-docs-facts.ts --check` but never `docs/hextra/scripts/facts.ts --check`, which owns `docs/hextra/data/agentkit.json`, so new rules and skills could be missing from the reference tables unnoticed. The check now runs in the docs job, and `rules/` counts as a docs input. Data regenerated.
 - feat(rules): **`ui-baseline` rule** points every harness at the `ui-baseline` taste for app UI work, with a required real-browser click-through before UI is called done. `designer` carries the checklist.
 - feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
