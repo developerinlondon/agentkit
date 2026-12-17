@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import {
   evaluateCommand,
   MATCH_DEADLINE_MS,
+  MATCH_REPOST_MS,
   MATCH_STARTUP_MS,
   MAX_SUBJECT_LENGTH,
 } from '../../skills/taste/scripts/police.ts';
@@ -503,6 +504,16 @@ async function evaluatorWithSlowPickup(delayMs: number, startupCapMs?: number) {
   );
 }
 
+// Same, but the thread is up and never sees the first match posted to it, the way Bun can drop a
+// message posted the moment a thread reports it is up. Later posts get through.
+async function evaluatorWithDroppedFirstMatch() {
+  return await evaluatorWithThread(
+    (source) =>
+      `${source}\nconst handle = self.onmessage;\nlet dropped = false;\n`
+      + 'self.onmessage = (event) => { if (!dropped) { dropped = true; return; } handle.call(self, event); };\n',
+  );
+}
+
 async function evaluatorWithThread(rewrite: (source: string) => string, startupCapMs?: number) {
   const scriptDir = sandbox({});
   cpSync(join(repoRoot, 'skills', 'taste', 'scripts'), scriptDir, { recursive: true });
@@ -563,6 +574,38 @@ describe('starting the matching thread is not matching', () => {
     expect(notices).toContain('UNCHECKED: taste release-tier was not applied');
     expect(notices).toContain(named);
     expect(notices).toContain('The command was allowed');
+  });
+
+  test('a match the thread never received is posted again, and still enforces', async () => {
+    const lossy = await evaluatorWithDroppedFirstMatch();
+    const where = project({ '.agentkit/tastes/release-tier.md': releaseTier() });
+
+    const started = performance.now();
+    const verdict = await lossy.evaluateCommand(askFor(where));
+
+    expect(verdict.decision).toBe('deny');
+    expect(verdict.reason).toContain('release-tier');
+    expect(performance.now() - started).toBeLessThan(MATCH_STARTUP_MS / 2);
+  });
+
+  // The first rule's match is posted again before the thread answers it, so its second answer
+  // lands while the next rule's match is in flight. Read as that match's answer, it would let the
+  // command through.
+  test('a second answer to an earlier match is not the next match\'s answer', async () => {
+    const slow = await evaluatorWithSlowPickup(MATCH_REPOST_MS * 1.2);
+    const other: Rule = { kind: 'command', match: 'git push', remedy: 'Not this one.', override: 'AGENTKIT_OTHER' };
+    const where = project({
+      '.agentkit/tastes/a-other.md': taste(
+        { name: 'a-other', scope: 'project', strength: 'require', enforce: 'block', provenance: '2026-08-05 · session correction' },
+        other,
+      ),
+      '.agentkit/tastes/release-tier.md': releaseTier(),
+    });
+
+    const verdict = await slow.evaluateCommand(askFor(where));
+
+    expect(verdict.decision).toBe('deny');
+    expect(verdict.reason).toContain('release-tier');
   });
 
   test('the next command gets a fresh thread after one that did not start', async () => {

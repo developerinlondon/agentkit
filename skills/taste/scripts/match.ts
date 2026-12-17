@@ -23,22 +23,24 @@ function captured(pattern: string, subject: string): { matched: boolean; capture
 // A regular expression cannot be interrupted once it starts backtracking, so the
 // only way to bound it is to run it somewhere abandonable.
 self.onmessage = (event: MessageEvent) => {
-  const { pattern, subject, capture } = event.data as {
+  const { id, pattern, subject, capture } = event.data as {
+    id: number;
     pattern: string;
     subject: string;
     capture?: boolean;
   };
   // Sent before the pattern runs, so the deadline measures the match and not how long a busy
   // machine took to hand it over. A backtracking pattern still blocks the thread after this.
-  postMessage({ started: true });
+  postMessage({ id, started: true });
   try {
-    postMessage(
-      capture === true
+    postMessage({
+      id,
+      ...(capture === true
         ? captured(pattern, subject)
-        : { matched: new RegExp(pattern).test(subject), captures: [] },
-    );
+        : { matched: new RegExp(pattern).test(subject), captures: [] }),
+    });
   } catch (error) {
-    postMessage({ failed: (error as Error).message });
+    postMessage({ id, failed: (error as Error).message });
   }
 };
 
