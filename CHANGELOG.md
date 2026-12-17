@@ -19,6 +19,10 @@ pin the diagrams module.
   of their agents from the dashboard. Off until the Pages service DID is configured.
   `publish.ts` no longer follows redirects on its page writes, deletes and share changes, for
   device tokens too: a redirect would carry the token to another host, so it fails instead.
+- fix(pages): **the three public example pages can no longer be claimed by another account.** They
+  had no owner record, so publishing to their slug made any account their owner and replaced them.
+  A migration gives them public rows in the operator's account, and publishing to any stored page
+  without an owner record is refused, so no rowless content can be claimed again.
 - fix(taste): **the tag-sequence git deadline can be widened for tests** with `AGENTKIT_TASTE_GIT_TIMEOUT_MS`; the hook never sets it, so the 3 s cap in use is unchanged. Stub-git tests no longer race the cap on a loaded runner.
 - feat(pages): **AgentKit Pages signs in with AgentID.** `account.agentkit.sbs` moves from the
   retiring `auth.assay.rs` to `auth.agentid.rs`. Existing accounts keep their pages, share links,
