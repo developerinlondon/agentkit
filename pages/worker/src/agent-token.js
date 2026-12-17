@@ -1,5 +1,5 @@
 const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-const AGENT_SUB = /^did:web:agentid\.rs:(usr_[A-Za-z0-9_-]+):([a-z0-9-]{1,64})$/;
+const AGENT_SUB = /^did:web:agentid\.rs:(usr_[A-Za-z0-9_-]+):([a-hjkmnp-z2-9]{12})$/;
 const USER_ID = /^usr_[A-Za-z0-9_-]+$/;
 const MAX_LIFETIME_SECONDS = 960;
 const MAX_IAT_SKEW_SECONDS = 60;
@@ -64,7 +64,8 @@ async function jwksEntry(env, now, wantKid) {
   const fresh = cached && now - cached.fetchedAt < JWKS_FRESH_SECONDS;
   const knowsKid = cached?.keys.some((key) => key.kid === wantKid);
   const mayRefetch = !cached || now - cached.attemptedAt >= JWKS_REFETCH_GAP_SECONDS;
-  if (cached && ((fresh && knowsKid) || !mayRefetch)) return cached;
+  const usable = cached && now - cached.fetchedAt < JWKS_STALE_SECONDS;
+  if (cached && ((fresh && knowsKid) || !mayRefetch)) return usable ? cached : null;
   if (cached) cached.attemptedAt = now;
   try {
     const entry = { keys: await sharedJwksFetch(env), fetchedAt: now, attemptedAt: now };
@@ -84,9 +85,10 @@ export function resetJwksCache() {
   inflightJwks.clear();
 }
 
-async function signatureValid(jwk, signingInput, signature) {
+async function signatureValid(jwk, signingInput, signaturePart) {
   if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string") return false;
   try {
+    const signature = base64urlBytes(signaturePart);
     const key = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, { name: "Ed25519" }, false, ["verify"]);
     return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, new TextEncoder().encode(signingInput));
   } catch {
@@ -135,7 +137,7 @@ export async function verifyAgentToken(env, token, now = Math.floor(Date.now() /
   if (!entry) return refuse("jwks unavailable");
   const jwk = entry.keys.find((key) => key.kid === header.kid);
   if (!jwk) return refuse("unknown kid");
-  if (!(await signatureValid(jwk, `${headerPart}.${payloadPart}`, base64urlBytes(signaturePart)))) {
+  if (!(await signatureValid(jwk, `${headerPart}.${payloadPart}`, signaturePart))) {
     return refuse("signature");
   }
   const problem = claimsProblem(env, claims, now);

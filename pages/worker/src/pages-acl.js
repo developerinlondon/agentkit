@@ -32,10 +32,13 @@ export async function claimPage(env, slug, userId, title, agent = null) {
     const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ?").bind(userId).first();
     return owned.n < limit ? "agent-quota" : "quota";
   }
-  await env.DB.prepare(
-    "UPDATE pages SET title = ?, updated_at = ? WHERE slug = ?",
-  ).bind(title || null, now, slug).run();
-  return "claimed";
+  // Ownership is re-checked in the write itself, so a row that changed hands
+  // after the read above is never updated.
+  const updated = await env.DB.prepare(
+    `UPDATE pages SET title = ?, updated_at = ?
+      WHERE slug = ? AND owner_id = ? AND (? IS NULL OR publisher_did = ?)`,
+  ).bind(title || null, now, slug, userId, agent?.did ?? null, agent?.did ?? null).run();
+  return updated.meta.changes === 1 ? "claimed" : "forbidden";
 }
 export async function deletePageRecord(env, slug, userId) {
   const existing = await pageRecord(env, slug);

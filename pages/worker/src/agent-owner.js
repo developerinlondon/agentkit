@@ -50,12 +50,16 @@ export async function handlePublisherTransfer(request, env, slug) {
   return done(request, { ok: true, slug, publisher_did: did });
 }
 
+// Only DIDs transferTargetAllowed would accept: a DID left over from another
+// tenant (after a relink) is neither listed nor offered.
 export async function knownAgentDids(env, userId) {
-  return (await env.DB.prepare(
+  const seen = (await env.DB.prepare(
     `SELECT publisher_did AS did FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL
      UNION
      SELECT actor AS did FROM page_audit WHERE account_id = ? AND outcome = 'ok'`,
   ).bind(userId, userId).all()).results.map((row) => row.did);
+  const allowed = await Promise.all(seen.map((did) => transferTargetAllowed(env, userId, did)));
+  return seen.filter((_did, index) => allowed[index]);
 }
 
 export function publisherRow(page, dids) {

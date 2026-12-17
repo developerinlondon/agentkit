@@ -17,6 +17,8 @@ pin the diagrams module.
   published, sharing only once the owner allows it, a per-agent page quota, per-agent and
   per-account write limits, and an audit trail kept 90 days. The owner can hand a page to another
   of their agents from the dashboard. Off until the Pages service DID is configured.
+  `publish.ts` no longer follows redirects on its page writes, deletes and share changes, for
+  device tokens too: a redirect would carry the token to another host, so it fails instead.
 - fix(taste): **the tag-sequence git deadline can be widened for tests** with `AGENTKIT_TASTE_GIT_TIMEOUT_MS`; the hook never sets it, so the 3 s cap in use is unchanged. Stub-git tests no longer race the cap on a loaded runner.
 - feat(pages): **AgentKit Pages signs in with AgentID.** `account.agentkit.sbs` moves from the
   retiring `auth.assay.rs` to `auth.agentid.rs`. Existing accounts keep their pages, share links,

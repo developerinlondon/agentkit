@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
+import { agentClaim } from '../../../pages/worker/src/agent-authority.js';
 import { resetJwksCache, verifyAgentToken } from '../../../pages/worker/src/agent-token.js';
-import { ACCOUNT_URL, accountEnv, accountPost, openDatabases, publish } from '../account-harness.ts';
+import { ACCOUNT_URL, accountEnv, accountPost, openDatabases, publish, signedIn } from '../account-harness.ts';
 
 const ISSUER = 'https://auth.agentid.rs/auth';
 const PAGES_DID = 'did:web:agentid.rs:usr_pagessvc:pages';
@@ -53,11 +54,11 @@ async function setup() {
 const rows = (s: Awaited<ReturnType<typeof setup>>, sql: string, ...args: (string | number)[]) =>
   s.database.sqlite.query(sql).all(...args) as Record<string, unknown>[];
 
-function shareRequest(token: string, slug: string) {
+function shareRequest(token: string, slug: string, enabled = true) {
   return new Request(`${ACCOUNT_URL}/api/pages/${slug}/share`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ enabled: true }),
+    body: JSON.stringify({ enabled }),
   });
 }
 
@@ -99,6 +100,10 @@ describe('agent token verification (401 is one generic answer)', () => {
     ['act_for in DID form', () => mint({ act_for: `did:web:agentid.rs:${OWNER}`, tenant_owner: `did:web:agentid.rs:${OWNER}` })],
     ['an OIDC token for the same human from the same JWKS', () => mint({ sub: OWNER, aud: 'agentkit-pages', instance_id: undefined, agent_key: undefined })],
     ['signature from a key not in the JWKS', async () => mint({}, {}, { ...(await keypair('k1')) })],
+    ['a one-character signature', async () => (await mint()).replace(/\.[^.]+$/, '.A')],
+    ['agent slug outside the engine alphabet', () => mint({ sub: `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3l` })],
+    ['agent slug of the wrong length', () => mint({ sub: `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3` })],
+    ['agent slug in upper case', () => mint({ sub: `did:web:agentid.rs:${OWNER}:K7MQ2XW9AB3C` })],
   ];
   for (const [name, token] of refused) {
     test(`${name} -> 401, nothing written`, async () => {
@@ -133,7 +138,7 @@ describe('whose account the agent publishes into (403 with a reason)', () => {
   test('an owner who never signed in to Pages gets no account created', async () => {
     const s = await setup();
     const usersBefore = rows(s, 'SELECT COUNT(*) AS n FROM users');
-    const token = await mint({ sub: 'did:web:agentid.rs:usr_newcomer:abc', act_for: 'usr_newcomer', tenant_owner: 'usr_newcomer' });
+    const token = await mint({ sub: 'did:web:agentid.rs:usr_newcomer:h4n8w2q7r9tx', act_for: 'usr_newcomer', tenant_owner: 'usr_newcomer' });
     const response = await worker.fetch(publish(token, '<h1>x</h1>', 'agent-page'), s.env);
     expect(response.status).toBe(403);
     expect(await response.text()).toContain('has not signed in');
@@ -193,6 +198,17 @@ describe('an agent acts only on pages it published', () => {
     expect(await off.text()).toContain('not allowed agents to share');
     s.database.sqlite.run("UPDATE users SET agents_may_share = 1 WHERE id = 'user-a'");
     expect((await worker.fetch(shareRequest(await mint(), 'agent-page'), s.env)).status).toBe(200);
+  });
+
+  test('with the switch off an agent cannot turn a share link off either', async () => {
+    const s = await setup();
+    await worker.fetch(publish(await mint(), '<h1>a</h1>', 'agent-page'), s.env);
+    s.database.sqlite.run("UPDATE users SET agents_may_share = 1 WHERE id = 'user-a'");
+    expect((await worker.fetch(shareRequest(await mint(), 'agent-page'), s.env)).status).toBe(200);
+    s.database.sqlite.run("UPDATE users SET agents_may_share = 0 WHERE id = 'user-a'");
+    const unshare = await worker.fetch(shareRequest(await mint(), 'agent-page', false), s.env);
+    expect(unshare.status).toBe(403);
+    expect(rows(s, "SELECT share_enabled AS shared FROM pages WHERE slug = 'agent-page'")).toEqual([{ shared: 1 }]);
   });
 });
 
@@ -275,6 +291,47 @@ describe('owner controls', () => {
     expect(viaSession.status).toBe(200);
     expect(rows(s, "SELECT agents_may_share, agent_page_quota FROM users WHERE id = 'user-a'"))
       .toEqual([{ agents_may_share: 1, agent_page_quota: 10 }]);
+  });
+});
+
+describe('review fixes', () => {
+  test('a row that appears after the handler read is never updated by the agent', async () => {
+    const s = await setup();
+    s.database.sqlite.run(
+      "INSERT INTO pages (slug, owner_id, title, visibility, created_at, updated_at) VALUES ('raced', 'user-a', 'owner title', 'private', 1, 1)",
+    );
+    const principal = { did: AGENT, user: { id: 'user-a', agent_page_quota: 200 } };
+    const claim = await agentClaim(s.env, principal, 'raced', 'agent title', null);
+    expect(claim instanceof Response && claim.status).toBe(403);
+    expect(rows(s, "SELECT title, publisher_did, updated_at FROM pages WHERE slug = 'raced'"))
+      .toEqual([{ title: 'owner title', publisher_did: null, updated_at: 1 }]);
+    expect(rows(s, `SELECT outcome FROM page_audit WHERE actor = '${AGENT}'`)).toEqual([{ outcome: 'refused:publisher' }]);
+  });
+
+  test('past the 24 h cap an issuer outage refuses every request, not one a minute', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const env = {
+      OIDC_ISSUER: ISSUER,
+      PAGES_SERVICE_DID: PAGES_DID,
+      JWKS_FETCH: async () => (jwksDown ? new Response('down', { status: 502 }) : Response.json({ keys: [signer.jwk] })),
+    };
+    expect((await verifyAgentToken(env, await mint(), now)).ok).toBe(true);
+    jwksDown = true;
+    const later = now + 25 * 3600;
+    expect((await verifyAgentToken(env, await mint({ iat: later, exp: later + 900 }), later)).ok).toBe(false);
+    expect((await verifyAgentToken(env, await mint({ iat: later, exp: later + 900 }), later + 10)).ok).toBe(false);
+  });
+
+  test('the dashboard offers only agents of the owner\'s own tenant', async () => {
+    const s = await setup();
+    await worker.fetch(publish('device-a', '<h1>o</h1>', 'owner-page'), s.env);
+    await worker.fetch(publish(await mint(), '<h1>a</h1>', 'agent-page'), s.env);
+    s.database.sqlite.run(
+      `INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome) VALUES (1, 'user-a', 'x', '${FOREIGN}', 'agentid', 'publish', 'ok')`,
+    );
+    const html = await (await worker.fetch(signedIn(`${ACCOUNT_URL}/dashboard`), s.env)).text();
+    expect(html).toContain(AGENT);
+    expect(html).not.toContain(FOREIGN);
   });
 });
 

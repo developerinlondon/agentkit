@@ -263,7 +263,8 @@ slide with nothing but a kicker and an `h2` above them.
   A named agent that cannot take this path (overridden endpoint, Pages not yet an AgentID
   service) publishes with the device token and says why; a failed key exchange stops the run. `--whoami` prints which identity a run would use.
   An agent touches only pages it published, and `--share` needs the owner to allow agent sharing
-  on the dashboard.
+  on the dashboard. That switch covers `--unshare` too: while it is off, an agent cannot turn a
+  share link off either, and the owner revokes it from the dashboard.
 - Themes are bundled with the skill; if a clone of `gitlab.com/agentkit/agentkit-pages`
   exists at `~/code/agentkit-pages` (override: `AGENTKIT_PAGES_REPO`), the publish
   archives `src/` + `dist/` there only with explicit `--git` — otherwise it

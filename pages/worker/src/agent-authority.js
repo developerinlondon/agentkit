@@ -119,6 +119,11 @@ export async function agentClaim(env, principal, slug, title, existing) {
       did: principal.did, slug, action: "publish", accountId: principal.user.id, reason: "agent-quota",
     }, "agent page quota reached; the owner can raise it in the dashboard");
   }
+  if (claim === "forbidden") {
+    return refuseAgent(env, {
+      did: principal.did, slug, action: "publish", accountId: principal.user.id, reason: "publisher",
+    });
+  }
   if (claim === "claimed") {
     await audit(env, { did: principal.did, slug, action: "publish", accountId: principal.user.id, outcome: "ok" });
   }
