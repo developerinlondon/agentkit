@@ -289,6 +289,9 @@ jobs:
       - name: Check the generated tables against the tree
         run: bun run scripts/sync-docs-facts.ts --check
 
+      - name: Check the docs data file against the tree
+        run: bun run docs/hextra/scripts/facts.ts --check
+
       - name: Run the docs test slice
         run: bun test tests/docs/
 
