@@ -47,7 +47,7 @@ describe('account and content origin isolation', () => {
     );
   });
 
-  test('Assay redirects back to the account origin, never the content origin', async () => {
+  test('AgentID redirects back to the account origin, never the content origin', async () => {
     const setup = await accountEnv();
     const response = await worker.fetch(
       new Request(`${ACCOUNT_URL}/login?return_to=%2Fdashboard`),
@@ -809,7 +809,7 @@ describe('device authorization', () => {
   });
 });
 
-describe('Assay OIDC sessions', () => {
+describe('AgentID OIDC sessions', () => {
   test('starting login removes expired OIDC states', async () => {
     const setup = await accountEnv();
     setup.database.sqlite.run(
@@ -823,9 +823,9 @@ describe('Assay OIDC sessions', () => {
       .get(Math.floor(Date.now() / 1000))).toEqual({ count: 0 });
   });
 
-  test('login fails closed when the confidential OIDC client is incomplete', async () => {
+  test('login fails closed when the OIDC client is not configured', async () => {
     const setup = await accountEnv();
-    setup.env.OIDC_CLIENT_SECRET = '';
+    setup.env.OIDC_CLIENT_ID = '';
 
     const response = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
 
@@ -841,7 +841,7 @@ describe('Assay OIDC sessions', () => {
 
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get('location')!);
-    expect(`${target.origin}${target.pathname}`).toBe('https://auth.assay.rs/auth/authorize');
+    expect(`${target.origin}${target.pathname}`).toBe('https://auth.agentid.rs/auth/authorize');
     expect(target.searchParams.get('response_type')).toBe('code');
     expect(target.searchParams.get('client_id')).toBe('agentkit-pages');
     expect(target.searchParams.get('redirect_uri')).toBe(`${ACCOUNT_URL}/auth/callback`);
@@ -899,8 +899,8 @@ describe('Assay OIDC sessions', () => {
     expect(callback.status).toBe(302);
     expect(callback.headers.get('location')).toBe('/dashboard');
     expect(calls.map((call) => call.url)).toEqual([
-      'https://auth.assay.rs/auth/token',
-      'https://auth.assay.rs/auth/userinfo',
+      'https://auth.agentid.rs/auth/token',
+      'https://auth.agentid.rs/auth/userinfo',
     ]);
     const cookie = callback.headers.get('set-cookie')!;
     expect(cookie).toContain('agentkit_session=');
@@ -912,24 +912,6 @@ describe('Assay OIDC sessions', () => {
       .toEqual({ email: 'new@example.com' });
     expect(setup.database.sqlite.query('SELECT COUNT(*) AS count FROM oauth_states').get())
       .toEqual({ count: 0 });
-  });
-
-  test('callback rejects an unverified Assay email', async () => {
-    const setup = await accountEnv();
-    const login = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
-    const state = new URL(login.headers.get('location')!).searchParams.get('state')!;
-    setup.env.OIDC_FETCH = async (request: RequestInfo | URL) => {
-      if (String(request).endsWith('/token')) return Response.json({ access_token: 'access' });
-      return Response.json({ sub: 'unverified', email: 'no@example.com', email_verified: false });
-    };
-
-    const callback = await worker.fetch(
-      new Request(`${ACCOUNT_URL}/auth/callback?code=code&state=${state}`),
-      setup.env,
-    );
-
-    expect(callback.status).toBe(403);
-    expect(callback.headers.get('set-cookie')).toBeNull();
   });
 
   test('logout revokes the local session and clears its cookie', async () => {

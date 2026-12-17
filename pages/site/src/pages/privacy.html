@@ -20,8 +20,9 @@
 
   <h2>Signing in</h2>
   <p>Publishing a page requires an account. We do not operate our own password database for it —
-    sign-in is handled by our identity service at auth.assay.rs, which can in turn authenticate you
-    through Google.</p>
+    sign-in is handled by AgentID (agentid.rs), which can in turn authenticate you with a passkey or
+    through Google. Accounts created before AgentID were signed in through auth.assay.rs; we keep the
+    identifier it issued so those accounts can be linked to AgentID.</p>
   <p>When you sign in we store an account record holding the identifier the identity service issues
     for you, your email address and your display name. We also store session records, and the
     long-lived device credentials the command line tool uses so that you do not have to sign in on

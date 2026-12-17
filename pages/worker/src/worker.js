@@ -21,7 +21,7 @@ import {
 import { bareShared, setShareLink, shareState, shareUrl } from "./share-links.js";
 import { dashboard } from "./dashboard.js";
 import { approveDevice, devicePage, pollDevice, startDevice } from "./devices.js";
-import { completeLogin, startLogin } from "./oidc.js";
+import { completeLogin, startLegacyLink, startLogin } from "./oidc.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}(\/[a-z0-9][a-z0-9-]{0,63}){0,3}$/;
@@ -604,6 +604,10 @@ async function handleAccountRequest(request, env, path) {
   if (request.method === "GET" && path === "device") return devicePage(request, env);
   if (request.method === "GET" && path === "login") return startLogin(request, env);
   if (request.method === "GET" && path === "auth/callback") return completeLogin(request, env);
+  if (request.method === "POST" && path === "link/legacy") {
+    if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
+    return startLegacyLink(request, env);
+  }
   if (request.method === "GET" && path === "access") return handlePageAccess(request, env);
   if (request.method === "POST" && path === "logout") {
     if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });

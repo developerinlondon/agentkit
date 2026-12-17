@@ -1,4 +1,5 @@
 import { deviceTokensForUser } from "./accounts.js";
+import { legacyLinkAvailable } from "./oidc.js";
 import { invitesForUserPages, pagesForUser } from "./pages-acl.js";
 import { shareState, shareUrl } from "./share-links.js";
 import { escapeHtml, MARK, shell } from "./ui.js";
@@ -102,6 +103,10 @@ function section(title, count, cards, blank) {
     ${cards || `<div class="blank">${blank}</div>`}`;
 }
 
+const LEGACY_LINK = `<h2 class="label">Previous account</h2>
+    <div class="blank"><p>Signed in with Google before AgentID? Pages from that account can move here.</p>
+      <form method="post" action="/link/legacy"><button>Link previous account</button></form></div>`;
+
 export async function dashboard(env, user) {
   const [bare, invites, devices] = await Promise.all([
     pagesForUser(env, user.id),
@@ -114,7 +119,9 @@ export async function dashboard(env, user) {
   const byPage = Map.groupBy(invites, (invite) => invite.page_slug);
   const body = `<header class="top">
       <span class="brand" style="color:var(--accent)">${MARK}<b style="color:var(--text)">agentkit pages</b></span>
-      <span class="who">Signed in as <span class="mono">${escapeHtml(user.email)}</span>
+      <span class="who">Signed in as <span class="mono">${
+    escapeHtml(user.email.endsWith("@unverified.invalid") ? user.display_name : user.email)
+  }</span>
         <form method="post" action="/logout" style="display:inline-flex;margin-left:.6rem">
           <button>Sign out</button></form></span>
     </header>
@@ -135,6 +142,7 @@ export async function dashboard(env, user) {
       `<p>No device can publish to this account.</p>
        <p class="note">Connect one at <code>/device</code>.</p>`,
     )
-  }`;
+  }
+    ${legacyLinkAvailable(env) ? LEGACY_LINK : ""}`;
   return shell("AgentKit Pages", body);
 }

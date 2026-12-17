@@ -11,6 +11,11 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(pages): **AgentKit Pages signs in with AgentID.** `account.agentkit.sbs` moves from the
+  retiring `auth.assay.rs` to `auth.agentid.rs`. Existing accounts keep their pages, share links,
+  invites and device tokens: an AgentID sign-in with the same verified email lands on the same
+  account, and the dashboard's "Link previous account" folds a pre-AgentID account in while the old
+  issuer stays up. A push to main that changes `pages/worker` now deploys it, migrations first.
 - feat(rules): **`ui-baseline` rule** points every harness at the `ui-baseline` taste for app UI work, with a required real-browser click-through before UI is called done. `designer` carries the checklist.
 - feat(hooks): **`dispatch-police` warns when an agent is spawned without a work item and an
   estimate.** No work item, no dispatch (PD015 section 6): an `Agent` or `Task` spawn must name an

@@ -1,12 +1,12 @@
 # AgentKit Pages Worker
 
-The Worker serves three isolated origins from one deployment. Assay is the identity provider;
+The Worker serves three isolated origins from one deployment. AgentID is the identity provider;
 AgentKit-specific ownership and sharing remain in D1. User-authored HTML is confined to the Pages
 origin and never shares an origin or session cookie with the account dashboard.
 
 ```mermaid
 flowchart LR
-  browser[Browser] -- OIDC code + PKCE --> assay[auth.assay.rs]
+  browser[Browser] -- OIDC code + PKCE --> agentid[auth.agentid.rs]
   browser -- host-only session --> account[account.agentkit.sbs]
   account -- page-scoped 10 minute capability --> pages[pages.agentkit.sbs]
   browser -- capability or share link --> pages
@@ -26,13 +26,14 @@ flowchart LR
 | `PAGES`              | R2       | Site and rendered page bodies               |
 | `DB`                 | D1       | Users, sessions, devices, pages, and grants |
 | `SITE_TOKEN`         | Secret   | Marketing and documentation deployment only |
-| `OIDC_CLIENT_SECRET` | Secret   | Confidential Assay client                   |
+| `OIDC_CLIENT_SECRET` | Secret   | Legacy Assay client, for account linking    |
 | `SHARE_LINK_KEY`     | Secret   | HMAC key share tokens are derived from      |
 | `ACCOUNT_MODE`       | Variable | `required` fails closed without D1          |
 | `ACCOUNT_URL`        | Variable | Trusted dashboard and account API origin    |
 | `PAGES_URL`          | Variable | Untrusted rendered-page origin              |
-| `OIDC_ISSUER`        | Variable | Assay issuer                                |
-| `OIDC_CLIENT_ID`     | Variable | Registered Assay client ID                  |
+| `OIDC_ISSUER`        | Variable | AgentID issuer                              |
+| `OIDC_CLIENT_ID`     | Variable | AgentID public PKCE client ID               |
+| `LEGACY_OIDC_ISSUER` | Variable | Assay issuer; unset to end account linking  |
 | `MAX_PAGES_PER_USER` | Variable | New-page quota; defaults to 100             |
 
 `PUBLISH_TOKEN` may remain bound during migration, but account mode ignores it for page writes.
@@ -42,8 +43,19 @@ Private reads redirect through `ACCOUNT_URL/access`, which validates the signed-
 and returns a random capability scoped to one page for ten minutes. The account cookie is host-only;
 it is never sent to `PAGES_URL`. Removing an invite deletes that user's active capabilities.
 
+## Accounts and identities
+
+`users.id` is the key every table references and never changes. `identities` maps each sign-in
+(provider, subject) to an account. An AgentID sign-in resolves in this order: an identity already
+linked to its subject; an account with the same issuer-verified email that no AgentID subject has
+claimed; a new account. An unverified email never links an existing account and is stored as an
+undeliverable `@unverified.invalid` address, so it can never match an email invite. While
+`LEGACY_OIDC_ISSUER` is set, the dashboard offers "Link previous account": a sign-in at the Assay
+issuer moves that account's pages, devices and invites into the signed-in account.
+
 ## Deployment
 
+A push to main that changes `pages/worker` deploys it, as do release tags and manual publishes.
 The publish workflow applies D1 migrations before deploying the Worker. It uses a D1-scoped token
 for migrations and the existing Worker deployment token for the script itself. Never deploy a
 Worker that references a schema migration before the migration has succeeded.
