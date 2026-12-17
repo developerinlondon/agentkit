@@ -251,7 +251,7 @@ write_version_stamp() {
 
 kits_state_header() {
 	echo "# Skill kits chosen at install time; a bare install.sh --global keeps them."
-	echo "# Deleting a line deselects and removes that kit on the next install."
+	echo "# A listed kit that is installed stays until --without <kit> removes it."
 }
 
 inherit_retired_kit_state() {
@@ -441,7 +441,32 @@ select_kits() {
 		if kit_dropped "$kit"; then continue; fi
 		kit_selected "$kit" || SELECTED_KITS="$SELECTED_KITS $kit"
 	done
+	keep_installed_kits
 	return 0
+}
+
+# A kit whose skills are already installed stays selected until --without names
+# it. A missing line in the kits file (a lost or rewritten file, a downgrade, an
+# unattended run with no flags) is not consent to delete a working install.
+# Explicit kits are the opposite: presence is not consent for them.
+keep_installed_kits() {
+	[[ "$GLOBAL" == true ]] || return 0
+	local kit skill
+	for kit in $(declared_kits); do
+		[[ "$kit" == core ]] && continue
+		kit_explicit "$kit" && continue
+		kit_dropped "$kit" && continue
+		kit_selected "$kit" && continue
+		for skill_dir in "$REPO_DIR"/skills/*/; do
+			skill="$(basename "$skill_dir")"
+			[[ "$(skill_kit "$skill")" == "$kit" ]] || continue
+			if [[ -e "$AGENTKIT_HOME/skills/$skill" ]]; then
+				echo "[kits] Keeping installed kit '$kit' (not in $KITS_STATE_FILE); --without $kit removes it." >&2
+				SELECTED_KITS="$SELECTED_KITS $kit"
+				break
+			fi
+		done
+	done
 }
 
 if should_prompt_for_kits; then

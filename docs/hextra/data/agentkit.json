@@ -579,7 +579,7 @@
       "name": "video-production",
       "kit": "core",
       "explicit": false,
-      "description": "Produce short-form video end to end — reference-image hygiene, model selection and cost gating, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL."
+      "description": "Produce short-form video end to end — reference-image hygiene, model selection and cost gating, motion transfer and lipsync, provider traps, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL."
     },
     {
       "name": "wiki-editor",

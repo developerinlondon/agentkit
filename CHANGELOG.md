@@ -18,10 +18,19 @@ pin the diagrams module.
   ASCII-case predicate, and the per-account page cap is 1000. A page with no account record is
   now denied instead of served, except three linked pre-account examples. A push to main that
   changes `pages/worker` now deploys it, migrations first, and CI type-checks the worker.
+- docs(skills): **`video-production` carries provider traps from real jobs.** Motion transfer and lipsync join the approach guide, plus how to get a source clip into a generator and the Higgsfield and aggregator (SpicyAPI) traps: schema-keyed media roles, `rawUrl` results, HEVC output, trained-character bodies, per-model limits and expiring result URLs.
+## v0.9.10 — 2026-12-17
+
+## v0.9.9 — 2026-12-17
+
+- fix(taste): **`git-tag-sequence` reads the tags of the repository the command works in.** It listed the tags of the session's directory, so `git -C <repo> tag` or `cd <repo> && git tag` from another checkout was judged against that checkout's tags and needed the override. It now follows `-C` and `cd` the way the other repository checks do.
+- fix(install): **an installed kit leaves only when `--without <kit>` names it.** A kit missing from `~/.agentkit/kits` (lost file, downgrade, unattended run) used to be uninstalled on the next run, tools included. Installed non-explicit kits now stay selected and are re-recorded; explicit kits still need a recorded selection.
 ## v0.9.8 — 2026-12-17
 
 - fix(install): **installing an older release no longer erases kits it does not know.** The remembered kit set in `~/.agentkit/kits` was rewritten from the kits the installed release declares, so `bootstrap.sh` landing on a tag that predates a kit dropped that kit permanently. Undeclared entries are now carried over unchanged.
 - docs: **rule catalogue** page under Reference, generated from `rules/` like the skill catalogue.
+- fix(taste): **a blocking taste's refusal is no longer lost when Bun drops the first match posted to the matching thread.** On Bun 1.3.4 a message posted the moment a new thread reports it is up is sometimes never delivered (10 of 21,000 starts on a loaded Mac, one in about 2,000; none when the post waits 20ms), and the thread then never answers. The hook waited the whole 5s start cap and allowed the command as `UNCHECKED`, which failed `tests/taste/target-repo.test.ts` in CI after 5009ms. A match nobody has taken up within 250ms is now posted again, and answers carry the match's id so a second answer to an earlier match cannot be read as the next one's. Under the same load, 13 of 24,000 evaluations wrongly allowed a blocked command before (worst 5004ms) and none of 24,000 after (worst 254ms). Tests drop the first match and delay the thread's answers, and fail against the old behaviour.
+
 ## v0.9.7 — 2026-12-17
 
 - fix(ci): **the docs data file is checked against the tree.** CI ran `sync-docs-facts.ts --check` but never `docs/hextra/scripts/facts.ts --check`, which owns `docs/hextra/data/agentkit.json`, so new rules and skills could be missing from the reference tables unnoticed. The check now runs in the docs job, and `rules/` counts as a docs input. Data regenerated.

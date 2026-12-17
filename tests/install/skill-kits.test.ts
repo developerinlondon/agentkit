@@ -104,13 +104,12 @@ describe('skill kit selection', () => {
     }
   }, globalInstallTimeoutMs);
 
-  test('an upgrade removes a product skill that is no longer selected', () => {
+  test('an upgrade keeps a product skill that is already installed', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
 
     try {
-      // Someone who installed before kit selection has this without a recorded
-      // opt-in. Presence is not a selection: leaving it discoverable keeps the
-      // optional workflow active.
+      // Installed before kit selection existed, or its record was lost: the
+      // install on disk is the evidence, and only --without removes it.
       const installed = canonSkill(home, 'product-review');
       mkdirSync(installed, { recursive: true });
       writeFileSync(join(installed, 'SKILL.md'), '# stale\n');
@@ -118,11 +117,8 @@ describe('skill kit selection', () => {
       const result = install(home);
       expect(result.status, result.stderr).toBe(0);
 
-      expect(existsSync(installed)).toBe(false);
-      expect(result.stdout).toContain(
-        "[skills] Removing (kit 'product' not selected): product-review",
-      );
-      expect(existsSync(canonSkill(home, 'product-intelligence'))).toBe(false);
+      expect(result.stderr).toContain("Keeping installed kit 'product'");
+      expect(readFileSync(join(installed, 'SKILL.md'), 'utf-8')).not.toBe('# stale\n');
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
@@ -430,14 +426,14 @@ describe('skill kit selection', () => {
     }
   }, globalInstallTimeoutMs * 2);
 
-  test('dropping kits from the persisted file removes their managed artifacts', () => {
+  test('--without removes a kit and its managed artifacts', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
 
     try {
       expect(install(home, ['--with', 'product', '--with', 'brain']).status).toBe(0);
       writeFileSync(join(home, '.agentkit', 'kits'), '');
 
-      const upgrade = install(home);
+      const upgrade = install(home, ['--without', 'product', '--without', 'brain']);
       expect(upgrade.status, upgrade.stderr).toBe(0);
       expect(upgrade.stdout).toContain('Skill kits:    core\n');
       expect(existsSync(canonSkill(home, 'product-review'))).toBe(false);
@@ -525,6 +521,67 @@ describe('skill kit selection', () => {
     }
   }, globalInstallTimeoutMs);
 
+  test('an installed kit missing from the kits file stays until --without names it', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
+
+    try {
+      const first = install(home, ['--with', 'product']);
+      expect(first.status, first.stderr).toBe(0);
+      writeFileSync(join(home, '.agentkit', 'kits'), '');
+
+      const again = install(home);
+      expect(again.status, again.stderr).toBe(0);
+      expect(again.stderr).toContain("Keeping installed kit 'product'");
+      expect(existsSync(join(canonSkill(home, 'product-review'), 'SKILL.md'))).toBe(true);
+      expect(readFileSync(join(home, '.agentkit', 'kits'), 'utf-8')).toMatch(/^product$/m);
+
+      const removed = install(home, ['--without', 'product']);
+      expect(removed.status, removed.stderr).toBe(0);
+      expect(existsSync(canonSkill(home, 'product-review'))).toBe(false);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('routing and neutron survive a kits file that lost their lines', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
+
+    try {
+      const first = install(home, ['--with', 'routing', '--with', 'neutron']);
+      expect(first.status, first.stderr).toBe(0);
+      expect(existsSync(join(home, '.agentkit', 'tools', 'cheap-worker'))).toBe(true);
+      writeFileSync(join(home, '.agentkit', 'kits'), '# marketing only\nmarketing\n');
+
+      const again = install(home);
+      expect(again.status, again.stderr).toBe(0);
+      expect(again.stdout).not.toContain('Removing (routing kit not selected)');
+      expect(existsSync(join(home, '.agentkit', 'tools', 'cheap-worker'))).toBe(true);
+      expect(existsSync(join(canonSkill(home, 'model-routing'), 'SKILL.md'))).toBe(true);
+      expect(existsSync(join(canonSkill(home, 'neutron-work-lifecycle'), 'SKILL.md'))).toBe(true);
+      const remembered = readFileSync(join(home, '.agentkit', 'kits'), 'utf-8');
+      expect(remembered).toMatch(/^routing$/m);
+      expect(remembered).toMatch(/^neutron$/m);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('an installed explicit kit missing from the kits file is still removed', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
+
+    try {
+      const first = install(home, ['--with', 'adversarial-review']);
+      expect(first.status, first.stderr).toBe(0);
+      writeFileSync(join(home, '.agentkit', 'kits'), '');
+
+      const again = install(home);
+      expect(again.status, again.stderr).toBe(0);
+      expect(existsSync(canonSkill(home, 'adversarial-review'))).toBe(false);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
   test('--without drops a kit from the selection and the remembered set', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
 
@@ -552,7 +609,7 @@ describe('skill kit selection', () => {
       expect(after.stdout).toContain('Skill kits:    core\n');
       expect(existsSync(canonSkill(home, 'product-review'))).toBe(false);
       expect(readFileSync(join(home, '.agentkit', 'kits'), 'utf-8')).toContain(
-        'removes that kit on the next install',
+        'stays until --without <kit> removes it',
       );
     } finally {
       rmSync(home, { force: true, recursive: true });

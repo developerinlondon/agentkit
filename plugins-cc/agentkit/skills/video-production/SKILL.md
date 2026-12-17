@@ -1,6 +1,6 @@
 ---
 name: video-production
-description: Produce short-form video end to end — reference-image hygiene, model selection and cost gating, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL.
+description: Produce short-form video end to end — reference-image hygiene, model selection and cost gating, motion transfer and lipsync, provider traps, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL.
 ---
 
 # video-production
@@ -50,9 +50,63 @@ Run `python3 scripts/videokit.py --help` for the exact interface. It needs
 | Need >30s in one pass                                            | check for a long-form model first (some do 45s with audio) | Every stitch is a seam.                                                                                                               |
 | Insert or replace one beat                                       | element/image-to-video insert into the original timeline   | Cheapest way to fix a section without re-rendering the rest.                                                                          |
 | Dialogue or new voice needed                                     | model with native audio, or a separate sound pass          | See audio below.                                                                                                                      |
+| Keep the performance and timing, new person or scene             | motion transfer                                            | Keeps the driving clip's motion; builds a new whole frame.                                                                            |
+| Change only the mouth on existing footage                        | lipsync                                                    | Leaves every other pixel and the audio alone.                                                                                         |
 
 Do not use a swap to fix a body: it cannot. Do not use a recreate to preserve a
 specific performance: it will not.
+
+Regenerating from a still invents the motion; it never matches a reference clip.
+Motion transfer: Higgsfield Genjutsu, Wan 2.2 Animate, Viggle. Lipsync:
+LatentSync, Wav2Lip, sync.so. Transcribe the source audio first and check that
+the on-screen text matches what is said.
+
+## Getting a source clip into a generator
+
+- TikTok's CDN answers server-side fetches with 403, and a TikTok page URL is
+  HTML, not media.
+- Some upload tools return no usable presigned URL. What works everywhere for a
+  source clip: publish it on a static site you control and give the provider's
+  import tool that URL, after a range request (`curl -r 0-100000`) returns 206.
+
+## Provider traps
+
+Higgsfield:
+
+- Media roles are schema keys (motion control takes `image_references` and
+  `video_references`). A wrong role times out instead of erroring; read the
+  model's real roles with `models_explore` (`action: get`, `model_id`).
+- Motion transfer inherits duration and geometry from the driving clip and
+  renders silent. Expect 10-20 minutes for 7 s at 1080p.
+- Result URLs cannot be built from the job id. Use `rawUrl` from the job status
+  verbatim and check the downloaded size before running ffmpeg.
+- Output is HEVC. Deliver H.264 High + AAC with `-movflags +faststart`, re-mux
+  laid-on audio (`-map 0:v -map 1:a`) and confirm codec and duration.
+- A trained character (Soul) reproduces the body in its reference image and
+  outranks the prompt. A head-and-shoulders reference carries no body: train
+  from full-figure images. A new look means training a new one.
+- Long clips: keep `image_references` identical across segments and re-roll one
+  bad segment, not the whole clip. Never cut a beat out of the driving clip;
+  swap in an equal-length beat so audio and duration stay intact.
+
+Aggregators (SpicyAPI and similar):
+
+- Closed models keep their vendor's content policy whoever hosts them; read the
+  model's policy tier, not the host's.
+- Signed result URLs expire in about an hour. Download at once.
+- Catalogue "from" prices are the cheapest tier. Quote the exact input; the
+  quote's maximum charge is the ceiling.
+- Per-model limits surface as 400s (fixed 5 or 8 s durations, no audio,
+  required resolutions). Read the model's schema before the first call.
+- A LoRA loads only into the architecture it was trained on, so training a
+  character fixes the model family.
+
+Every model:
+
+- A silent track still shows up as an audio stream. Check levels
+  (`ffmpeg -af volumedetect`); a mean around -64 dB is silence.
+- Say "absolutely static camera" even for locked-off shots. Hands often warp:
+  check them in the contact sheet and re-roll the segment rather than the clip.
 
 ## Assembly
 
