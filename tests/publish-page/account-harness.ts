@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import worker from '../../pages/worker/src/worker.js';
 
@@ -19,9 +19,9 @@ export function d1() {
     sqlite,
     binding: {
       prepare(sql: string) {
-        let values: unknown[] = [];
+        let values: SQLQueryBindings[] = [];
         const statement = {
-          bind(...next: unknown[]) {
+          bind(...next: SQLQueryBindings[]) {
             values = next;
             return statement;
           },
@@ -32,11 +32,18 @@ export function d1() {
             return { results: sqlite.query(sql).all(...values) };
           },
           async run() {
+            return statement.runNow();
+          },
+          runNow() {
             const result = sqlite.query(sql).run(...values);
             return { success: true, meta: { changes: result.changes } };
           },
         };
         return statement;
+      },
+      // D1 runs a batch as one transaction: any failure rolls every statement back.
+      async batch(statements: { runNow(): unknown }[]) {
+        return sqlite.transaction(() => statements.map((statement) => statement.runNow()))();
       },
     },
   };
@@ -109,6 +116,10 @@ export async function accountEnv() {
     'INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
     [await digest('session-b'), 'user-b', now + 3600, now],
   );
+  database.sqlite.run(
+    `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
+     SELECT 'assay', id, id, email, 1, created_at FROM users`,
+  );
   // Loosely typed on purpose: tests override optional Worker vars (rate
   // limits, quotas, OIDC fetch stubs) that the base literal never carries.
   const env: Record<string, unknown> = {
@@ -119,9 +130,8 @@ export async function accountEnv() {
       ACCOUNT_MODE: 'required',
       ACCOUNT_URL,
       PAGES_URL,
-      OIDC_ISSUER: 'https://auth.assay.rs/auth',
+      OIDC_ISSUER: 'https://auth.agentid.rs/auth',
       OIDC_CLIENT_ID: 'agentkit-pages',
-      OIDC_CLIENT_SECRET: 'oidc-secret',
       SESSION_SECRET: 'session-secret',
       SHARE_LINK_KEY: 'test-share-key',
   };

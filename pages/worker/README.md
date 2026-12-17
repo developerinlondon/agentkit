@@ -1,12 +1,12 @@
 # AgentKit Pages Worker
 
-The Worker serves three isolated origins from one deployment. Assay is the identity provider;
+The Worker serves three isolated origins from one deployment. AgentID is the identity provider;
 AgentKit-specific ownership and sharing remain in D1. User-authored HTML is confined to the Pages
 origin and never shares an origin or session cookie with the account dashboard.
 
 ```mermaid
 flowchart LR
-  browser[Browser] -- OIDC code + PKCE --> assay[auth.assay.rs]
+  browser[Browser] -- OIDC code + PKCE --> agentid[auth.agentid.rs]
   browser -- host-only session --> account[account.agentkit.sbs]
   account -- page-scoped 10 minute capability --> pages[pages.agentkit.sbs]
   browser -- capability or share link --> pages
@@ -26,14 +26,13 @@ flowchart LR
 | `PAGES`              | R2       | Site and rendered page bodies               |
 | `DB`                 | D1       | Users, sessions, devices, pages, and grants |
 | `SITE_TOKEN`         | Secret   | Marketing and documentation deployment only |
-| `OIDC_CLIENT_SECRET` | Secret   | Confidential Assay client                   |
 | `SHARE_LINK_KEY`     | Secret   | HMAC key share tokens are derived from      |
 | `ACCOUNT_MODE`       | Variable | `required` fails closed without D1          |
 | `ACCOUNT_URL`        | Variable | Trusted dashboard and account API origin    |
 | `PAGES_URL`          | Variable | Untrusted rendered-page origin              |
-| `OIDC_ISSUER`        | Variable | Assay issuer                                |
-| `OIDC_CLIENT_ID`     | Variable | Registered Assay client ID                  |
-| `MAX_PAGES_PER_USER` | Variable | New-page quota; defaults to 100             |
+| `OIDC_ISSUER`        | Variable | AgentID issuer                              |
+| `OIDC_CLIENT_ID`     | Variable | AgentID public PKCE client ID               |
+| `MAX_PAGES_PER_USER` | Variable | New-page quota; 1000 here, 100 when unset   |
 
 `PUBLISH_TOKEN` may remain bound during migration, but account mode ignores it for page writes.
 `SITE_TOKEN` remains independent and cannot address the page keyspace.
@@ -42,9 +41,32 @@ Private reads redirect through `ACCOUNT_URL/access`, which validates the signed-
 and returns a random capability scoped to one page for ten minutes. The account cookie is host-only;
 it is never sent to `PAGES_URL`. Removing an invite deletes that user's active capabilities.
 
+## Accounts and identities
+
+`users.id` is the key every table references and is never rewritten. `identities` maps each sign-in
+(provider, subject) to an account; migration `0007` links every pre-AgentID account to its Assay
+subject. An AgentID sign-in must carry an issuer-verified email and resolves in this order: an
+identity already linked to its subject; the account holding that email, if no AgentID subject has
+claimed it; a new account keyed by the subject. A linked sign-in never rewrites the stored email.
+Accounts that cannot be matched are merged by an operator, never by the sign-in itself.
+
+A page with no `pages` row is denied. The only rowless read path is the `PRE_ACCOUNT_PUBLIC`
+allowlist in `src/pages-acl.js` (three examples linked from the public Pages index); every other
+page published before accounts existed has been given a private row in its owner's account.
+
+The sign-in state is bound to the starting browser by a `__Host-agentkit_oauth` cookie, and the
+callback checks RFC 9207 `iss` when the issuer sends it.
+
 ## Deployment
 
-The publish workflow applies D1 migrations before deploying the Worker. It uses a D1-scoped token
+A push to main that changes `pages/worker` deploys it, as do release tags and manual publishes.
+The publish workflow records a D1 Time Travel bookmark, then applies D1 migrations, then deploys
+the Worker. Because the old Worker briefly runs against the new schema, migrations must be
+additive (expand, then contract in a later release): no `DROP`, no table rebuild. Never rebuild
+`users`: every child table cascades from it, and a page row lost that way reads as public.
+Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`.
+
+The publish workflow uses a D1-scoped token
 for migrations and the existing Worker deployment token for the script itself. Never deploy a
 Worker that references a schema migration before the migration has succeeded.
 

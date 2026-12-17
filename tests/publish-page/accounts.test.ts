@@ -47,7 +47,7 @@ describe('account and content origin isolation', () => {
     );
   });
 
-  test('Assay redirects back to the account origin, never the content origin', async () => {
+  test('AgentID redirects back to the account origin, never the content origin', async () => {
     const setup = await accountEnv();
     const response = await worker.fetch(
       new Request(`${ACCOUNT_URL}/login?return_to=%2Fdashboard`),
@@ -809,7 +809,7 @@ describe('device authorization', () => {
   });
 });
 
-describe('Assay OIDC sessions', () => {
+describe('AgentID OIDC sessions', () => {
   test('starting login removes expired OIDC states', async () => {
     const setup = await accountEnv();
     setup.database.sqlite.run(
@@ -823,9 +823,9 @@ describe('Assay OIDC sessions', () => {
       .get(Math.floor(Date.now() / 1000))).toEqual({ count: 0 });
   });
 
-  test('login fails closed when the confidential OIDC client is incomplete', async () => {
+  test('login fails closed when the OIDC client is not configured', async () => {
     const setup = await accountEnv();
-    setup.env.OIDC_CLIENT_SECRET = '';
+    setup.env.OIDC_CLIENT_ID = '';
 
     const response = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
 
@@ -841,7 +841,7 @@ describe('Assay OIDC sessions', () => {
 
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get('location')!);
-    expect(`${target.origin}${target.pathname}`).toBe('https://auth.assay.rs/auth/authorize');
+    expect(`${target.origin}${target.pathname}`).toBe('https://auth.agentid.rs/auth/authorize');
     expect(target.searchParams.get('response_type')).toBe('code');
     expect(target.searchParams.get('client_id')).toBe('agentkit-pages');
     expect(target.searchParams.get('redirect_uri')).toBe(`${ACCOUNT_URL}/auth/callback`);
@@ -892,15 +892,17 @@ describe('Assay OIDC sessions', () => {
     };
 
     const callback = await worker.fetch(
-      new Request(`${ACCOUNT_URL}/auth/callback?code=oidc-code&state=${state}`),
+      new Request(`${ACCOUNT_URL}/auth/callback?code=oidc-code&state=${state}`, {
+        headers: { cookie: `__Host-agentkit_oauth=${state}` },
+      }),
       setup.env,
     );
 
     expect(callback.status).toBe(302);
     expect(callback.headers.get('location')).toBe('/dashboard');
     expect(calls.map((call) => call.url)).toEqual([
-      'https://auth.assay.rs/auth/token',
-      'https://auth.assay.rs/auth/userinfo',
+      'https://auth.agentid.rs/auth/token',
+      'https://auth.agentid.rs/auth/userinfo',
     ]);
     const cookie = callback.headers.get('set-cookie')!;
     expect(cookie).toContain('agentkit_session=');
@@ -914,7 +916,7 @@ describe('Assay OIDC sessions', () => {
       .toEqual({ count: 0 });
   });
 
-  test('callback rejects an unverified Assay email', async () => {
+  test('callback rejects an unverified AgentID email', async () => {
     const setup = await accountEnv();
     const login = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
     const state = new URL(login.headers.get('location')!).searchParams.get('state')!;
@@ -924,12 +926,14 @@ describe('Assay OIDC sessions', () => {
     };
 
     const callback = await worker.fetch(
-      new Request(`${ACCOUNT_URL}/auth/callback?code=code&state=${state}`),
+      new Request(`${ACCOUNT_URL}/auth/callback?code=code&state=${state}`, {
+        headers: { cookie: `__Host-agentkit_oauth=${state}` },
+      }),
       setup.env,
     );
 
     expect(callback.status).toBe(403);
-    expect(callback.headers.get('set-cookie')).toBeNull();
+    expect(callback.headers.get('set-cookie')).not.toContain('agentkit_session=');
   });
 
   test('logout revokes the local session and clears its cookie', async () => {
@@ -1019,7 +1023,7 @@ describe('owner share shell and menu', () => {
     expect(response.headers.get('content-security-policy')).not.toContain('connect-src');
   });
 
-  test('share-link readers and legacy pages are served byte-identical plain content', async () => {
+  test('share-link readers and allowlisted pre-account pages are served byte-identical plain content', async () => {
     const setup = await accountEnv();
     expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
     const share = await worker.fetch(
@@ -1032,8 +1036,8 @@ describe('owner share shell and menu', () => {
     );
     const { url } = await share.json() as { url: string };
     expect(await (await worker.fetch(new Request(url), setup.env)).text()).toBe('<h1>private</h1>');
-    setup.pages.writes.set('pages/legacy-page/index.html', { body: '<h1>legacy</h1>' });
-    expect(await (await worker.fetch(new Request(`${PAGES_URL}/legacy-page`), setup.env)).text()).toBe('<h1>legacy</h1>');
+    setup.pages.writes.set('pages/skill-test/index.html', { body: '<h1>legacy</h1>' });
+    expect(await (await worker.fetch(new Request(`${PAGES_URL}/skill-test`), setup.env)).text()).toBe('<h1>legacy</h1>');
   });
 
   test('the dashboard card carries the anchor the menu links to', async () => {

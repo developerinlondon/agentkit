@@ -38,8 +38,15 @@ export async function deletePageRecord(env, slug, userId) {
 // `owner` is true only for a capability minted to the owner's own account —
 // share-link bearers and legacy public reads stay indistinguishable from any
 // other visitor, so nothing owner-only can leak onto their copy of the page.
-export async function pageReadGrant(request, env, page) {
-  if (!page || page.visibility === "public") return { allowed: true, owner: false };
+// Pages published before accounts existed have no row. A missing row denies,
+// so a deleted row, a bug or a partial migration can never expose content;
+// only these examples, linked from the public Pages index, stay open.
+const PRE_ACCOUNT_PUBLIC = new Set(["skill-test", "skill-test/deck", "design/agentkit-pages"]);
+
+export async function pageReadGrant(request, env, page, slug) {
+  if (!env.DB) return { allowed: true, owner: false };
+  if (!page) return { allowed: PRE_ACCOUNT_PUBLIC.has(slug), owner: false };
+  if (page.visibility === "public") return { allowed: true, owner: false };
   const params = new URL(request.url).searchParams;
   // An access grant carries more privilege than a share token (it can mark the
   // visitor as owner), so when both ride the URL the access grant decides.
@@ -63,12 +70,21 @@ export async function ownerByAccess(env, slug, token) {
   ).bind(await sha256(token), slug, Math.floor(Date.now() / 1000)).first();
 }
 
+// SQLite lower() folds ASCII only; JS toLowerCase() also folds characters such
+// as the Kelvin sign onto "k". Both sides of every invite match use ASCII.
+export function asciiLower(value) {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+// The one invite predicate: grant and revoke both select users through it.
+const INVITED_USER = "lower(users.email) = page_invites.email AND page_invites.page_slug = ?";
+
 async function userCanReadPage(env, user, page) {
   if (!user || !page) return false;
   if (user.id === page.owner_id) return true;
   const invite = await env.DB.prepare(
-    "SELECT 1 AS allowed FROM page_invites WHERE page_slug = ? AND email = ?",
-  ).bind(page.slug, user.email.toLowerCase()).first();
+    `SELECT 1 AS allowed FROM users JOIN page_invites ON ${INVITED_USER} WHERE users.id = ?`,
+  ).bind(page.slug, user.id).first();
   return Boolean(invite);
 }
 async function mintCapability(env, table, slug, userId, now) {
@@ -112,7 +128,7 @@ export async function ownerPage(request, env, slug) {
   return { user, page };
 }
 export async function inviteEmail(env, slug, email) {
-  const normalized = email.trim().toLowerCase();
+  const normalized = asciiLower(email.trim());
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) return false;
   await env.DB.prepare(
     "INSERT INTO page_invites (page_slug, email, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
@@ -120,14 +136,16 @@ export async function inviteEmail(env, slug, email) {
   return true;
 }
 export async function removeInvite(env, slug, email) {
-  const normalized = String(email || "").trim().toLowerCase();
-  await env.DB.prepare("DELETE FROM page_invites WHERE page_slug = ? AND email = ?")
-    .bind(slug, normalized).run();
-  await env.DB.prepare(
-    `DELETE FROM page_access_tokens
-      WHERE page_slug = ?
-        AND user_id IN (SELECT id FROM users WHERE email = ?)`,
-  ).bind(slug, normalized).run();
+  const normalized = asciiLower(String(email || "").trim());
+  await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM page_access_tokens
+        WHERE page_slug = ?
+          AND user_id IN (SELECT users.id FROM users JOIN page_invites ON ${INVITED_USER}
+                           WHERE page_invites.email = ?)`,
+    ).bind(slug, slug, normalized),
+    env.DB.prepare("DELETE FROM page_invites WHERE page_slug = ? AND email = ?").bind(slug, normalized),
+  ]);
 }
 export async function pagesForUser(env, userId) {
   return (await env.DB.prepare(

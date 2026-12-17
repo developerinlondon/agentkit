@@ -324,7 +324,12 @@ async function handleDelete(request, env, slug) {
   }
   const existing = await env.PAGES.head(gate.key);
   if (!existing) return new Response("not found\n", { status: 404 });
+  // Content goes first and must be gone before the row: a page without a row
+  // is denied, but content without a row is still content nobody can manage.
   await env.PAGES.delete(gate.key);
+  if (await env.PAGES.head(gate.key)) {
+    return new Response("content still present; page record kept\n", { status: 500 });
+  }
   if (gate.user) await deletePageRecord(env, slug, gate.user.id);
   return Response.json({ ok: true, deleted: slug });
 }
@@ -669,8 +674,10 @@ async function handlePagesRequest(request, env, path) {
   if (path === "") return servePage(env, "_site/pages-index.html", PAGE_HEADERS);
   if (!SLUG_RE.test(path)) return html(404, NOT_FOUND, PAGE_HEADERS);
   const page = await pageRecord(env, path);
-  const grant = await pageReadGrant(request, env, page);
+  const grant = await pageReadGrant(request, env, page, path);
   const url = new URL(request.url);
+  // No row means nobody can be granted it, so signing in cannot help.
+  if (!grant.allowed && !page) return html(404, NOT_FOUND, PAGE_HEADERS);
   if (!grant.allowed) return redirectToAccess(env, request, null);
   if (url.searchParams.get("embed") === "1") {
     return servePage(env, `pages/${path}/index.html`, EMBED_HEADERS);

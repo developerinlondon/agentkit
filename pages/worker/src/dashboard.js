@@ -74,6 +74,8 @@ function pageCard(env, page, invites) {
         aria-label="Give someone access to ${slug} by email">
       <button class="primary">Give access</button>
     </form>
+    <p class="note">Invited people open the page by signing in with AgentID. Someone without an
+      AgentID account cannot sign up yet; send them the share link instead.</p>
   </article>`;
 }
 
@@ -114,7 +116,9 @@ export async function dashboard(env, user) {
   const byPage = Map.groupBy(invites, (invite) => invite.page_slug);
   const body = `<header class="top">
       <span class="brand" style="color:var(--accent)">${MARK}<b style="color:var(--text)">agentkit pages</b></span>
-      <span class="who">Signed in as <span class="mono">${escapeHtml(user.email)}</span>
+      <span class="who">Signed in as <span class="mono">${
+    escapeHtml(user.email)
+  }</span>
         <form method="post" action="/logout" style="display:inline-flex;margin-left:.6rem">
           <button>Sign out</button></form></span>
     </header>

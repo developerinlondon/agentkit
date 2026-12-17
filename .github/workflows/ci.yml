@@ -24,7 +24,10 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Main deploys the Pages worker, and a cancelled deploy is a merged change that
+  # never ships. Main runs queue instead; when GitHub drops a pending run for a
+  # newer one, the newer commit contains the dropped one, so it ships too.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   pick-runners:
@@ -250,6 +253,28 @@ jobs:
         if: steps.reuse.outputs.tested != 'true'
         run: moon run agentkit:test-full
 
+  pages-typecheck:
+    name: Pages worker types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pinned Moon, Bun and Node toolchains
+        uses: ./.github/actions/install-toolchain
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Install dependencies from the lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Type-check the worker and its tests
+        run: |
+          node node_modules/typescript/bin/tsc -p pages/worker/tsconfig.json
+          node node_modules/typescript/bin/tsc -p tests/publish-page/tsconfig.json
+          node node_modules/typescript/bin/tsc -p tests/docs/tsconfig.json
+
   docs:
     name: Docs site
     runs-on: ubuntu-24.04
@@ -314,18 +339,18 @@ jobs:
 
   worker-publish:
     name: Publish the Pages worker
-    # A publish is a release act or an explicit one, never a side effect of a
-    # merge: installs resolve to the newest tag, so `/docs/` must describe the
-    # release people actually get rather than whatever landed on main last. The
-    # manual trigger is the safety valve — a false statement on a docs site
-    # cannot wait for the next release.
+    # The worker is a live service: every main push deploys main's head
+    # (migrations are a no-op when none are pending), as do releases and manual
+    # publishes of main's head. Deploying whether or not the worker changed means
+    # a superseded run can never leave a merged change undeployed, and a drifted
+    # worker shows up at once instead of when a later deploy fails against it.
     if: >-
       startsWith(github.ref, 'refs/tags/v')
       || (github.event_name == 'workflow_dispatch' && inputs.publish)
-    # Run for releases and explicit publishes rather than only when
-    # pages/worker changes. A drifted worker is invisible until a deploy fails
-    # against it, which is exactly how the docs publish path broke the first
-    # time.
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    concurrency:
+      group: pages-worker-publish
+      cancel-in-progress: false
     needs:
       - full
     runs-on: ubuntu-24.04
@@ -339,16 +364,33 @@ jobs:
           fetch-tags: true
           fetch-depth: 0
 
+      - name: Deploy only main's current head
+        id: current
+        # A tag or manual publish of an older commit, or a queued main run that
+        # main has already moved past, would put an older worker back live.
+        run: |
+          git fetch --quiet origin main
+          head=$(git rev-parse origin/main)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Pages worker not deployed::$GITHUB_SHA is not main's head ($head); the run for main's head deploys it"
+          fi
+
       - name: Install pinned Moon, Bun and Node toolchains
+        if: steps.current.outputs.deploy == 'true'
         uses: ./.github/actions/install-toolchain
         with:
           # Holds publish secrets: never run binaries a cache entry supplied.
           use-cache: "false"
 
       - name: Install worker dependencies from the lockfile
+        if: steps.current.outputs.deploy == 'true'
         run: bun install --frozen-lockfile --cwd pages/worker
 
       - name: Apply Pages D1 migrations
+        if: steps.current.outputs.deploy == 'true'
         working-directory: pages/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_TOKEN }}
@@ -358,9 +400,14 @@ jobs:
             echo 'worker: Cloudflare D1 credentials are not configured' >&2
             exit 1
           fi
+          # The restore point a bad migration rolls back to:
+          #   wrangler d1 time-travel restore agentkit-pages --bookmark=<this>
+          bookmark=$(node node_modules/wrangler/bin/wrangler.js d1 time-travel info agentkit-pages --json | jq -er .bookmark)
+          echo "D1 bookmark before migrations: $bookmark" | tee -a "$GITHUB_STEP_SUMMARY"
           node node_modules/wrangler/bin/wrangler.js d1 migrations apply agentkit-pages --remote
 
       - name: Deploy the worker
+        if: steps.current.outputs.deploy == 'true'
         working-directory: pages/worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -511,6 +558,7 @@ jobs:
       - docs
       - docs-publish
       - full
+      - pages-typecheck
       - release
       - site-publish
       - worker-publish
@@ -529,9 +577,14 @@ jobs:
           GIT_REF: ${{ github.ref }}
           PUBLISH_INPUT: ${{ inputs.publish }}
           FULL_RESULT: ${{ needs.full.result }}
+          TYPECHECK_RESULT: ${{ needs.pages-typecheck.result }}
         run: |
           if [ "$DOCS_RESULT" != 'success' ]; then
             echo "Docs result: $DOCS_RESULT"
+            exit 1
+          fi
+          if [ "$TYPECHECK_RESULT" != 'success' ]; then
+            echo "Pages type-check result: $TYPECHECK_RESULT"
             exit 1
           fi
           PUBLISH_EXPECTED=0
@@ -545,9 +598,17 @@ jobs:
               echo "Publish results: worker=$WORKER_PUBLISH_RESULT docs=$DOCS_PUBLISH_RESULT site=$SITE_PUBLISH_RESULT"
               exit 1
             fi
-          elif [ "$DOCS_PUBLISH_RESULT" != 'skipped' ] || [ "$WORKER_PUBLISH_RESULT" != 'skipped' ] \
-            || [ "$SITE_PUBLISH_RESULT" != 'skipped' ]; then
-            echo "Publish ran without a release tag or an explicit request: worker=$WORKER_PUBLISH_RESULT docs=$DOCS_PUBLISH_RESULT site=$SITE_PUBLISH_RESULT"
+          elif [ "$DOCS_PUBLISH_RESULT" != 'skipped' ] || [ "$SITE_PUBLISH_RESULT" != 'skipped' ]; then
+            echo "Publish ran without a release tag or an explicit request: docs=$DOCS_PUBLISH_RESULT site=$SITE_PUBLISH_RESULT"
+            exit 1
+          elif [ "$EVENT_NAME" = 'push' ] && [ "$GIT_REF" = 'refs/heads/main' ]; then
+            # The worker deploys on every main push.
+            if [ "$WORKER_PUBLISH_RESULT" != 'success' ]; then
+              echo "Worker publish on main: $WORKER_PUBLISH_RESULT"
+              exit 1
+            fi
+          elif [ "$WORKER_PUBLISH_RESULT" != 'skipped' ]; then
+            echo "Worker publish ran outside main, a release or an explicit request: $WORKER_PUBLISH_RESULT"
             exit 1
           fi
           case "$GIT_REF" in

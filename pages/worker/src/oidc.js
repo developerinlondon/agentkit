@@ -1,7 +1,11 @@
-import { randomToken, sha256 } from "./accounts.js";
+import { cookieValue, randomToken, sha256 } from "./accounts.js";
+import { resolveSignIn } from "./identities.js";
 
 const STATE_TTL_SECONDS = 600;
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+// Binds the callback to the browser that started the sign-in, so a callback
+// URL replayed into someone else's browser cannot sign them in as the attacker.
+const STATE_COOKIE = "__Host-agentkit_oauth";
 
 function safeReturnTo(value) {
   return value?.startsWith("/") && !value.startsWith("//") ? value : "/dashboard";
@@ -16,7 +20,15 @@ async function pkceChallenge(verifier) {
 }
 
 function configured(env) {
-  return Boolean(env.DB && env.ACCOUNT_URL && env.OIDC_ISSUER && env.OIDC_CLIENT_ID && env.OIDC_CLIENT_SECRET);
+  return Boolean(env.DB && env.ACCOUNT_URL && env.OIDC_ISSUER && env.OIDC_CLIENT_ID);
+}
+
+function stateCookie(value, maxAge) {
+  return `${STATE_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+}
+
+function refuse(message, status) {
+  return new Response(message, { status, headers: { "set-cookie": stateCookie("", 0) } });
 }
 
 export async function startLogin(request, env) {
@@ -37,24 +49,27 @@ export async function startLogin(request, env) {
   target.searchParams.set("state", state);
   target.searchParams.set("code_challenge", await pkceChallenge(verifier));
   target.searchParams.set("code_challenge_method", "S256");
-  return new Response(null, { status: 302, headers: { location: target.toString() } });
+  return new Response(null, {
+    status: 302,
+    headers: { location: target.toString(), "set-cookie": stateCookie(state, STATE_TTL_SECONDS) },
+  });
 }
 
+// Public PKCE client: AgentID holds no secret for Pages.
 async function exchangeCode(env, code, verifier) {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
     redirect_uri: `${env.ACCOUNT_URL}/auth/callback`,
     code_verifier: verifier,
+    client_id: env.OIDC_CLIENT_ID,
   });
-  const headers = { "content-type": "application/x-www-form-urlencoded" };
-  if (env.OIDC_CLIENT_SECRET) {
-    headers.authorization = `Basic ${btoa(`${env.OIDC_CLIENT_ID}:${env.OIDC_CLIENT_SECRET}`)}`;
-  } else {
-    body.set("client_id", env.OIDC_CLIENT_ID);
-  }
   const oidcFetch = env.OIDC_FETCH || fetch;
-  const response = await oidcFetch(`${env.OIDC_ISSUER}/token`, { method: "POST", headers, body });
+  const response = await oidcFetch(`${env.OIDC_ISSUER}/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body,
+  });
   if (!response.ok) return null;
   const tokens = await response.json();
   if (!tokens.access_token) return null;
@@ -69,30 +84,31 @@ export async function completeLogin(request, env) {
   const url = new URL(request.url);
   const state = url.searchParams.get("state");
   const code = url.searchParams.get("code");
-  if (!state || !code) return new Response("invalid callback\n", { status: 400 });
-  const stateHash = await sha256(state);
+  if (!state || !code) return refuse("invalid callback\n", 400);
+  if (cookieValue(request, STATE_COOKIE) !== state) return refuse("sign-in was started in another browser\n", 400);
+  const iss = url.searchParams.get("iss");
+  if (iss && iss !== env.OIDC_ISSUER) return refuse("issuer mismatch\n", 400);
   const saved = await env.DB.prepare(
     "DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING verifier, return_to",
-  ).bind(stateHash, Math.floor(Date.now() / 1000)).first();
-  if (!saved) return new Response("invalid or expired state\n", { status: 400 });
+  ).bind(await sha256(state), Math.floor(Date.now() / 1000)).first();
+  if (!saved) return refuse("invalid or expired state\n", 400);
   const userinfo = await exchangeCode(env, code, saved.verifier);
   if (!userinfo?.sub || !userinfo.email || userinfo.email_verified !== true) {
-    return new Response("a verified email is required\n", { status: 403 });
+    return refuse("a verified email is required\n", 403);
   }
+  const userId = await resolveSignIn(env, "agentid", userinfo);
+  if (!userId) return refuse("this sign-in cannot be matched to an account; contact support\n", 409);
+
   const now = Math.floor(Date.now() / 1000);
-  await env.DB.prepare(
-    `INSERT INTO users (id, email, display_name, created_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET email = excluded.email, display_name = excluded.display_name`,
-  ).bind(userinfo.sub, String(userinfo.email).toLowerCase(), userinfo.name || userinfo.email, now).run();
   const session = randomToken();
   await env.DB.prepare(
     "INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
-  ).bind(await sha256(session), userinfo.sub, now + SESSION_TTL_SECONDS, now).run();
-  return new Response(null, {
-    status: 302,
-    headers: {
-      location: saved.return_to,
-      "set-cookie": `agentkit_session=${session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`,
-    },
-  });
+  ).bind(await sha256(session), userId, now + SESSION_TTL_SECONDS, now).run();
+  const headers = new Headers({ location: saved.return_to });
+  headers.append(
+    "set-cookie",
+    `agentkit_session=${session}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${SESSION_TTL_SECONDS}`,
+  );
+  headers.append("set-cookie", stateCookie("", 0));
+  return new Response(null, { status: 302, headers });
 }

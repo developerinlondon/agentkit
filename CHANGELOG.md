@@ -11,6 +11,13 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(pages): **AgentKit Pages signs in with AgentID.** `account.agentkit.sbs` moves from the
+  retiring `auth.assay.rs` to `auth.agentid.rs`. Existing accounts keep their pages, share links,
+  invites and device tokens: an AgentID sign-in with the same verified email lands on the same
+  account. Sign-in state is now bound to the starting browser, invite grant and revoke share one
+  ASCII-case predicate, and the per-account page cap is 1000. A page with no account record is
+  now denied instead of served, except three linked pre-account examples. A push to main that
+  changes `pages/worker` now deploys it, migrations first, and CI type-checks the worker.
 - docs(skills): **`video-production` carries provider traps from real jobs.** Motion transfer and lipsync join the approach guide, plus how to get a source clip into a generator and the Higgsfield and aggregator (SpicyAPI) traps: schema-keyed media roles, `rawUrl` results, HEVC output, trained-character bodies, per-model limits and expiring result URLs.
 ## v0.9.10 — 2026-12-17
 
