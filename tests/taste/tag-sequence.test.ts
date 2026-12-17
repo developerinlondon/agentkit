@@ -314,6 +314,25 @@ describe('the check reads the repository the command runs in', () => {
     expect(outcome.verdict).toBe('passes');
   });
 
+  test('git -C names the repository, not the session directory', async () => {
+    const session = repo(['v0.12.1']);
+    const target = repo(['v0.9.7']);
+    const sequence = { policy: 'strict-successor' };
+
+    expect((await evaluate(sequence, `git -C ${target} tag v0.9.8`, session)).verdict).toBe('passes');
+    expect((await evaluate(sequence, `git -C ${target} tag v0.9.9`, session)).verdict).toBe('fires');
+  });
+
+  test('cd into the repository first moves the check there', async () => {
+    const session = repo(['v0.12.1']);
+    const target = repo(['v0.9.7']);
+    const sequence = { policy: 'strict-successor' };
+
+    expect((await evaluate(sequence, `cd ${target} && git tag v0.9.8`, session)).verdict).toBe(
+      'passes',
+    );
+  });
+
   // Not a silent allow. The command runs, and the session is told the guard did
   // not see the state it needed — the same contract the hook itself keeps.
   test('tags that cannot be listed report UNCHECKED and allow', async () => {
