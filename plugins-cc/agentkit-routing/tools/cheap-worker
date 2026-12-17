@@ -330,9 +330,21 @@ launch_worker() {
 		exit "$_rc"
 	fi
 	export CLAUDE_CONFIG_DIR="$WORKER_DIR"
-	local mcp="${CHEAP_WORKER_MCP_CONFIG:-}"
+	local mcp="${CHEAP_WORKER_MCP_CONFIG:-}" srcs=()
 	[[ -n "$mcp" ]] || mcp='{"mcpServers":{}}'
-	exec "$CLAUDE_BIN" --strict-mcp-config --mcp-config "$mcp" "$@"
+	# Project settings outrank the worker's config dir, and run from $HOME the project dir is the
+	# owner's ~/.claude, whose env block points at the owner's own proxy and token. Drop project and
+	# local settings only when they carry auth env, so a repo's guard hooks still load otherwise.
+	if command -v jq >/dev/null 2>&1; then
+		for pair in "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json"; do
+			[[ -f "$pair" ]] || continue
+			if jq -e '(.env // {}) | keys | any(test("^ANTHROPIC_|^CLAUDE_CODE_OAUTH_TOKEN$"))' "$pair" >/dev/null 2>&1; then
+				srcs=(--setting-sources user)
+				break
+			fi
+		done
+	fi
+	exec "$CLAUDE_BIN" "${srcs[@]+"${srcs[@]}"}" --strict-mcp-config --mcp-config "$mcp" "$@"
 }
 
 cmd_claude() {
