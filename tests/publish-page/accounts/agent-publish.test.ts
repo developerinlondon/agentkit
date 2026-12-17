@@ -324,4 +324,27 @@ describe('JWKS cache', () => {
     resetJwksCache();
     expect((await verifyAgentToken(env(), await mint(), now)).ok).toBe(false);
   });
+
+  test('concurrent cold requests share one JWKS fetch', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const tokens = await Promise.all([mint(), mint(), mint(), mint()]);
+    const results = await Promise.all(tokens.map((token) => verifyAgentToken(env(), token, now)));
+    expect(results.every((result) => result.ok)).toBe(true);
+    expect(jwksCalls).toBe(1);
+  });
+
+  test('a hung issuer is abandoned within seconds and the request refused', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const hung = {
+      OIDC_ISSUER: ISSUER,
+      PAGES_SERVICE_DID: PAGES_DID,
+      JWKS_FETCH: (_url: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        }),
+    };
+    const started = Date.now();
+    expect((await verifyAgentToken(hung, await mint(), now)).ok).toBe(false);
+    expect(Date.now() - started).toBeLessThan(4000);
+  }, 8000);
 });

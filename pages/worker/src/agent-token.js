@@ -6,9 +6,11 @@ const MAX_IAT_SKEW_SECONDS = 60;
 const JWKS_FRESH_SECONDS = 600;
 const JWKS_STALE_SECONDS = 24 * 3600;
 const JWKS_REFETCH_GAP_SECONDS = 60;
+const JWKS_FETCH_TIMEOUT_MS = 2000;
 
 const decoder = new TextDecoder();
 const memoryJwks = new Map();
+const inflightJwks = new Map();
 
 export function isJwtShaped(token) {
   return JWT_SHAPE.test(token);
@@ -33,15 +35,29 @@ function jwksUrl(env) {
 }
 
 async function fetchJwks(env) {
-  const response = await (env.JWKS_FETCH || fetch)(jwksUrl(env), { headers: { accept: "application/json" } });
+  const response = await (env.JWKS_FETCH || fetch)(jwksUrl(env), {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(JWKS_FETCH_TIMEOUT_MS),
+  });
   if (!response.ok) throw new Error(`jwks HTTP ${response.status}`);
   const body = await response.json();
   if (!Array.isArray(body?.keys)) throw new Error("jwks has no keys");
   return body.keys;
 }
 
-// Per isolate: a warm set is served stale for 24 h while the issuer is
-// unreachable; a cold isolate refuses rather than trusting nothing-checked.
+// Concurrent requests in one isolate share a single fetch.
+function sharedJwksFetch(env) {
+  const url = jwksUrl(env);
+  let pending = inflightJwks.get(url);
+  if (!pending) {
+    pending = fetchJwks(env).finally(() => inflightJwks.delete(url));
+    inflightJwks.set(url, pending);
+  }
+  return pending;
+}
+
+// Per isolate: while the issuer is unreachable a warm set is served stale for
+// as long as this isolate lives (at most 24 h); a cold isolate refuses.
 async function jwksEntry(env, now, wantKid) {
   const url = jwksUrl(env);
   const cached = memoryJwks.get(url);
@@ -51,7 +67,7 @@ async function jwksEntry(env, now, wantKid) {
   if (cached && ((fresh && knowsKid) || !mayRefetch)) return cached;
   if (cached) cached.attemptedAt = now;
   try {
-    const entry = { keys: await fetchJwks(env), fetchedAt: now, attemptedAt: now };
+    const entry = { keys: await sharedJwksFetch(env), fetchedAt: now, attemptedAt: now };
     memoryJwks.set(url, entry);
     return entry;
   } catch (error) {
@@ -65,6 +81,7 @@ async function jwksEntry(env, now, wantKid) {
 
 export function resetJwksCache() {
   memoryJwks.clear();
+  inflightJwks.clear();
 }
 
 async function signatureValid(jwk, signingInput, signature) {
