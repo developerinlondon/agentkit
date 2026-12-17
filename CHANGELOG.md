@@ -11,6 +11,8 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+## v0.9.8 — 2026-12-17
+
 - fix(install): **installing an older release no longer erases kits it does not know.** The remembered kit set in `~/.agentkit/kits` was rewritten from the kits the installed release declares, so `bootstrap.sh` landing on a tag that predates a kit dropped that kit permanently. Undeclared entries are now carried over unchanged.
 - docs: **rule catalogue** page under Reference, generated from `rules/` like the skill catalogue.
 ## v0.9.7 — 2026-12-17
