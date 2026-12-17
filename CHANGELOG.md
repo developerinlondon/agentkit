@@ -15,8 +15,9 @@ pin the diagrams module.
   retiring `auth.assay.rs` to `auth.agentid.rs`. Existing accounts keep their pages, share links,
   invites and device tokens: an AgentID sign-in with the same verified email lands on the same
   account. Sign-in state is now bound to the starting browser, invite grant and revoke share one
-  ASCII-case predicate, and the per-account page cap is 1000. A push to main that changes
-  `pages/worker` now deploys it, migrations first.
+  ASCII-case predicate, and the per-account page cap is 1000. A page with no account record is
+  now denied instead of served, except three linked pre-account examples. A push to main that
+  changes `pages/worker` now deploys it, migrations first, and CI type-checks the worker.
 ## v0.9.7 — 2026-12-17
 
 - fix(ci): **the docs data file is checked against the tree.** CI ran `sync-docs-facts.ts --check` but never `docs/hextra/scripts/facts.ts --check`, which owns `docs/hextra/data/agentkit.json`, so new rules and skills could be missing from the reference tables unnoticed. The check now runs in the docs job, and `rules/` counts as a docs input. Data regenerated.
