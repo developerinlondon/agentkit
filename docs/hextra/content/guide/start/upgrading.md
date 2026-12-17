@@ -43,7 +43,8 @@ Observed on a second bare `--global` over the same install: exit 0, **29** `Upda
 ## Removing one kit
 
 `--without <kit>` drops a kit from the selection and remembered set, then removes that kit's managed
-artifacts:
+artifacts. It is the only way a kit leaves: an installed kit missing from `~/.agentkit/kits` is kept
+and re-recorded, except the explicit kits, which need a recorded selection.
 
 | Kit                                                     | `install.sh --global --without <kit>`                                    |
 | ------------------------------------------------------- | ------------------------------------------------------------------------ |

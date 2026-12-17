@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(install): **an installed kit leaves only when `--without <kit>` names it.** A kit missing from `~/.agentkit/kits` (lost file, downgrade, unattended run) used to be uninstalled on the next run, tools included. Installed non-explicit kits now stay selected and are re-recorded; explicit kits still need a recorded selection.
 ## v0.9.8 — 2026-12-17
 
 - fix(install): **installing an older release no longer erases kits it does not know.** The remembered kit set in `~/.agentkit/kits` was rewritten from the kits the installed release declares, so `bootstrap.sh` landing on a tag that predates a kit dropped that kit permanently. Undeclared entries are now carried over unchanged.
