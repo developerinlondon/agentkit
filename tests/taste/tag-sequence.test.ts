@@ -6,6 +6,7 @@ import type { KindRequest, MatchOutcome } from '../../skills/taste/scripts/rules
 import { proposedTags } from '../../skills/taste/scripts/rules/tag-command.ts';
 import {
   GIT_TAG_SEQUENCE,
+  GIT_TIMEOUT_ENV,
   judgeTag,
   TAG_POLICIES,
 } from '../../skills/taste/scripts/rules/tag-sequence.ts';
@@ -365,11 +366,28 @@ describe('the check reads the repository the command runs in', () => {
     ['fatal: not a git repository: \'/src/.git\'', '/src/.git'],
   ])('a rev-parse failure saying %p is UNCHECKED, not a silent pass', async (message, phrase) => {
     const outcome = await evaluate({ policy: 'strict-successor' }, 'git tag v0.1.1', scratch(), {
-      env: { PATH: stubGit(message, 128) },
+      env: { PATH: stubGit(message, 128), [GIT_TIMEOUT_ENV]: '60000' },
     });
 
     expect(outcome.verdict).toBe('unchecked');
     expect(outcome.verdict === 'unchecked' && outcome.detail).toContain(phrase);
+  });
+
+  test('a git slower than the default cap is judged when the deadline is widened, and UNCHECKED when not', async () => {
+    const dir = scratch();
+    writeFileSync(join(dir, 'git'), "#!/bin/sh\nsleep 1\nprintf '%s\\n' 'fatal: not a git repository (or any parent up to mount point /)' >&2\nexit 128\n");
+    chmodSync(join(dir, 'git'), 0o755);
+    const sequence = { policy: 'strict-successor' };
+
+    const widened = await evaluate(sequence, 'git tag v0.1.1', scratch(), {
+      env: { PATH: `${dir}:/bin:/usr/bin`, [GIT_TIMEOUT_ENV]: '60000' },
+    });
+    const narrowed = await evaluate(sequence, 'git tag v0.1.1', scratch(), {
+      env: { PATH: `${dir}:/bin:/usr/bin`, [GIT_TIMEOUT_ENV]: '100' },
+    });
+
+    expect(widened.verdict).toBe('passes');
+    expect(narrowed.verdict).toBe('unchecked');
   });
 
   // Both phrasings git uses when discovery simply found nothing. The one it
@@ -380,7 +398,7 @@ describe('the check reads the repository the command runs in', () => {
     ['fatal: not a git repository (or any parent up to mount point /)'],
   ])('git saying %p passes silently', async (message) => {
     const outcome = await evaluate({ policy: 'strict-successor' }, 'git tag v0.1.1', scratch(), {
-      env: { PATH: stubGit(message, 128) },
+      env: { PATH: stubGit(message, 128), [GIT_TIMEOUT_ENV]: '60000' },
     });
 
     expect(outcome.verdict).toBe('passes');
@@ -390,7 +408,7 @@ describe('the check reads the repository the command runs in', () => {
   // an UNCHECKED notice, on every tag command, for the whole session.
   test('git is asked in C, so a translated session still reads as not-a-repository', async () => {
     const outcome = await evaluate({ policy: 'strict-successor' }, 'git tag v0.1.1', scratch(), {
-      env: { PATH: translatedGit(), LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8' },
+      env: { PATH: translatedGit(), LC_ALL: 'de_DE.UTF-8', LANG: 'de_DE.UTF-8', [GIT_TIMEOUT_ENV]: '60000' },
     });
 
     expect(outcome.verdict).toBe('passes');
