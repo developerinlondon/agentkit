@@ -74,6 +74,8 @@ function pageCard(env, page, invites) {
         aria-label="Give someone access to ${slug} by email">
       <button class="primary">Give access</button>
     </form>
+    <p class="note">Invited people open the page by signing in with AgentID. Someone without an
+      AgentID account cannot sign up yet; send them the share link instead.</p>
   </article>`;
 }
 

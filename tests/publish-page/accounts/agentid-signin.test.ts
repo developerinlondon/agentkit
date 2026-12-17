@@ -44,9 +44,6 @@ async function signIn(setup: Setup, userinfo: Userinfo, opts: { cookie?: string 
   return { login, response, userId: row?.user_id };
 }
 
-const userCount = (setup: Setup) =>
-  (setup.database.sqlite.query('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
-
 describe('AgentID sign-in keeps existing accounts', () => {
   test('a verified AgentID email lands on the existing account and its pages', async () => {
     const setup = await accountEnv();
@@ -59,23 +56,70 @@ describe('AgentID sign-in keeps existing accounts', () => {
     expect(first.login.headers.get('set-cookie')).toContain('Path=/; HttpOnly; Secure');
   });
 
-  test('a linked subject keeps its account and never overwrites the stored email', async () => {
+  test('a linked subject follows its new verified email, so the old address stops matching invites', async () => {
     const setup = await accountEnv();
     await signIn(setup, { sub: 'usr_owner', email: 'owner@example.com', email_verified: true });
-    const again = await signIn(setup, { sub: 'usr_owner', email: 'other@example.com', email_verified: true });
+    const again = await signIn(setup, { sub: 'usr_owner', email: 'moved@example.com', email_verified: true });
 
+    expect(again.userId).toBe('user-a');
+    expect(setup.database.sqlite.query("SELECT email FROM users WHERE id = 'user-a'").get())
+      .toEqual({ email: 'moved@example.com' });
+  });
+
+  test('an email change that collides with another account keeps the old email and still signs in', async () => {
+    const setup = await accountEnv();
+    await signIn(setup, { sub: 'usr_owner', email: 'owner@example.com', email_verified: true });
+    const again = await signIn(setup, { sub: 'usr_owner', email: 'OTHER@example.com', email_verified: true });
+
+    expect(again.response.status).toBe(302);
     expect(again.userId).toBe('user-a');
     expect(setup.database.sqlite.query("SELECT email FROM users WHERE id = 'user-a'").get())
       .toEqual({ email: 'owner@example.com' });
   });
 
+  test('a Unicode look-alike email never lands on the ASCII account', async () => {
+    const setup = await accountEnv();
+    setup.database.sqlite.run("UPDATE users SET email = 'kelly@example.com' WHERE id = 'user-b'");
+    const result = await signIn(setup, { sub: 'usr_kelvin', email: '\u212Aelly@example.com', email_verified: true });
+
+    expect(result.userId).not.toBe('user-b');
+  });
+
+  test('a callback that lost the race to its own twin still signs the same person in', async () => {
+    const setup = await accountEnv();
+    setup.database.sqlite.run(
+      "INSERT INTO users (id, email, display_name, created_at) VALUES ('usr_twin', 'twin@example.com', 'Twin', 1)",
+    );
+    const result = await signIn(setup, { sub: 'usr_twin', email: 'twin@example.com', email_verified: true });
+
+    expect(result.userId).toBe('usr_twin');
+    expect(setup.database.sqlite.query("SELECT COUNT(*) AS n FROM identities WHERE subject = 'usr_twin'").get())
+      .toEqual({ n: 1 });
+  });
+
+  test('every link is audited', async () => {
+    const setup = await accountEnv();
+    await signIn(setup, { sub: 'usr_owner', email: 'owner@example.com', email_verified: true });
+    await signIn(setup, { sub: 'usr_new', email: 'new@example.com', email_verified: true });
+
+    expect(setup.database.sqlite.query('SELECT subject, user_id, how FROM identity_audit ORDER BY rowid').all()).toEqual([
+      { subject: 'usr_owner', user_id: 'user-a', how: 'verified_email' },
+      { subject: 'usr_new', user_id: 'usr_new', how: 'new_account' },
+    ]);
+  });
+
   test('a missing email_verified claim is refused and creates nothing', async () => {
     const setup = await accountEnv();
-    const before = userCount(setup);
-    const result = await signIn(setup, { sub: 'usr_passkey_only', email: 'fresh@example.com' });
-
-    expect(result.response.status).toBe(403);
-    expect(userCount(setup)).toBe(before);
+    const counts = () =>
+      ['users', 'identities', 'sessions'].map((table) =>
+        (setup.database.sqlite.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
+      );
+    const before = counts();
+    for (const email_verified of [undefined, false]) {
+      const result = await signIn(setup, { sub: 'usr_passkey_only', email: 'fresh@example.com', email_verified });
+      expect(result.response.status).toBe(403);
+    }
+    expect(counts()).toEqual(before);
   });
 
   test('an account another AgentID subject already claimed is not taken over by email', async () => {
@@ -140,6 +184,24 @@ describe('one invite predicate for grant and revoke', () => {
     expect(access.response.status).not.toBe(302);
   });
 
+  test('revoking an invite kills the pass of an AgentID-linked user in the same request', async () => {
+    const setup = await accountEnv();
+    expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
+    await signIn(setup, { sub: 'usr_other', email: 'other@example.com', email_verified: true });
+    await worker.fetch(
+      accountPost(`${ACCOUNT_URL}/api/pages/private-page/invites`, { email: 'other@example.com' }),
+      setup.env,
+    );
+    expect((await pageAccessUrl(setup, 'private-page', 'session-b')).response.status).toBe(302);
+
+    await worker.fetch(
+      accountPost(`${ACCOUNT_URL}/api/pages/private-page/invites/remove`, { email: 'other@example.com' }),
+      setup.env,
+    );
+    expect(setup.database.sqlite.query("SELECT COUNT(*) AS n FROM page_access_tokens WHERE user_id = 'user-b'").get())
+      .toEqual({ n: 0 });
+  });
+
   test('revoking an invite kills the pass of a user whose stored email has capitals', async () => {
     const setup = await accountEnv();
     expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
@@ -182,9 +244,11 @@ test('migration 0007 links every account and leaves every child row in place', (
       INSERT INTO page_invites (page_slug, email, created_at) VALUES ('kept', 'guest@example.com', 1);
       INSERT INTO page_access_tokens (token_hash, page_slug, user_id, expires_at, created_at)
         VALUES ('a', 'kept', 'usr_old', 9, 1);
+      INSERT INTO page_manage_tokens (token_hash, page_slug, user_id, expires_at, created_at)
+        VALUES ('m', 'kept', 'usr_old', 9, 1);
     `);
     const counts = () =>
-      ['pages', 'sessions', 'device_tokens', 'page_invites', 'page_access_tokens'].map((table) =>
+      ['users', 'pages', 'sessions', 'device_tokens', 'page_invites', 'page_access_tokens', 'page_manage_tokens'].map((table) =>
         (sqlite.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
       );
     const before = counts();

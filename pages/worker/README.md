@@ -56,7 +56,11 @@ callback checks RFC 9207 `iss` when the issuer sends it.
 ## Deployment
 
 A push to main that changes `pages/worker` deploys it, as do release tags and manual publishes.
-The publish workflow applies D1 migrations before deploying the Worker. It uses a D1-scoped token
+The publish workflow records a D1 Time Travel bookmark, then applies D1 migrations, then deploys
+the Worker. Because the old Worker briefly runs against the new schema, migrations must be
+additive (expand, then contract in a later release): no `DROP`, no table rebuild. Never rebuild
+`users`: every child table cascades from it, and a page row lost that way reads as public.
+Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`. It uses a D1-scoped token
 for migrations and the existing Worker deployment token for the script itself. Never deploy a
 Worker that references a schema migration before the migration has succeeded.
 

@@ -16,3 +16,13 @@ CREATE INDEX IF NOT EXISTS identities_user_id ON identities(user_id);
 
 INSERT OR IGNORE INTO identities (provider, subject, user_id, email, email_verified, linked_at)
 SELECT 'assay', id, id, email, 1, created_at FROM users;
+
+-- Append-only record of every identity linked to an account. No foreign key:
+-- the record outlives the account it names.
+CREATE TABLE IF NOT EXISTS identity_audit (
+  at INTEGER NOT NULL,
+  provider TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  how TEXT NOT NULL
+);
