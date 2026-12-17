@@ -29,6 +29,15 @@
       "claudePlugins": []
     },
     {
+      "name": "dispatch",
+      "mechanisms": [
+        "hook"
+      ],
+      "claudePlugins": [
+        "agentkit-neutron"
+      ]
+    },
+    {
       "name": "editor",
       "mechanisms": [
         "hook"
@@ -206,6 +215,13 @@
       "failClosedBudget": null
     },
     {
+      "unit": "dispatch",
+      "event": "PreToolUse",
+      "matcher": "Agent|Task",
+      "timeout": 10,
+      "failClosedBudget": null
+    },
+    {
       "unit": "editor",
       "event": "PreToolUse",
       "matcher": "Bash",
@@ -350,7 +366,7 @@
     },
     {
       "id": "clickup",
-      "description": "ClickUp task and sprint lifecycle for teams that track work in ClickUp",
+      "description": "DEPRECATED, replaced by the neutron kit: ClickUp task and sprint lifecycle for teams that still track work in ClickUp",
       "explicit": false
     },
     {
@@ -361,6 +377,11 @@
     {
       "id": "marketing",
       "description": "Marketing skills: write what the company publishes, against a brief and in a voice a draft can fail",
+      "explicit": false
+    },
+    {
+      "id": "neutron",
+      "description": "Neutron work-item lifecycle: every piece of work and every agent dispatch runs against an item with an estimate",
       "explicit": false
     },
     {
@@ -408,7 +429,7 @@
       "name": "clickup-task-lifecycle",
       "kit": "clickup",
       "explicit": false,
-      "description": "Task-first workflow and lifecycle hygiene for teams tracking work in ClickUp: every piece of work runs against a task, statuses stay current on every touch, branches and PRs reference the task without relying on auto-close, and tasks close with a verification note. Applies only in repositories configured with agentkit.clickup.* git config, so it stays inert everywhere else. Triggers: starting tracked work in a ClickUp-backed repo, updating task status, sprint planning, linking a branch or PR to a task, closing a task."
+      "description": "DEPRECATED, use neutron-work-lifecycle: Neutron replaces ClickUp, and this skill goes when ClickUp is cancelled. Task-first workflow and lifecycle hygiene for teams tracking work in ClickUp: every piece of work runs against a task, statuses stay current on every touch, branches and PRs reference the task without relying on auto-close, and tasks close with a verification note. Applies only in repositories configured with agentkit.clickup.* git config, so it stays inert everywhere else. Triggers: starting tracked work in a ClickUp-backed repo, updating task status, sprint planning, linking a branch or PR to a task, closing a task."
     },
     {
       "name": "code-quality",
@@ -489,6 +510,12 @@
       "description": "Use when delegating work to subagents or choosing a model for a task, when a session is burning premium-model tokens or a usage limit on mechanical work, or when setting up a cheaper worker model (a DeepSeek-class model behind an Anthropic-compatible endpoint) with a cost ledger. Covers which tier takes which task, when to escalate, the quality gates that keep cheap output from degrading the codebase, how to brief a worker, and how to report real savings."
     },
     {
+      "name": "neutron-work-lifecycle",
+      "kit": "neutron",
+      "explicit": false,
+      "description": "Work-item-first workflow for teams tracking work and agent cost in Neutron: every piece of work runs against a Neutron item through the work_* MCP tools, an estimate is written on the item before an agent is dispatched, statuses stay current, runs are logged, and items close with a verification note. Applies only when the repository (agentkit.neutron.project git config) or the global agentkit config names a Neutron project, so it stays inert everywhere else. Triggers: starting tracked work in a Neutron-backed repo, dispatching a subagent, estimating or logging agent cost, updating item status, closing an item."
+    },
+    {
       "name": "product-intelligence",
       "kit": "product",
       "explicit": false,
@@ -547,6 +574,12 @@
       "kit": "core",
       "explicit": false,
       "description": "Remove AgentKit, or one of its skill kits, without hand-deleting files. Covers `install.sh --uninstall` for a global or project install, what it reverts inside configs the user owns, what it deliberately leaves alone, and how deselecting one optional kit removes its managed artifacts. Use when asked to uninstall AgentKit, remove a kit, undo the installer, or clean a machine of it."
+    },
+    {
+      "name": "video-production",
+      "kit": "core",
+      "explicit": false,
+      "description": "Produce short-form video end to end — reference-image hygiene, model selection and cost gating, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL."
     },
     {
       "name": "wiki-editor",
@@ -674,6 +707,11 @@
       "globs": null
     },
     {
+      "name": "ui-baseline",
+      "file": "rules/ui-baseline.md",
+      "globs": "[\"**/*.{tsx,jsx,vue,svelte,html,css}\"]"
+    },
+    {
       "name": "writing-discipline",
       "file": "rules/writing-discipline.md",
       "globs": "**/*.{md,mdx,markdown,txt}"
@@ -736,15 +774,15 @@
     "resource-police.rules"
   ],
   "counts": {
-    "units": 20,
-    "skills": 31,
-    "coreSkills": 20,
-    "kits": 9,
+    "units": 21,
+    "skills": 33,
+    "coreSkills": 21,
+    "kits": 10,
     "tools": 10,
-    "rules": 7,
+    "rules": 8,
     "instructions": 7,
     "plugins": 9,
     "codexPolicies": 6,
-    "wiring": 20
+    "wiring": 21
   }
 }
