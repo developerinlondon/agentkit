@@ -5,11 +5,13 @@ const PAGE_ACCESS_TTL_SECONDS = 10 * 60;
 export async function pageRecord(env, slug) {
   if (!env.DB) return null;
   return env.DB.prepare(
-    "SELECT slug, owner_id, title, visibility, share_token_hash, share_generation, share_enabled FROM pages WHERE slug = ?",
+    "SELECT slug, owner_id, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled FROM pages WHERE slug = ?",
   ).bind(slug).first();
 }
 
-export async function claimPage(env, slug, userId, title) {
+// `agent` is { did, quota } when an AgentID agent publishes: the row records
+// the DID, and agents together stay under the owner's agent page quota.
+export async function claimPage(env, slug, userId, title, agent = null) {
   const existing = await pageRecord(env, slug);
   if (existing && existing.owner_id !== userId) return "forbidden";
   const now = Math.floor(Date.now() / 1000);
@@ -17,11 +19,18 @@ export async function claimPage(env, slug, userId, title) {
     const configured = Number(env.MAX_PAGES_PER_USER || 100);
     const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : 100;
     const result = await env.DB.prepare(
-      `INSERT INTO pages (slug, owner_id, title, visibility, created_at, updated_at)
-       SELECT ?, ?, ?, 'private', ?, ?
-        WHERE (SELECT COUNT(*) FROM pages WHERE owner_id = ?) < ?`,
-    ).bind(slug, userId, title || null, now, now, userId, limit).run();
-    return result.meta.changes === 1 ? "claimed" : "quota";
+      `INSERT INTO pages (slug, owner_id, publisher_did, title, visibility, created_at, updated_at)
+       SELECT ?, ?, ?, ?, 'private', ?, ?
+        WHERE (SELECT COUNT(*) FROM pages WHERE owner_id = ?) < ?
+          AND (? IS NULL OR (SELECT COUNT(*) FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL) < ?)`,
+    ).bind(
+      slug, userId, agent?.did ?? null, title || null, now, now, userId, limit,
+      agent?.did ?? null, userId, agent?.quota ?? 0,
+    ).run();
+    if (result.meta.changes === 1) return "claimed";
+    if (!agent) return "quota";
+    const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ?").bind(userId).first();
+    return owned.n < limit ? "agent-quota" : "quota";
   }
   await env.DB.prepare(
     "UPDATE pages SET title = ?, updated_at = ? WHERE slug = ?",
@@ -149,7 +158,7 @@ export async function removeInvite(env, slug, email) {
 }
 export async function pagesForUser(env, userId) {
   return (await env.DB.prepare(
-    `SELECT slug, title, visibility, share_token_hash, share_generation, share_enabled,
+    `SELECT slug, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled,
             created_at, updated_at
        FROM pages WHERE owner_id = ? ORDER BY updated_at DESC`,
   ).bind(userId).all()).results;

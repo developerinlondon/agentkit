@@ -1,0 +1,127 @@
+const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const AGENT_SUB = /^did:web:agentid\.rs:(usr_[A-Za-z0-9_-]+):([a-z0-9-]{1,64})$/;
+const USER_ID = /^usr_[A-Za-z0-9_-]+$/;
+const MAX_LIFETIME_SECONDS = 960;
+const MAX_IAT_SKEW_SECONDS = 60;
+const JWKS_FRESH_SECONDS = 600;
+const JWKS_STALE_SECONDS = 24 * 3600;
+const JWKS_REFETCH_GAP_SECONDS = 60;
+
+const decoder = new TextDecoder();
+const memoryJwks = new Map();
+
+export function isJwtShaped(token) {
+  return JWT_SHAPE.test(token);
+}
+
+function base64urlBytes(part) {
+  const padded = part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "=");
+  return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
+}
+
+function jsonPart(part) {
+  try {
+    const value = JSON.parse(decoder.decode(base64urlBytes(part)));
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function jwksUrl(env) {
+  return `${env.OIDC_ISSUER}/.well-known/jwks.json`;
+}
+
+async function fetchJwks(env) {
+  const response = await (env.JWKS_FETCH || fetch)(jwksUrl(env), { headers: { accept: "application/json" } });
+  if (!response.ok) throw new Error(`jwks HTTP ${response.status}`);
+  const body = await response.json();
+  if (!Array.isArray(body?.keys)) throw new Error("jwks has no keys");
+  return body.keys;
+}
+
+// Per isolate: a warm set is served stale for 24 h while the issuer is
+// unreachable; a cold isolate refuses rather than trusting nothing-checked.
+async function jwksEntry(env, now, wantKid) {
+  const url = jwksUrl(env);
+  const cached = memoryJwks.get(url);
+  const fresh = cached && now - cached.fetchedAt < JWKS_FRESH_SECONDS;
+  const knowsKid = cached?.keys.some((key) => key.kid === wantKid);
+  const mayRefetch = !cached || now - cached.attemptedAt >= JWKS_REFETCH_GAP_SECONDS;
+  if (cached && ((fresh && knowsKid) || !mayRefetch)) return cached;
+  if (cached) cached.attemptedAt = now;
+  try {
+    const entry = { keys: await fetchJwks(env), fetchedAt: now, attemptedAt: now };
+    memoryJwks.set(url, entry);
+    return entry;
+  } catch (error) {
+    if (cached && now - cached.fetchedAt < JWKS_STALE_SECONDS) {
+      console.warn(`agentid jwks: serving stale set: ${error instanceof Error ? error.message : error}`);
+      return cached;
+    }
+    return null;
+  }
+}
+
+export function resetJwksCache() {
+  memoryJwks.clear();
+}
+
+async function signatureValid(jwk, signingInput, signature) {
+  if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string") return false;
+  try {
+    const key = await crypto.subtle.importKey("jwk", { kty: "OKP", crv: "Ed25519", x: jwk.x }, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, new TextEncoder().encode(signingInput));
+  } catch {
+    return false;
+  }
+}
+
+function refuse(reason) {
+  return { ok: false, status: 401, reason };
+}
+
+function claimsProblem(env, claims, now) {
+  if (claims.iss !== env.OIDC_ISSUER) return "iss";
+  if (typeof claims.aud !== "string" || claims.aud !== env.PAGES_SERVICE_DID) return "aud";
+  if (!Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) return "time claims";
+  if (claims.exp <= now) return "expired";
+  if (claims.iat > now + MAX_IAT_SKEW_SECONDS) return "iat in the future";
+  if (claims.exp - claims.iat > MAX_LIFETIME_SECONDS) return "lifetime";
+  const sub = typeof claims.sub === "string" ? AGENT_SUB.exec(claims.sub) : null;
+  if (!sub) return "sub";
+  if (typeof claims.instance_id !== "string" || !claims.instance_id) return "instance_id";
+  if (typeof claims.agent_key !== "string" || !claims.agent_key) return "agent_key";
+  for (const name of ["act_for", "tenant_owner"]) {
+    if (claims[name] !== undefined && !(typeof claims[name] === "string" && USER_ID.test(claims[name]))) {
+      return `${name} format`;
+    }
+  }
+  return null;
+}
+
+// Returns { ok: true, claims, tenant } or { ok: false, status, reason }. The
+// reason is for the Worker log; callers answer every 401 with one body.
+export async function verifyAgentToken(env, token, now = Math.floor(Date.now() / 1000)) {
+  if (!env.PAGES_SERVICE_DID || !env.OIDC_ISSUER) {
+    return { ok: false, status: 503, reason: "agent tokens not configured" };
+  }
+  const [headerPart, payloadPart, signaturePart] = token.split(".");
+  const header = jsonPart(headerPart);
+  if (!header) return refuse("header");
+  if (header.alg !== "EdDSA") return refuse("alg");
+  if (header.typ !== "JWT") return refuse("typ");
+  if (typeof header.kid !== "string" || !header.kid) return refuse("kid");
+  const claims = jsonPart(payloadPart);
+  if (!claims) return refuse("payload");
+  const entry = await jwksEntry(env, now, header.kid);
+  if (!entry) return refuse("jwks unavailable");
+  const jwk = entry.keys.find((key) => key.kid === header.kid);
+  if (!jwk) return refuse("unknown kid");
+  if (!(await signatureValid(jwk, `${headerPart}.${payloadPart}`, base64urlBytes(signaturePart)))) {
+    return refuse("signature");
+  }
+  const problem = claimsProblem(env, claims, now);
+  if (problem) return refuse(problem);
+  return { ok: true, claims, tenant: AGENT_SUB.exec(claims.sub)[1] };
+}

@@ -22,6 +22,9 @@ import { bareShared, setShareLink, shareState, shareUrl } from "./share-links.js
 import { dashboard } from "./dashboard.js";
 import { approveDevice, devicePage, pollDevice, startDevice } from "./devices.js";
 import { completeLogin, startLogin } from "./oidc.js";
+import { agentClaim, agentMayTouch, agentPrincipal, audit, pruneAudit, refuseAgent } from "./agent-authority.js";
+import { isJwtShaped } from "./agent-token.js";
+import { handleAgentSettings, handlePublisherTransfer } from "./agent-owner.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}(\/[a-z0-9][a-z0-9-]{0,63}){0,3}$/;
@@ -198,6 +201,11 @@ async function authorizeWrite(request, env, slug) {
   }
   if (!isSite && (env.ACCOUNT_MODE === "required" || env.DB)) {
     if (!SLUG_RE.test(slug)) return new Response("invalid slug\n", { status: 400 });
+    if (isJwtShaped(token)) {
+      const agent = await agentPrincipal(env, token, request.method === "DELETE" ? "delete" : "publish", slug);
+      if (agent instanceof Response) return agent;
+      return { isSite: false, key: `pages/${slug}/index.html`, user: agent.user, agent };
+    }
     const credential = await deviceCredential(env, token);
     if (!credential) return new Response("unauthorized\n", { status: 401 });
     const requiredScope = request.method === "DELETE" ? "pages:delete" : "pages:write";
@@ -248,7 +256,10 @@ async function handlePublish(request, env, slug) {
     return new Response("page must be 1 byte to 5 MB\n", { status: 413 });
   }
   if (gate.user) {
-    const claim = await claimPage(env, slug, gate.user.id, requestedTitle(request));
+    const claim = gate.agent
+      ? await agentClaim(env, gate.agent, slug, requestedTitle(request), await pageRecord(env, slug))
+      : await claimPage(env, slug, gate.user.id, requestedTitle(request));
+    if (claim instanceof Response) return claim;
     if (claim === "forbidden") return new Response("forbidden\n", { status: 403 });
     if (claim === "quota") return new Response("page quota exceeded\n", { status: 429 });
   }
@@ -320,7 +331,10 @@ async function handleDelete(request, env, slug) {
   if (gate.user) {
     const page = await pageRecord(env, slug);
     if (!page) return new Response("not found\n", { status: 404 });
-    if (page.owner_id !== gate.user.id) return new Response("forbidden\n", { status: 403 });
+    if (gate.agent) {
+      const refusal = await agentMayTouch(env, gate.agent, page, "delete");
+      if (refusal) return refusal;
+    } else if (page.owner_id !== gate.user.id) return new Response("forbidden\n", { status: 403 });
   }
   const existing = await env.PAGES.head(gate.key);
   if (!existing) return new Response("not found\n", { status: 404 });
@@ -331,6 +345,9 @@ async function handleDelete(request, env, slug) {
     return new Response("content still present; page record kept\n", { status: 500 });
   }
   if (gate.user) await deletePageRecord(env, slug, gate.user.id);
+  if (gate.agent) {
+    await audit(env, { did: gate.agent.did, slug, action: "delete", accountId: gate.user.id, outcome: "ok" });
+  }
   return Response.json({ ok: true, deleted: slug });
 }
 
@@ -347,7 +364,22 @@ async function requestBody(request) {
 // session stays same-origin. The scope is separate from `pages:write` because
 // enabling a share link changes who can READ the page, which a stolen publish
 // token must not be able to do.
+async function shareByAgent(request, env, slug, bearer) {
+  const agent = await agentPrincipal(env, bearer, "share", slug);
+  if (agent instanceof Response) return agent;
+  const row = { did: agent.did, slug, action: "share", accountId: agent.user.id };
+  if (agent.user.agents_may_share !== 1) {
+    return refuseAgent(env, { ...row, reason: "share-off" }, "the owner has not allowed agents to share pages");
+  }
+  const refusal = await agentMayTouch(env, agent, await pageRecord(env, slug), "share");
+  if (refusal) return refusal;
+  const response = await rateLimitedShareChange(request, env, slug, `share:${agent.did}`, "agent_write_limits");
+  if (response.ok) await audit(env, { ...row, outcome: "ok" });
+  return response;
+}
+
 async function shareByDevice(request, env, slug, bearer) {
+  if (isJwtShaped(bearer)) return shareByAgent(request, env, slug, bearer);
   const credential = await deviceCredential(env, bearer);
   if (!credential) return new Response("unauthorized\n", { status: 401 });
   if (!credential.scopes.includes("pages:share")) {
@@ -584,6 +616,9 @@ async function handleAccountRequest(request, env, path) {
   }
   const shareMatch = /^api\/pages\/(.+)\/share$/.exec(path);
   if (request.method === "POST" && shareMatch) return handleShare(request, env, shareMatch[1]);
+  const publisherMatch = /^api\/pages\/(.+)\/publisher$/.exec(path);
+  if (request.method === "POST" && publisherMatch) return handlePublisherTransfer(request, env, publisherMatch[1]);
+  if (request.method === "POST" && path === "api/agents/settings") return handleAgentSettings(request, env);
   const inviteRemoveMatch = /^api\/pages\/(.+)\/invites\/remove$/.exec(path);
   if (request.method === "POST" && inviteRemoveMatch) {
     return handleInviteRemove(request, env, inviteRemoveMatch[1]);
@@ -846,6 +881,9 @@ async function handleOwnerShare(request, env, slug) {
 }
 
 export default {
+  async scheduled(_controller, env) {
+    if (env.DB) await pruneAudit(env);
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     const host = url.hostname;

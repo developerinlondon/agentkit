@@ -3,6 +3,7 @@ import { lintFigures } from "./lint.ts";
 import { bundledThemePath, renderThemed } from "./render-html.ts";
 import { deviceRequestError, fetchWithDeviceAuthorization, loadOrAuthorize } from "./auth.ts";
 import { shouldCommitCanonical } from "./publish-policy.ts";
+import { agentFetch, agentPathEnabled, DEFAULT_ENDPOINT, describeIdentity } from "./agent-auth.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -22,6 +23,20 @@ function arg(name: string): string | undefined {
   if (v?.startsWith("--")) fail(`--${name} is missing its value (got "${v}")`);
   return v;
 }
+
+const agentChoice = {
+  endpoint: process.env.AGENTKIT_PAGES_ENDPOINT ?? DEFAULT_ENDPOINT,
+  agentName: process.env.AGENTKIT_PAGES_AGENT ?? process.env.AGENTID_AGENT,
+};
+if (process.argv.includes("--whoami")) {
+  try {
+    console.log(`publishes as: ${describeIdentity(agentChoice)}`);
+  } catch (error) {
+    fail((error as Error).message);
+  }
+  process.exit(0);
+}
+const useAgent = agentPathEnabled(agentChoice);
 
 const explicitSlug = arg("slug");
 const name = arg("name");
@@ -53,7 +68,7 @@ const shareOnly = (isShare || isUnshare) && !file;
 if (!isDelete && !shareOnly && !file) fail("--file is required");
 if (!isDelete && !shareOnly && !existsSync(file!)) fail(`no such file: ${file}`);
 
-const endpoint = process.env.AGENTKIT_PAGES_ENDPOINT ?? "https://account.agentkit.sbs";
+const endpoint = agentChoice.endpoint;
 const endpointHost = new URL(endpoint).hostname;
 if (!endpoint.startsWith("https://") && !["127.0.0.1", "localhost"].includes(endpointHost)) {
   fail(`endpoint must be https (got ${endpoint}) — the bearer token would travel in cleartext`);
@@ -73,9 +88,14 @@ if (!foundRepo) {
 }
 const tokenPath = join(homedir(), ".config/agentkit/pages-token");
 try {
-  await loadOrAuthorize({ endpoint, tokenPath });
+  if (!useAgent) await loadOrAuthorize({ endpoint, tokenPath });
 } catch (error) {
   fail((error as Error).message);
+}
+
+async function authorized(request: (token: string) => Promise<Response>): Promise<Response> {
+  if (!useAgent) return fetchWithDeviceAuthorization({ endpoint, tokenPath }, request);
+  return agentFetch(agentChoice, request);
 }
 
 // Cryptic-but-deterministic slug: HMAC(slug key, name). The slug key is a
@@ -141,15 +161,17 @@ function commitScoped(message: string, paths: string[]) {
 async function flipShare(enabled: boolean): Promise<string | null> {
   let res: Response;
   try {
-    res = await fetchWithDeviceAuthorization({ endpoint, tokenPath }, (token) =>
+    res = await authorized((token) =>
       fetch(`${endpoint}/api/pages/${slug}/share`, {
         method: "POST",
+        redirect: "manual",
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ enabled }),
       }));
   } catch (error) {
     fail((error as Error).message);
   }
+  if (res!.status === 403 && useAgent) fail(await deviceRequestError("share", res!));
   if (res!.status === 403) {
     // Tokens minted before the pages:share scope existed cannot flip links.
     fail(
@@ -177,9 +199,10 @@ if (shareOnly) {
 if (isDelete) {
   let res: Response;
   try {
-    res = await fetchWithDeviceAuthorization({ endpoint, tokenPath }, (token) =>
+    res = await authorized((token) =>
       fetch(`${endpoint}/api/pages/${slug}`, {
         method: "DELETE",
+        redirect: "manual",
         headers: { authorization: `Bearer ${token}` },
       }));
   } catch (error) {
@@ -277,9 +300,10 @@ if (Buffer.byteLength(html) > 5 * 1024 * 1024) {
 
 let res: Response;
 try {
-  res = await fetchWithDeviceAuthorization({ endpoint, tokenPath }, (token) =>
+  res = await authorized((token) =>
     fetch(`${endpoint}/api/pages/${slug}`, {
       method: "PUT",
+      redirect: "manual",
       headers: {
         authorization: `Bearer ${token}`,
         'x-page-title': encodeURIComponent(title),

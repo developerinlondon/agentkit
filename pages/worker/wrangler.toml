@@ -24,3 +24,6 @@ OIDC_CLIENT_ID = "agentkit-pages"
 MAX_PAGES_PER_USER = "1000"
 DEVICE_TOKEN_TTL_SECONDS = "7776000"
 WRITE_RATE_LIMIT_PER_MINUTE = "60"
+
+[triggers]
+crons = ["17 3 * * *"]

@@ -70,3 +70,31 @@ test('forward migrations backfill scoped expiring device credentials and rate li
     sqlite.close();
   }
 });
+
+test('agent publishing migration keeps every existing page human-owned and agents unable to share', () => {
+  const sqlite = new Database(':memory:');
+  try {
+    sqlite.run('PRAGMA foreign_keys = ON');
+    sqlite.run(readFileSync(new URL('0001_accounts.sql', migrationsUrl), 'utf8'));
+    const before = readdirSync(migrationsUrl).filter((name) => name > '0001_accounts.sql' && name < '0008').sort();
+    for (const migration of before) sqlite.run(readFileSync(new URL(migration, migrationsUrl), 'utf8'));
+    sqlite.run(
+      "INSERT INTO users (id, email, display_name, created_at) VALUES ('user-a', 'owner@example.com', 'Owner', 1)",
+    );
+    sqlite.run("INSERT INTO pages (slug, owner_id, created_at, updated_at) VALUES ('page-a', 'user-a', 1, 1)");
+    sqlite.run(
+      "INSERT INTO page_access_tokens (token_hash, page_slug, user_id, expires_at, created_at) VALUES ('t', 'page-a', 'user-a', 9, 1)",
+    );
+
+    sqlite.run(readFileSync(new URL('0008_agent_publishing.sql', migrationsUrl), 'utf8'));
+
+    expect(sqlite.query("SELECT slug, owner_id, publisher_did FROM pages").all())
+      .toEqual([{ slug: 'page-a', owner_id: 'user-a', publisher_did: null }]);
+    expect(sqlite.query("SELECT agent_page_quota, agents_may_share FROM users WHERE id = 'user-a'").get())
+      .toEqual({ agent_page_quota: 200, agents_may_share: 0 });
+    expect(sqlite.query("SELECT COUNT(*) AS n FROM page_access_tokens").get()).toEqual({ n: 1 });
+    expect(sqlite.query('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally {
+    sqlite.close();
+  }
+});

@@ -26,12 +26,19 @@ export async function deviceCredential(env, token) {
   };
 }
 
-const WRITE_LIMIT_TABLES = new Set(["device_write_limits", "share_write_limits"]);
+const WRITE_LIMIT_TABLES = new Map([
+  ["device_write_limits", "WRITE_RATE_LIMIT_PER_MINUTE"],
+  ["share_write_limits", "WRITE_RATE_LIMIT_PER_MINUTE"],
+  ["agent_write_limits", "WRITE_RATE_LIMIT_PER_MINUTE"],
+  ["account_agent_write_limits", "ACCOUNT_AGENT_WRITE_LIMIT_PER_MINUTE"],
+]);
 
 export async function consumeDeviceWrite(env, tokenHash, table = "device_write_limits") {
-  if (!WRITE_LIMIT_TABLES.has(table)) throw new Error(`unknown limiter table: ${table}`);
-  const configured = Number(env.WRITE_RATE_LIMIT_PER_MINUTE || 60);
-  const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : 60;
+  const limitVar = WRITE_LIMIT_TABLES.get(table);
+  if (!limitVar) throw new Error(`unknown limiter table: ${table}`);
+  const fallback = limitVar === "WRITE_RATE_LIMIT_PER_MINUTE" ? 60 : 120;
+  const configured = Number(env[limitVar] || fallback);
+  const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : fallback;
   const result = await env.DB.prepare(
     `INSERT INTO ${table} (token_hash, window_start, request_count)
      VALUES (?, unixepoch() - (unixepoch() % 60), 1)
@@ -65,7 +72,7 @@ export async function sessionUser(request, env) {
   const token = cookieValue(request, "agentkit_session");
   if (!token) return null;
   return env.DB.prepare(
-    `SELECT users.id, users.email, users.display_name
+    `SELECT users.id, users.email, users.display_name, users.agents_may_share, users.agent_page_quota
        FROM sessions
        JOIN users ON users.id = sessions.user_id
       WHERE sessions.token_hash = ? AND sessions.expires_at > ?`,
