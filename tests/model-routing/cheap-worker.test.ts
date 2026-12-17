@@ -798,6 +798,28 @@ describe('cheap-worker house rules', () => {
     const settings = JSON.parse(readFileSync(join(slimDefault(), 'settings.json'), 'utf-8'));
     expect(settings.env).toEqual({ KEEP_ME: 'keep' });
   });
+
+  // Project settings outrank the worker's config dir; from $HOME the project dir is the owner's ~/.claude.
+  const runFrom = (cwd: string) =>
+    spawnSync(bash, ['-c', 'exec "$0" "$@"', bash, tool, 'claude', '-p', 'hi'], {
+      encoding: 'utf-8',
+      cwd,
+      env: { PATH: `${stubBin}:/usr/bin:${process.env.PATH ?? ''}`, HOME: home, ...baseEnv() },
+    });
+
+  test('a project settings.json carrying auth env cannot reach the worker', () => {
+    writeSettings(join(home, '.claude'), {
+      env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:8317', ANTHROPIC_AUTH_TOKEN: 'pool-token' },
+    });
+    runFrom(home);
+    expect(readFileSync(calls, 'utf-8')).toContain('[--setting-sources] [user]');
+  });
+
+  test('a project settings.json without auth env still loads, so repo guard hooks apply', () => {
+    writeSettings(join(home, '.claude'), { env: { KEEP_ME: 'keep' }, ...guardHooks });
+    runFrom(home);
+    expect(readFileSync(calls, 'utf-8')).not.toContain('--setting-sources');
+  });
 });
 
 describe('cheap-worker config file', () => {
