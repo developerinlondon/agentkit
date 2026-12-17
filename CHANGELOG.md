@@ -12,6 +12,7 @@ pin the diagrams module.
 ## [Unreleased]
 
 - fix(taste): **`git-tag-sequence` reads the tags of the repository the command works in.** It listed the tags of the session's directory, so `git -C <repo> tag` or `cd <repo> && git tag` from another checkout was judged against that checkout's tags and needed the override. It now follows `-C` and `cd` the way the other repository checks do.
+- fix(install): **an installed kit leaves only when `--without <kit>` names it.** A kit missing from `~/.agentkit/kits` (lost file, downgrade, unattended run) used to be uninstalled on the next run, tools included. Installed non-explicit kits now stay selected and are re-recorded; explicit kits still need a recorded selection.
 ## v0.9.8 — 2026-12-17
 
 - fix(install): **installing an older release no longer erases kits it does not know.** The remembered kit set in `~/.agentkit/kits` was rewritten from the kits the installed release declares, so `bootstrap.sh` landing on a tag that predates a kit dropped that kit permanently. Undeclared entries are now carried over unchanged.
