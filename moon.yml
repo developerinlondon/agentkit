@@ -8,6 +8,7 @@ fileGroups:
     - "bun.lock"
     - "moon.yml"
     - "package.json"
+    - "scripts/await-worker-deploy.sh"
     - "scripts/check-test-slices.ts"
     - "scripts/run-test-slices.ts"
 

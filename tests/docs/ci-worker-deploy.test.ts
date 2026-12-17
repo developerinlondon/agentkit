@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { YAML } from 'bun';
 
 interface Job {
   if?: string;
+  outputs?: Record<string, string>;
+  permissions?: Record<string, string>;
   needs?: string[];
   concurrency?: { group: string; 'cancel-in-progress': boolean | string };
   steps?: { id?: string; name?: string; if?: string; run?: string; uses?: string }[];
@@ -66,5 +69,59 @@ describe('every merge to main deploys the Pages worker', () => {
     const gate = (workflow.jobs['ci-gate']?.steps ?? []).map((step) => step.run ?? '').join('\n');
     expect(workflow.jobs['ci-gate']?.needs).toContain('worker-publish');
     expect(gate).toMatch(/refs\/heads\/main[\s\S]*WORKER_PUBLISH_RESULT" != 'success'/);
+  });
+});
+
+describe('a superseded main push confirms its change shipped or goes red', () => {
+  const confirm = workflow.jobs['worker-deploy-confirm'] as Job;
+
+  test('it runs after a publish that skipped for not being main\'s head, outside the deploy lock', () => {
+    expect(publish.outputs?.deploy).toBe('${{ steps.current.outputs.deploy }}');
+    expect(confirm.needs).toEqual(['worker-publish']);
+    expect(confirm.if).toContain("needs.worker-publish.outputs.deploy == 'false'");
+    expect(confirm.if).toContain("github.ref == 'refs/heads/main'");
+    expect(confirm.concurrency).toBeUndefined();
+    expect(confirm.permissions?.actions).toBe('read');
+    expect((confirm.steps ?? []).map((step) => step.run ?? '').join('\n')).toContain('scripts/await-worker-deploy.sh');
+  });
+
+  // The head's publish job, polled in order: each array entry is one poll.
+  function runAwait(states: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), 'await-deploy-'));
+    try {
+      writeFileSync(join(dir, 'states'), states.join('\n') + '\n');
+      writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash
+case "$2" in
+  */commits/main) echo headsha ;;
+  */runs\\?*) echo 42 ;;
+  */jobs*) head -1 "${dir}/states"; sed -i 1d "${dir}/states" ;;
+esac
+`);
+      chmodSync(join(dir, 'gh'), 0o755);
+      const result = Bun.spawnSync(['bash', join(import.meta.dir, '..', '..', 'scripts/await-worker-deploy.sh')], {
+        env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: 'o/r', AWAIT_INTERVAL: '0', AWAIT_SECONDS: '5' },
+      });
+      return { code: result.exitCode, out: result.stdout.toString() };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test('green once the head run publishes, after waiting while it is pending', () => {
+    expect(runAwait(['pending', 'pending', 'success']).code).toBe(0);
+  });
+
+  test('red when the head run\'s publish is skipped or fails', () => {
+    for (const state of ['skipped', 'failure', 'cancelled']) {
+      const { code, out } = runAwait([state]);
+      expect(code).toBe(1);
+      expect(out).toContain('::error title=Pages worker not deployed::');
+    }
+  });
+
+  test('red when the head never publishes within the wait', () => {
+    const { code, out } = runAwait(Array(100000).fill('pending'));
+    expect(code).toBe(1);
+    expect(out).toContain('deploy unconfirmed');
   });
 });
