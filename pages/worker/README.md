@@ -50,6 +50,10 @@ identity already linked to its subject; the account holding that email, if no Ag
 claimed it; a new account keyed by the subject. A linked sign-in never rewrites the stored email.
 Accounts that cannot be matched are merged by an operator, never by the sign-in itself.
 
+A page with no `pages` row is denied. The only rowless read path is the `PRE_ACCOUNT_PUBLIC`
+allowlist in `src/pages-acl.js` (three examples linked from the public Pages index); every other
+page published before accounts existed has been given a private row in its owner's account.
+
 The sign-in state is bound to the starting browser by a `__Host-agentkit_oauth` cookie, and the
 callback checks RFC 9207 `iss` when the issuer sends it.
 
