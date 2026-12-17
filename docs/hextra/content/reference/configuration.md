@@ -208,6 +208,16 @@ artefact. Repositories opt out without touching the global config:
 Refuses `pgrep -f` and `pkill -f` with a pattern that matches the shell running it. Repositories opt
 out with `git config agentkit.selfmatchpolice.enabled false`.
 
+## `xtrace-police`
+
+| Key       | Type | Default |
+| --------- | ---- | ------- |
+| `enabled` | bool | `true`  |
+
+Refuses `bash -x`, `set -x` and `curl -v`/`--trace` on a command that also touches `openbao`,
+`bao-kv`, a `*-token` file, `secrets/` or `TOKEN`, including a script file named after `bash -x`.
+Repositories opt out with `git config agentkit.xtracepolice.enabled false`.
+
 ## `session-police`
 
 | Key       | Type    | Default |
@@ -215,8 +225,9 @@ out with `git config agentkit.selfmatchpolice.enabled false`.
 | `enabled` | bool    | `true`  |
 | `warn_mb` | integer | `40`    |
 | `band_mb` | integer | `10`    |
+| `remind_mb` | integer | `20`  |
 
-Warns when the session transcript passes `warn_mb` megabytes, then again every `band_mb` above it.
+Warns when the session transcript passes `warn_mb` megabytes, then again every `band_mb` above it. Once per session past `remind_mb` it also tells the agent to keep a handoff memory current and to suggest a restart only at a checkpoint with no sub-agents running.
 `AGENTKIT_SESSION_WARN_MB` and `AGENTKIT_SESSION_BAND_MB` override both for one session. Repositories
 opt out with `git config agentkit.sessionpolice.enabled false`.
 

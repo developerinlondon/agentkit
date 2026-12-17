@@ -83,6 +83,16 @@
         "statusMessage": "selfmatch-police: checking pgrep -f patterns..."
       },
       {
+        "id": "xtrace-police",
+        "event": "PreToolUse",
+        "command": [
+          "bash",
+          "hooks/launchers/xtrace-police.sh"
+        ],
+        "timeoutMs": 10000,
+        "statusMessage": "xtrace-police: checking xtrace near secrets..."
+      },
+      {
         "id": "mr-police",
         "event": "PreToolUse",
         "command": [

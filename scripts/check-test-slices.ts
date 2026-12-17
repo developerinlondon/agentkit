@@ -51,6 +51,7 @@ export const TEST_SLICES = {
     'tests/hooks/session-police.test.ts',
     'tests/hooks/wait-for.test.ts',
     'tests/hooks/wait-police.test.ts',
+    'tests/hooks/xtrace-police.test.ts',
     'tests/kubectl-police.test.ts',
     'tests/mr-police.test.ts',
     'tests/muse-plugin.test.ts',

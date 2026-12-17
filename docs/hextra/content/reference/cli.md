@@ -95,7 +95,7 @@ still refused.
 
 The child gets `env -i` plus an allowlist: `HOME`, `USER`, `LOGNAME`, `PATH`, `SHELL`, `TERM`,
 `COLORTERM`, `LANG`, `LANGUAGE`, `LC_ALL`, `TZ`, the three `XDG_*` dirs, `BUN_INSTALL`,
-`CARGO_HOME`, `RUSTUP_HOME`, `GOCACHE`, `GOMODCACHE`, `GOPATH`, `GOMEMLIMIT`, `GOMAXPROCS`,
+`CARGO_HOME`, `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR`, `RUSTUP_HOME`, `GOCACHE`, `GOMODCACHE`, `GOPATH`, `GOMEMLIMIT`, `GOMAXPROCS`,
 `NODE_OPTIONS`, `PLAYWRIGHT_BROWSERS_PATH`, `CI`, `NO_COLOR`, `FORCE_COLOR`, `SSH_AUTH_SOCK`, and
 `AGENTKIT_RUN_ACTIVE=1`. Anything not on that list is gone inside the service.
 
