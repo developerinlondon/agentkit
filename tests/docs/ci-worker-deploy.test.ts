@@ -12,7 +12,7 @@ interface Job {
 
 const workflow = YAML.parse(
   readFileSync(join(import.meta.dir, '..', '..', '.github/workflows/ci.yml'), 'utf-8'),
-) as { concurrency: { 'cancel-in-progress': string }; jobs: Record<string, Job> };
+) as { concurrency: { group: string; 'cancel-in-progress': string }; jobs: Record<string, Job> };
 const publish = workflow.jobs['worker-publish'] as Job;
 
 // A merged worker change must ship: "merged, green, not deployed" is the failure.
@@ -20,6 +20,10 @@ describe('every merge to main deploys the Pages worker', () => {
   test('a newer main run never cancels the one that is deploying', () => {
     expect(workflow.concurrency['cancel-in-progress']).toBe("${{ github.ref != 'refs/heads/main' }}");
     expect(publish.concurrency?.['cancel-in-progress']).toBe(false);
+  });
+
+  test('a scheduled or manual run on main never displaces a pending push run', () => {
+    expect(workflow.concurrency.group).toContain('${{ github.event_name }}');
   });
 
   test('the job runs on every push to main', () => {
