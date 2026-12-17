@@ -508,6 +508,23 @@ describe('skill kit selection', () => {
     }
   }, globalInstallTimeoutMs);
 
+  test('a kit this release does not declare stays in the remembered set', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
+
+    try {
+      mkdirSync(join(home, '.agentkit'), { recursive: true });
+      writeFileSync(join(home, '.agentkit', 'kits'), 'product\nfuture-kit\n');
+
+      const result = install(home);
+      expect(result.status, result.stderr).toBe(0);
+      const remembered = readFileSync(join(home, '.agentkit', 'kits'), 'utf-8');
+      expect(remembered).toMatch(/^product$/m);
+      expect(remembered).toMatch(/^future-kit$/m);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
   test('--without drops a kit from the selection and the remembered set', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
 

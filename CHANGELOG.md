@@ -18,6 +18,8 @@ pin the diagrams module.
   ASCII-case predicate, and the per-account page cap is 1000. A page with no account record is
   now denied instead of served, except three linked pre-account examples. A push to main that
   changes `pages/worker` now deploys it, migrations first, and CI type-checks the worker.
+- fix(install): **installing an older release no longer erases kits it does not know.** The remembered kit set in `~/.agentkit/kits` was rewritten from the kits the installed release declares, so `bootstrap.sh` landing on a tag that predates a kit dropped that kit permanently. Undeclared entries are now carried over unchanged.
+- docs: **rule catalogue** page under Reference, generated from `rules/` like the skill catalogue.
 ## v0.9.7 — 2026-12-17
 
 - fix(ci): **the docs data file is checked against the tree.** CI ran `sync-docs-facts.ts --check` but never `docs/hextra/scripts/facts.ts --check`, which owns `docs/hextra/data/agentkit.json`, so new rules and skills could be missing from the reference tables unnoticed. The check now runs in the docs job, and `rules/` counts as a docs input. Data regenerated.

@@ -304,13 +304,29 @@ read_persisted_kits() {
 	return 0
 }
 
+# Entries this release does not declare belong to a newer one. Installing an
+# older tag must not delete them, or the next upgrade silently loses the kit.
+read_foreign_persisted_kits() {
+	[[ -f "$KITS_STATE_FILE" ]] || return 0
+	local entry
+	while read -r entry _ || [[ -n "$entry" ]]; do
+		entry="${entry%$'\r'}"
+		case "$entry" in '' | '#'*) continue ;; esac
+		if ! kit_declared "$entry" && ! kit_dropped "$entry"; then
+			printf '%s\n' "$entry"
+		fi
+	done <"$KITS_STATE_FILE"
+	return 0
+}
+
 write_persisted_kits() {
 	[[ "$GLOBAL" == true ]] || return 0
-	local kit
+	local kit foreign
+	foreign=$(read_foreign_persisted_kits)
 	mkdir -p "$(dirname "$KITS_STATE_FILE")"
 	{
 		kits_state_header
-		for kit in $SELECTED_KITS; do
+		for kit in $SELECTED_KITS $foreign; do
 			[[ "$kit" == core ]] || echo "$kit"
 		done
 	} >"$KITS_STATE_FILE"
