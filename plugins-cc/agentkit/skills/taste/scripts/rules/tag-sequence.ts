@@ -2,6 +2,7 @@ import { runBounded } from '../run.ts';
 import type { KindOutcome, KindRequest, RuleKind } from './kinds.ts';
 import { matchErrors } from './pattern.ts';
 import { compareVersions, parseVersion, sameCore, sameLine, type Version } from './semver.ts';
+import { actedDirectories } from './scope.ts';
 import { proposedTags } from './tag-command.ts';
 
 // Long enough for a cold repository, short enough that a wedged git costs the
@@ -145,6 +146,15 @@ async function repositoryTags(
   return { names: listed.out.split('\n').map((name) => name.trim()).filter((name) => name !== '') };
 }
 
+// The tags that matter are those of the repository the command works in, which
+// `git -C <dir>` and `cd <dir> &&` move away from the session's directory. A
+// command that names none, or one this cannot follow, is read where it starts.
+function repositoriesActedOn(request: KindRequest): string[] {
+  const acted = actedDirectories(request.command, request.cwd);
+  const dirs = acted.atStart ? [request.cwd, ...acted.dirs] : acted.dirs;
+  return dirs.length > 0 ? dirs : [request.cwd];
+}
+
 async function proposalsFor(
   fields: Record<string, string>,
   request: KindRequest,
@@ -190,14 +200,14 @@ export const GIT_TAG_SEQUENCE: RuleKind = {
     if (!Array.isArray(proposals)) return { verdict: 'skipped', detail: proposals.skipped };
     if (proposals.length === 0) return { verdict: 'passes' };
 
-    const tags = await repositoryTags(request.cwd, request.env);
-    if ('unchecked' in tags) return { verdict: 'unchecked', detail: tags.unchecked };
-    if (tags.names.length === 0) return { verdict: 'passes' };
-
-    for (const proposal of proposals) {
-      const finding = judgeTag(fields.policy as string, proposal, tags.names);
-      if (finding !== undefined) {
-        return { verdict: 'fires', finding: `${finding}, and rule.policy is ${fields.policy}` };
+    for (const dir of repositoriesActedOn(request)) {
+      const tags = await repositoryTags(dir, request.env);
+      if ('unchecked' in tags) return { verdict: 'unchecked', detail: tags.unchecked };
+      for (const proposal of proposals) {
+        const finding = judgeTag(fields.policy as string, proposal, tags.names);
+        if (finding !== undefined) {
+          return { verdict: 'fires', finding: `${finding}, and rule.policy is ${fields.policy}` };
+        }
       }
     }
     return { verdict: 'passes' };
