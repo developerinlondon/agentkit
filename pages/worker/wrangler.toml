@@ -21,9 +21,6 @@ ACCOUNT_URL = "https://account.agentkit.sbs"
 PAGES_URL = "https://pages.agentkit.sbs"
 OIDC_ISSUER = "https://auth.agentid.rs/auth"
 OIDC_CLIENT_ID = "agentkit-pages"
-# Sign-in at the retiring Assay issuer, kept only so pre-AgentID accounts can
-# be linked from the dashboard. Remove once auth.assay.rs is retired.
-LEGACY_OIDC_ISSUER = "https://auth.assay.rs/auth"
-MAX_PAGES_PER_USER = "100"
+MAX_PAGES_PER_USER = "1000"
 DEVICE_TOKEN_TTL_SECONDS = "7776000"
 WRITE_RATE_LIMIT_PER_MINUTE = "60"

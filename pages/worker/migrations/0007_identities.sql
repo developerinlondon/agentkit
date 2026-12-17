@@ -16,7 +16,3 @@ CREATE INDEX IF NOT EXISTS identities_user_id ON identities(user_id);
 
 INSERT OR IGNORE INTO identities (provider, subject, user_id, email, email_verified, linked_at)
 SELECT 'assay', id, id, email, 1, created_at FROM users;
-
--- States minted before this migration went to the Assay issuer.
-ALTER TABLE oauth_states ADD COLUMN provider TEXT NOT NULL DEFAULT 'assay';
-ALTER TABLE oauth_states ADD COLUMN link_user_id TEXT;

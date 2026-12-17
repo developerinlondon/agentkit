@@ -132,8 +132,6 @@ export async function accountEnv() {
       PAGES_URL,
       OIDC_ISSUER: 'https://auth.agentid.rs/auth',
       OIDC_CLIENT_ID: 'agentkit-pages',
-      OIDC_CLIENT_SECRET: 'oidc-secret',
-      LEGACY_OIDC_ISSUER: 'https://auth.assay.rs/auth',
       SESSION_SECRET: 'session-secret',
       SHARE_LINK_KEY: 'test-share-key',
   };

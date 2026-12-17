@@ -26,15 +26,13 @@ flowchart LR
 | `PAGES`              | R2       | Site and rendered page bodies               |
 | `DB`                 | D1       | Users, sessions, devices, pages, and grants |
 | `SITE_TOKEN`         | Secret   | Marketing and documentation deployment only |
-| `OIDC_CLIENT_SECRET` | Secret   | Legacy Assay client, for account linking    |
 | `SHARE_LINK_KEY`     | Secret   | HMAC key share tokens are derived from      |
 | `ACCOUNT_MODE`       | Variable | `required` fails closed without D1          |
 | `ACCOUNT_URL`        | Variable | Trusted dashboard and account API origin    |
 | `PAGES_URL`          | Variable | Untrusted rendered-page origin              |
 | `OIDC_ISSUER`        | Variable | AgentID issuer                              |
 | `OIDC_CLIENT_ID`     | Variable | AgentID public PKCE client ID               |
-| `LEGACY_OIDC_ISSUER` | Variable | Assay issuer; unset to end account linking  |
-| `MAX_PAGES_PER_USER` | Variable | New-page quota; defaults to 100             |
+| `MAX_PAGES_PER_USER` | Variable | New-page quota; 1000 here, 100 when unset   |
 
 `PUBLISH_TOKEN` may remain bound during migration, but account mode ignores it for page writes.
 `SITE_TOKEN` remains independent and cannot address the page keyspace.
@@ -45,13 +43,15 @@ it is never sent to `PAGES_URL`. Removing an invite deletes that user's active c
 
 ## Accounts and identities
 
-`users.id` is the key every table references and never changes. `identities` maps each sign-in
-(provider, subject) to an account. An AgentID sign-in resolves in this order: an identity already
-linked to its subject; an account with the same issuer-verified email that no AgentID subject has
-claimed; a new account. An unverified email never links an existing account and is stored as an
-undeliverable `@unverified.invalid` address, so it can never match an email invite. While
-`LEGACY_OIDC_ISSUER` is set, the dashboard offers "Link previous account": a sign-in at the Assay
-issuer moves that account's pages, devices and invites into the signed-in account.
+`users.id` is the key every table references and is never rewritten. `identities` maps each sign-in
+(provider, subject) to an account; migration `0007` links every pre-AgentID account to its Assay
+subject. An AgentID sign-in must carry an issuer-verified email and resolves in this order: an
+identity already linked to its subject; the account holding that email, if no AgentID subject has
+claimed it; a new account keyed by the subject. A linked sign-in never rewrites the stored email.
+Accounts that cannot be matched are merged by an operator, never by the sign-in itself.
+
+The sign-in state is bound to the starting browser by a `__Host-agentkit_oauth` cookie, and the
+callback checks RFC 9207 `iss` when the issuer sends it.
 
 ## Deployment
 

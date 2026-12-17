@@ -892,7 +892,9 @@ describe('AgentID OIDC sessions', () => {
     };
 
     const callback = await worker.fetch(
-      new Request(`${ACCOUNT_URL}/auth/callback?code=oidc-code&state=${state}`),
+      new Request(`${ACCOUNT_URL}/auth/callback?code=oidc-code&state=${state}`, {
+        headers: { cookie: `__Host-agentkit_oauth=${state}` },
+      }),
       setup.env,
     );
 
@@ -912,6 +914,26 @@ describe('AgentID OIDC sessions', () => {
       .toEqual({ email: 'new@example.com' });
     expect(setup.database.sqlite.query('SELECT COUNT(*) AS count FROM oauth_states').get())
       .toEqual({ count: 0 });
+  });
+
+  test('callback rejects an unverified AgentID email', async () => {
+    const setup = await accountEnv();
+    const login = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
+    const state = new URL(login.headers.get('location')!).searchParams.get('state')!;
+    setup.env.OIDC_FETCH = async (request: RequestInfo | URL) => {
+      if (String(request).endsWith('/token')) return Response.json({ access_token: 'access' });
+      return Response.json({ sub: 'unverified', email: 'no@example.com', email_verified: false });
+    };
+
+    const callback = await worker.fetch(
+      new Request(`${ACCOUNT_URL}/auth/callback?code=code&state=${state}`, {
+        headers: { cookie: `__Host-agentkit_oauth=${state}` },
+      }),
+      setup.env,
+    );
+
+    expect(callback.status).toBe(403);
+    expect(callback.headers.get('set-cookie')).not.toContain('agentkit_session=');
   });
 
   test('logout revokes the local session and clears its cookie', async () => {

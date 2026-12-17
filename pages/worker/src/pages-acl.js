@@ -63,12 +63,21 @@ export async function ownerByAccess(env, slug, token) {
   ).bind(await sha256(token), slug, Math.floor(Date.now() / 1000)).first();
 }
 
+// SQLite lower() folds ASCII only; JS toLowerCase() also folds characters such
+// as the Kelvin sign onto "k". Both sides of every invite match use ASCII.
+export function asciiLower(value) {
+  return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+// The one invite predicate: grant and revoke both select users through it.
+const INVITED_USER = "lower(users.email) = page_invites.email AND page_invites.page_slug = ?";
+
 async function userCanReadPage(env, user, page) {
   if (!user || !page) return false;
   if (user.id === page.owner_id) return true;
   const invite = await env.DB.prepare(
-    "SELECT 1 AS allowed FROM page_invites WHERE page_slug = ? AND email = ?",
-  ).bind(page.slug, user.email.toLowerCase()).first();
+    `SELECT 1 AS allowed FROM users JOIN page_invites ON ${INVITED_USER} WHERE users.id = ?`,
+  ).bind(page.slug, user.id).first();
   return Boolean(invite);
 }
 async function mintCapability(env, table, slug, userId, now) {
@@ -112,7 +121,7 @@ export async function ownerPage(request, env, slug) {
   return { user, page };
 }
 export async function inviteEmail(env, slug, email) {
-  const normalized = email.trim().toLowerCase();
+  const normalized = asciiLower(email.trim());
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) return false;
   await env.DB.prepare(
     "INSERT INTO page_invites (page_slug, email, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
@@ -120,14 +129,16 @@ export async function inviteEmail(env, slug, email) {
   return true;
 }
 export async function removeInvite(env, slug, email) {
-  const normalized = String(email || "").trim().toLowerCase();
-  await env.DB.prepare("DELETE FROM page_invites WHERE page_slug = ? AND email = ?")
-    .bind(slug, normalized).run();
-  await env.DB.prepare(
-    `DELETE FROM page_access_tokens
-      WHERE page_slug = ?
-        AND user_id IN (SELECT id FROM users WHERE email = ?)`,
-  ).bind(slug, normalized).run();
+  const normalized = asciiLower(String(email || "").trim());
+  await env.DB.batch([
+    env.DB.prepare(
+      `DELETE FROM page_access_tokens
+        WHERE page_slug = ?
+          AND user_id IN (SELECT users.id FROM users JOIN page_invites ON ${INVITED_USER}
+                           WHERE page_invites.email = ?)`,
+    ).bind(slug, slug, normalized),
+    env.DB.prepare("DELETE FROM page_invites WHERE page_slug = ? AND email = ?").bind(slug, normalized),
+  ]);
 }
 export async function pagesForUser(env, userId) {
   return (await env.DB.prepare(
