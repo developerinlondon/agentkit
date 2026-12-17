@@ -543,6 +543,29 @@ describe('skill kit selection', () => {
     }
   }, globalInstallTimeoutMs);
 
+  test('routing and neutron survive a kits file that lost their lines', () => {
+    const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
+
+    try {
+      const first = install(home, ['--with', 'routing', '--with', 'neutron']);
+      expect(first.status, first.stderr).toBe(0);
+      expect(existsSync(join(home, '.agentkit', 'tools', 'cheap-worker'))).toBe(true);
+      writeFileSync(join(home, '.agentkit', 'kits'), '# marketing only\nmarketing\n');
+
+      const again = install(home);
+      expect(again.status, again.stderr).toBe(0);
+      expect(again.stdout).not.toContain('Removing (routing kit not selected)');
+      expect(existsSync(join(home, '.agentkit', 'tools', 'cheap-worker'))).toBe(true);
+      expect(existsSync(join(canonSkill(home, 'model-routing'), 'SKILL.md'))).toBe(true);
+      expect(existsSync(join(canonSkill(home, 'neutron-work-lifecycle'), 'SKILL.md'))).toBe(true);
+      const remembered = readFileSync(join(home, '.agentkit', 'kits'), 'utf-8');
+      expect(remembered).toMatch(/^routing$/m);
+      expect(remembered).toMatch(/^neutron$/m);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
   test('an installed explicit kit missing from the kits file is still removed', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
 
