@@ -250,6 +250,27 @@ jobs:
         if: steps.reuse.outputs.tested != 'true'
         run: moon run agentkit:test-full
 
+  pages-typecheck:
+    name: Pages worker types
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install pinned Moon, Bun and Node toolchains
+        uses: ./.github/actions/install-toolchain
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Install dependencies from the lockfile
+        run: bun install --frozen-lockfile
+
+      - name: Type-check the worker and its tests
+        run: |
+          node node_modules/typescript/bin/tsc -p pages/worker/tsconfig.json
+          node node_modules/typescript/bin/tsc -p tests/publish-page/tsconfig.json
+
   docs:
     name: Docs site
     runs-on: ubuntu-24.04
@@ -323,10 +344,10 @@ jobs:
     concurrency:
       group: pages-worker-publish
       cancel-in-progress: false
-    # Run for releases and explicit publishes rather than only when
-    # pages/worker changes. A drifted worker is invisible until a deploy fails
-    # against it, which is exactly how the docs publish path broke the first
-    # time.
+    # Releases and explicit publishes always redeploy, even when pages/worker
+    # is unchanged: a drifted worker is invisible until a deploy fails against
+    # it, which is how the docs publish path broke the first time. A main push
+    # deploys only when it changes pages/worker (see the skip step).
     needs:
       - full
     runs-on: ubuntu-24.04
@@ -534,6 +555,7 @@ jobs:
       - docs
       - docs-publish
       - full
+      - pages-typecheck
       - release
       - site-publish
       - worker-publish
@@ -552,9 +574,14 @@ jobs:
           GIT_REF: ${{ github.ref }}
           PUBLISH_INPUT: ${{ inputs.publish }}
           FULL_RESULT: ${{ needs.full.result }}
+          TYPECHECK_RESULT: ${{ needs.pages-typecheck.result }}
         run: |
           if [ "$DOCS_RESULT" != 'success' ]; then
             echo "Docs result: $DOCS_RESULT"
+            exit 1
+          fi
+          if [ "$TYPECHECK_RESULT" != 'success' ]; then
+            echo "Pages type-check result: $TYPECHECK_RESULT"
             exit 1
           fi
           PUBLISH_EXPECTED=0
@@ -568,9 +595,17 @@ jobs:
               echo "Publish results: worker=$WORKER_PUBLISH_RESULT docs=$DOCS_PUBLISH_RESULT site=$SITE_PUBLISH_RESULT"
               exit 1
             fi
-          elif [ "$DOCS_PUBLISH_RESULT" != 'skipped' ] || [ "$WORKER_PUBLISH_RESULT" != 'skipped' ] \
-            || [ "$SITE_PUBLISH_RESULT" != 'skipped' ]; then
-            echo "Publish ran without a release tag or an explicit request: worker=$WORKER_PUBLISH_RESULT docs=$DOCS_PUBLISH_RESULT site=$SITE_PUBLISH_RESULT"
+          elif [ "$DOCS_PUBLISH_RESULT" != 'skipped' ] || [ "$SITE_PUBLISH_RESULT" != 'skipped' ]; then
+            echo "Publish ran without a release tag or an explicit request: docs=$DOCS_PUBLISH_RESULT site=$SITE_PUBLISH_RESULT"
+            exit 1
+          elif [ "$EVENT_NAME" = 'push' ] && [ "$GIT_REF" = 'refs/heads/main' ]; then
+            # The worker deploys on main pushes (its job skips itself when unchanged).
+            if [ "$WORKER_PUBLISH_RESULT" != 'success' ]; then
+              echo "Worker publish on main: $WORKER_PUBLISH_RESULT"
+              exit 1
+            fi
+          elif [ "$WORKER_PUBLISH_RESULT" != 'skipped' ]; then
+            echo "Worker publish ran outside main, a release or an explicit request: $WORKER_PUBLISH_RESULT"
             exit 1
           fi
           case "$GIT_REF" in

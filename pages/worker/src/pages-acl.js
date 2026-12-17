@@ -38,8 +38,15 @@ export async function deletePageRecord(env, slug, userId) {
 // `owner` is true only for a capability minted to the owner's own account —
 // share-link bearers and legacy public reads stay indistinguishable from any
 // other visitor, so nothing owner-only can leak onto their copy of the page.
-export async function pageReadGrant(request, env, page) {
-  if (!page || page.visibility === "public") return { allowed: true, owner: false };
+// Pages published before accounts existed have no row. A missing row denies,
+// so a deleted row, a bug or a partial migration can never expose content;
+// only these examples, linked from the public Pages index, stay open.
+const PRE_ACCOUNT_PUBLIC = new Set(["skill-test", "skill-test/deck", "design/agentkit-pages"]);
+
+export async function pageReadGrant(request, env, page, slug) {
+  if (!env.DB) return { allowed: true, owner: false };
+  if (!page) return { allowed: PRE_ACCOUNT_PUBLIC.has(slug), owner: false };
+  if (page.visibility === "public") return { allowed: true, owner: false };
   const params = new URL(request.url).searchParams;
   // An access grant carries more privilege than a share token (it can mark the
   // visitor as owner), so when both ride the URL the access grant decides.

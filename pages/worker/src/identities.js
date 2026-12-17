@@ -62,7 +62,7 @@ export async function resolveSignIn(env, provider, userinfo) {
   }
   await env.DB.prepare(
     `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
-     VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT (provider, subject) DO NOTHING`,
+     VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT DO NOTHING`,
   ).bind(provider, subject, userId, email, now()).run();
   const owner = await ownerOf(env, provider, subject);
   if (owner === userId) await audit(env, provider, subject, userId, holder ? "verified_email" : "new_account");

@@ -12,6 +12,7 @@ interface Bucket {
   put(key: string, body: ArrayBuffer, options: { httpMetadata: { contentType: string } }): Promise<void>;
   head(key: string): Promise<Record<string, never> | null>;
   delete(key: string): Promise<void>;
+  list(options: { prefix: string }): Promise<{ objects: { key: string }[]; truncated: boolean }>;
 }
 
 function bucket(seed: Record<string, string> = {}): Bucket {

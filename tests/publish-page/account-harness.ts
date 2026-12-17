@@ -1,4 +1,4 @@
-import { Database } from 'bun:sqlite';
+import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import worker from '../../pages/worker/src/worker.js';
 
@@ -19,9 +19,9 @@ export function d1() {
     sqlite,
     binding: {
       prepare(sql: string) {
-        let values: unknown[] = [];
+        let values: SQLQueryBindings[] = [];
         const statement = {
-          bind(...next: unknown[]) {
+          bind(...next: SQLQueryBindings[]) {
             values = next;
             return statement;
           },

@@ -12,7 +12,9 @@ CREATE TABLE IF NOT EXISTS identities (
   PRIMARY KEY (provider, subject)
 );
 
-CREATE INDEX IF NOT EXISTS identities_user_id ON identities(user_id);
+-- One identity per provider per account: an account linked to an AgentID
+-- subject cannot be linked to a second one, even by concurrent callbacks.
+CREATE UNIQUE INDEX IF NOT EXISTS identities_user_provider ON identities(user_id, provider);
 
 INSERT OR IGNORE INTO identities (provider, subject, user_id, email, email_verified, linked_at)
 SELECT 'assay', id, id, email, 1, created_at FROM users;

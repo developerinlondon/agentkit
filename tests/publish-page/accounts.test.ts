@@ -1023,7 +1023,7 @@ describe('owner share shell and menu', () => {
     expect(response.headers.get('content-security-policy')).not.toContain('connect-src');
   });
 
-  test('share-link readers and legacy pages are served byte-identical plain content', async () => {
+  test('share-link readers and allowlisted pre-account pages are served byte-identical plain content', async () => {
     const setup = await accountEnv();
     expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
     const share = await worker.fetch(
@@ -1036,8 +1036,8 @@ describe('owner share shell and menu', () => {
     );
     const { url } = await share.json() as { url: string };
     expect(await (await worker.fetch(new Request(url), setup.env)).text()).toBe('<h1>private</h1>');
-    setup.pages.writes.set('pages/legacy-page/index.html', { body: '<h1>legacy</h1>' });
-    expect(await (await worker.fetch(new Request(`${PAGES_URL}/legacy-page`), setup.env)).text()).toBe('<h1>legacy</h1>');
+    setup.pages.writes.set('pages/skill-test/index.html', { body: '<h1>legacy</h1>' });
+    expect(await (await worker.fetch(new Request(`${PAGES_URL}/skill-test`), setup.env)).text()).toBe('<h1>legacy</h1>');
   });
 
   test('the dashboard card carries the anchor the menu links to', async () => {
