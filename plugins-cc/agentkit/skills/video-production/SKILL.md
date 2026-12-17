@@ -1,6 +1,6 @@
 ---
 name: video-production
-description: Produce short-form video end to end — reference-image hygiene, model selection and cost gating, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL.
+description: Produce short-form video end to end — reference-image hygiene, model selection and cost gating, motion transfer and lipsync, provider traps, multi-pass assembly, audio stems and voice checks, timeline editing, and size-capped publishing. Use whenever cutting, stitching, dubbing, re-voicing, recreating or publishing a clip (TikTok/Reels/Shorts), or when a video needs to be inspected, verified or shipped to a URL.
 ---
 
 # video-production
@@ -50,24 +50,24 @@ Run `python3 scripts/videokit.py --help` for the exact interface. It needs
 | Need >30s in one pass                                            | check for a long-form model first (some do 45s with audio) | Every stitch is a seam.                                                                                                               |
 | Insert or replace one beat                                       | element/image-to-video insert into the original timeline   | Cheapest way to fix a section without re-rendering the rest.                                                                          |
 | Dialogue or new voice needed                                     | model with native audio, or a separate sound pass          | See audio below.                                                                                                                      |
+| Keep the performance and timing, new person or scene             | motion transfer                                            | Keeps the driving clip's motion; builds a new whole frame.                                                                           |
+| Change only the mouth on existing footage                        | lipsync                                                    | Leaves every other pixel and the audio alone.                                                                                         |
 
 Do not use a swap to fix a body: it cannot. Do not use a recreate to preserve a
 specific performance: it will not.
 
 Regenerating from a still invents the motion; it never matches a reference clip.
-When the performance must survive, use **motion transfer** (Higgsfield Genjutsu,
-Wan 2.2 Animate, Viggle): it keeps the timing and builds a new whole frame. When
-only the mouth must change on existing footage, use **lipsync** (LatentSync,
-Wav2Lip, sync.so). The source audio is usually what made a clip spread:
-transcribe it first and check that the on-screen text matches what is said.
+Motion transfer: Higgsfield Genjutsu, Wan 2.2 Animate, Viggle. Lipsync:
+LatentSync, Wav2Lip, sync.so. Transcribe the source audio first and check that
+the on-screen text matches what is said.
 
 ## Getting a source clip into a generator
 
 - TikTok's CDN answers server-side fetches with 403, and a TikTok page URL is
   HTML, not media.
-- Some upload tools return no usable presigned URL. What works everywhere:
-  publish the clip on a static site you control and import that URL, after a
-  range request (`curl -r 0-100000`) returns 206.
+- Some upload tools return no usable presigned URL. What works everywhere for a
+  source clip: publish it on a static site you control and give the provider's
+  import tool that URL, after a range request (`curl -r 0-100000`) returns 206.
 
 ## Provider traps
 
@@ -105,8 +105,8 @@ Every model:
 
 - A silent track still shows up as an audio stream. Check levels
   (`ffmpeg -af volumedetect`); a mean around -64 dB is silence.
-- Say "absolutely static camera" even for locked-off shots. Hands warp in every
-  model.
+- Say "absolutely static camera" even for locked-off shots. Hands often warp:
+  check them in the contact sheet and re-roll the segment rather than the clip.
 
 ## Assembly
 
