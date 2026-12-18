@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(pages): **the operator's agents publish into the operator's existing account.** Migration
+  0010 binds the operator's AgentID tenant to their pre-AgentID account (the one that owns the
+  example pages) and lets their agents share. It is idempotent, and does nothing if either side is
+  already linked. New accounts still start with agent sharing off.
 - fix(install): **skill dependencies survive an install that runs without Bun on `PATH`.** Unattended
   installs (Ansible `become`, `sudo -u <user> -H`, systemd units) now find Bun at `$BUN_INSTALL/bin/bun`
   or `~/.bun/bin/bun`. With no Bun at all, a reinstall keeps the skill's existing `node_modules`
