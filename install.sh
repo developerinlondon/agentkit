@@ -635,7 +635,7 @@ install_skills() {
 				# produced at install via the skill's own build script.
 				if grep -q '"build"' < <(grep -A3 '"scripts"' "$target/package.json"); then
 					echo "[skills] Building: $skill_name"
-					(cd "$target" && "$bun_bin" run build >/dev/null)
+					(cd "$target" && PATH="$(dirname "$bun_bin"):$PATH" "$bun_bin" run build >/dev/null)
 				fi
 			else
 				echo "[skills] WARNING: $skill_name needs 'bun install' in $target (usable bun executable not found)"
