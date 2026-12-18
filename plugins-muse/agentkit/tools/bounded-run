@@ -1,6 +1,7 @@
 #!/bin/bash -p
 # agentkit:platforms linux
 # Requires systemd user scopes and cgroup v2.
+# The command checks match names to catch honest mistakes; they are not a sandbox.
 set -euo pipefail
 
 readonly EX_USAGE=64
@@ -334,13 +335,13 @@ resolve_path() {
 	printf '%s' "$resolved"
 }
 
-# The invoked name and the symlink target both count: a link named `cargo`
-# pointing at docker must still be refused.
+# The invoked name is checked by the caller; the symlink target is checked here
+# so a link named `cargo` pointing at docker is still refused.
 reject_resolved_command() {
-	local executable="$1" canonical
-	reject_command_basename "${executable##*/}"
-	canonical="$("$REALPATH_BIN" -e -- "$executable")"
-	reject_command_basename "${canonical##*/}"
+	local canonical
+	canonical="$("$REALPATH_BIN" -e -- "$1")"
+	CANONICAL_CHILD="${canonical##*/}"
+	reject_command_basename "$CANONICAL_CHILD"
 }
 
 # `env VAR=1 bun test` is the child that matters; classifying the literal `env`
@@ -392,26 +393,33 @@ resolve_command() {
 	[[ -n "$child" && -x "$child" ]] \
 		|| die "command '${COMMAND[$CHILD_INDEX]}' is not an executable file" "$EX_USAGE"
 	reject_resolved_command "$child"
+	COMMAND[CHILD_INDEX]="$child"
 }
 
 inspect_command_arguments() {
-	local executable="${COMMAND[$CHILD_INDEX]##*/}"
-	local argument
-	case "$executable" in
-	bash | dash | fish | sh | zsh)
-		for argument in "${COMMAND[@]:$((CHILD_INDEX + 1))}"; do
-			case "$argument" in
-			--command | --command=*)
-				die 'shell command strings are not allowed; pass direct argv' "$EX_USAGE"
-				;;
-			--*) ;;
-			-*c*)
-				die 'shell command strings are not allowed; pass direct argv' "$EX_USAGE"
-				;;
-			esac
-		done
-		;;
-	esac
+	local name first=$((CHILD_INDEX + 1)) argument
+	for name in "${COMMAND[CHILD_INDEX]##*/}" "$CANONICAL_CHILD"; do
+		if [[ "$name" == busybox ]]; then
+			name="${COMMAND[first]:-}"
+			first=$((CHILD_INDEX + 2))
+		fi
+		case "$name" in
+		ash | bash | dash | fish | ksh | mksh | sh | zsh)
+			for argument in "${COMMAND[@]:first}"; do
+				case "$argument" in
+				--command | --command=*)
+					die 'shell command strings are not allowed; pass direct argv' "$EX_USAGE"
+					;;
+				--*) ;;
+				-*c*)
+					die 'shell command strings are not allowed; pass direct argv' "$EX_USAGE"
+					;;
+				esac
+			done
+			;;
+		esac
+		first=$((CHILD_INDEX + 1))
+	done
 }
 
 # Runs inside the transient unit, so the slot lock lives exactly as long as the
@@ -475,7 +483,7 @@ run_bounded() {
 declare -a COMMAND=()
 declare -a CLEAN_ENV=()
 declare PROFILE MEMORY_HIGH MEMORY_MAX MEMORY_MAX_KIB CPU_QUOTA TASKS_MAX COMMAND_TIMEOUT RUNTIME_MAX
-declare CONTROL_RUNTIME_DIR CONTROL_BUS_ADDRESS CHILD_INDEX=0 SLOTS
+declare CONTROL_RUNTIME_DIR CONTROL_BUS_ADDRESS CHILD_INDEX=0 CANONICAL_CHILD="" SLOTS
 declare EXPECTED_MEMORY_HIGH EXPECTED_MEMORY_MAX EXPECTED_MEMORY_SWAP_MAX EXPECTED_CPU_QUOTA EXPECTED_TASKS_MAX
 
 parse_args "$@"

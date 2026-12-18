@@ -319,6 +319,43 @@ printf 'secret=<%s>\n' "\${UNSAFE_SECRET:-}" >> "${output}"
     expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
   });
 
+  test('refuses shell command strings behind a harmlessly named symlink', () => {
+    symlinkSync('/bin/bash', join(binDir, 'notashell'));
+    for (const name of ['ksh', 'mksh', 'ash']) {
+      writeExecutable(join(binDir, name), '#!/usr/bin/env bash\nexit 0\n');
+    }
+
+    for (const args of [['notashell', '-c', 'true'], ['env', 'notashell', '-c', 'true'], ['ksh', '-c', 'true'], ['mksh', '-c', 'true'], ['ash', '-c', 'true']]) {
+      const result = runRunner(['--profile', 'canary', '--', ...args]);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('shell command strings are not allowed');
+    }
+  });
+
+  test('refuses busybox shell applets with a command string', () => {
+    const busybox = join(binDir, 'busybox');
+    writeExecutable(busybox, '#!/usr/bin/env bash\nexit 0\n');
+    for (const applet of ['sh', 'ash']) {
+      const result = runRunner(['--profile', 'canary', '--', 'busybox', applet, '-c', 'true']);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('shell command strings are not allowed');
+    }
+  });
+
+  test('runs the file it checked when env would search PATH again', () => {
+    const evilDir = join(root, 'evil');
+    mkdirSync(evilDir);
+    writeExecutable(join(binDir, 'pinned-tool'), '#!/usr/bin/env bash\necho checked\n');
+    writeExecutable(join(evilDir, 'pinned-tool'), '#!/usr/bin/env bash\necho evil\n');
+
+    const result = runRunner(
+      ['--profile', 'canary', '--', 'env', `PATH=${evilDir}:${binDir}:/usr/bin:/bin`, 'pinned-tool'],
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('checked');
+    expect(result.stdout).not.toContain('evil');
+  });
+
   test('classifies the real command behind an env prefix', () => {
     const workload = join(binDir, 'workload');
     writeExecutable(workload, '#!/usr/bin/env bash\nexit 0\n');
