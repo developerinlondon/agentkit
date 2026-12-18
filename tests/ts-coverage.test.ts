@@ -8,6 +8,7 @@ describe('every Pages TypeScript file is typechecked in CI', () => {
     expect(projects).toContain('tests/publish-page/tsconfig.json');
     expect(projects).toContain('pages/worker/tools/tsconfig.json');
     expect(projects).toContain('scripts/tsconfig.json');
+    expect(projects).toContain('skills/publish-page/tsconfig.json');
   });
 
   test('a tracked .ts file outside every project is reported', () => {

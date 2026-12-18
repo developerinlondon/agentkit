@@ -11,9 +11,9 @@ pin the diagrams module.
 
 ## [Unreleased]
 
-- ci: **every TypeScript file under `pages/`, `scripts/` and `tests/publish-page/` is now
-  typechecked.** Twelve publish-page test files and all of `scripts/` sat outside every tsconfig CI
-  runs; they are added, with their type errors fixed, and `scripts/check-ts-coverage.ts` fails CI
+- ci: **every TypeScript file under `pages/`, `scripts/`, `skills/publish-page/` and
+  `tests/publish-page/` is now typechecked.** Twelve publish-page test files, all of `scripts/` and
+  the publish client `publish.ts` sat outside every tsconfig CI runs; they are added, with their type errors fixed, and `scripts/check-ts-coverage.ts` fails CI
   when a tracked `.ts` file there is in no CI tsc project. A change under `skills/` or a plugin's
   skill mirror now reruns the skill byte-identity check in affected mode; it did not before.
 - fix(pages): **a deploy that leaves the public examples wrong now fails.** After every worker

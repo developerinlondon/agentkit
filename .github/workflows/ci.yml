@@ -139,9 +139,6 @@ jobs:
       - name: Validate test slice coverage
         run: bun run test:slices
 
-      - name: Check every Pages and scripts TypeScript file is typechecked
-        run: bun scripts/check-ts-coverage.ts
-
       - name: Select critical or affected test mode
         id: test-mode
         run: |
@@ -283,6 +280,10 @@ jobs:
           node node_modules/typescript/bin/tsc -p tests/publish-page/tsconfig.json
           node node_modules/typescript/bin/tsc -p tests/docs/tsconfig.json
           node node_modules/typescript/bin/tsc -p scripts/tsconfig.json
+          node node_modules/typescript/bin/tsc -p skills/publish-page/tsconfig.json
+
+      - name: Check every Pages, scripts and publish skill TypeScript file is typechecked
+        run: bun scripts/check-ts-coverage.ts
 
   docs:
     name: Docs site

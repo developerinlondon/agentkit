@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
-const ROOTS = ["pages", "scripts", "tests/publish-page"];
+const ROOTS = ["pages", "scripts", "skills/publish-page", "tests/publish-page"];
 const CI = ".github/workflows/ci.yml";
 
 export function ciProjects(workflow: string): string[] {
@@ -20,9 +20,9 @@ function coveredFiles(root: string, projects: string[]): Set<string> {
       cwd: root,
       encoding: "utf8",
     });
-    for (const line of listed.split("\n")) {
-      if (line && !line.includes("/node_modules/")) covered.add(relative(root, resolve(root, line)));
-    }
+    const files = listed.split("\n").filter((line) => line && !line.includes("/node_modules/"));
+    if (files.length === 0) throw new Error(`${project} lists no files`);
+    for (const line of files) covered.add(relative(root, resolve(root, line)));
   }
   return covered;
 }
