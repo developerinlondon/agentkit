@@ -99,6 +99,7 @@ describe('agent token verification (401 is one generic answer)', () => {
     ['expired', () => mint({ exp: Math.floor(Date.now() / 1000) - 1, iat: Math.floor(Date.now() / 1000) - 600 })],
     ['act_for in DID form', () => mint({ act_for: `did:web:agentid.rs:${OWNER}`, tenant_owner: `did:web:agentid.rs:${OWNER}` })],
     ['an OIDC token for the same human from the same JWKS', () => mint({ sub: OWNER, aud: 'agentkit-pages', instance_id: undefined, agent_key: undefined })],
+    ['a human DID in the agent slug shape, signed for Pages, without the agent claims', () => mint({ sub: 'did:web:agentid.rs:usr_x:abcdefghjkmn', instance_id: undefined, agent_key: undefined })],
     ['signature from a key not in the JWKS', async () => mint({}, {}, { ...(await keypair('k1')) })],
     ['a one-character signature', async () => (await mint()).replace(/\.[^.]+$/, '.A')],
     ['alg RS256', () => mint({}, { alg: 'RS256' })],
