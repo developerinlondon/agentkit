@@ -43,6 +43,9 @@ const env = {
     async delete(key: string) {
       store.delete(key);
     },
+    async list() {
+      return { objects: [], truncated: false };
+    },
   },
 };
 

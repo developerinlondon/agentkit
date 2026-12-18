@@ -25,6 +25,11 @@ import { completeLogin, startLogin } from "./oidc.js";
 import { SLUG_RE } from "./slug.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+/** @typedef {import("./env").WorkerEnv} WorkerEnv */
+/** @typedef {Record<string, string>} HeaderMap */
+
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 
 // Slugs the site deploy flow may write, gated by SITE_TOKEN instead of
@@ -32,6 +37,7 @@ const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 // writes address `_site/<path>`; the two keyspaces cannot cross, because
 // SLUG_RE's alphabet has no leading underscore for a PUBLISH_TOKEN slug to
 // reach `_site/*` with, and every site key is rooted at `_site/`.
+/** @type {Record<string, string>} */
 const SITE_SLUGS = { "_site": "_site/index.html", "_pages-index": "_site/pages-index.html" };
 const SITE_PREFIX = "_site/";
 
@@ -50,6 +56,7 @@ const DOCS_PREFIX = "docs/";
 const SITE_PAGE_SEGMENT = "[a-z0-9][a-z0-9.-]{0,63}";
 const SITE_PAGE_RE = new RegExp(`^${SITE_PAGE_SEGMENT}(\\/${SITE_PAGE_SEGMENT}){0,7}$`);
 
+/** @type {Record<string, string>} */
 const EXT_TYPES = {
   avif: "image/avif",
   css: "text/css; charset=utf-8",
@@ -114,6 +121,7 @@ const DOCS_HEADERS = {
     "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
 };
 
+/** @param {number} status @param {BodyInit | null} body @param {HeaderMap} headers */
 function html(status, body, headers = BASE_HEADERS) {
   return new Response(body, { status, headers });
 }
@@ -123,6 +131,7 @@ const NOT_FOUND = `<!doctype html><meta charset="utf-8"><title>Not found</title>
 <div style="text-align:center"><h1 style="letter-spacing:-0.02em">404</h1>
 <p>No page lives at this address.</p></div>`;
 
+/** @param {Env} env @param {string} key @param {HeaderMap} headers */
 async function servePage(env, key, headers) {
   const obj = await env.PAGES.get(key);
   if (!obj) return html(404, NOT_FOUND, headers);
@@ -131,6 +140,7 @@ async function servePage(env, key, headers) {
 
 // A *known* extension, not merely a dot: the version segment in `docs/0.4` must
 // keep resolving as a page rather than being looked up as a file.
+/** @param {string} path */
 function assetExt(path) {
   const match = ASSET_EXT_RE.exec(path);
   if (!match) return null;
@@ -138,6 +148,7 @@ function assetExt(path) {
   return Object.hasOwn(EXT_TYPES, ext) ? ext : null;
 }
 
+/** @param {string} path */
 function contentTypeFor(path) {
   const ext = assetExt(path);
   return ext ? EXT_TYPES[ext] : DEFAULT_ASSET_TYPE;
@@ -147,15 +158,18 @@ function contentTypeFor(path) {
 // looser CSP — is confined to this subtree. Outside it the apex still answers
 // only `<slug>/index.html` under `default-src 'none'`, so nothing here can
 // widen how the hand-built marketing pages are addressed or served.
+/** @param {string} path */
 function isDocsPath(path) {
   return path === DOCS_PREFIX.slice(0, -1) || path.startsWith(DOCS_PREFIX);
 }
 
+/** @param {string} path */
 function docsAssetKey(path) {
   if (!isDocsPath(path) || !ASSET_RE.test(path) || !assetExt(path)) return null;
   return `${SITE_PREFIX}${path}`;
 }
 
+/** @param {Env} env @param {string} key @param {string} path */
 async function serveAsset(env, key, path) {
   const obj = await env.PAGES.get(key);
   if (!obj) return new Response("not found\n", { status: 404 });
@@ -176,6 +190,7 @@ async function serveAsset(env, key, path) {
 // null when the slug is not site-space at all. An empty string keeps a
 // malformed sub-path inside site-space, so it is still SITE_TOKEN that must
 // authenticate before the 400 tells anyone the path was rejected.
+/** @param {string} slug */
 function siteKey(slug) {
   if (Object.hasOwn(SITE_SLUGS, slug)) return SITE_SLUGS[slug];
   if (!slug.startsWith(SITE_PREFIX)) return null;
@@ -185,10 +200,12 @@ function siteKey(slug) {
 
 // Shared write-path gate: site slugs need SITE_TOKEN; account pages need a
 // live device credential, the operation's scope, and rate-limit capacity.
+/** @param {Request} request */
 function bearerToken(request) {
   return (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function authorizeWrite(request, env, slug) {
   const token = bearerToken(request);
   const site = siteKey(slug);
@@ -223,6 +240,7 @@ async function authorizeWrite(request, env, slug) {
   return { isSite, key: isSite ? site : `pages/${slug}/index.html` };
 }
 
+/** @param {Env} env @param {string} slug @param {boolean} isSite */
 function publishedUrl(env, slug, isSite) {
   if (!isSite) return `${env.PAGES_URL || "https://pages.agentkit.sbs"}/${slug}`;
   if (slug === "_pages-index") return "https://pages.agentkit.sbs/";
@@ -236,6 +254,7 @@ function publishedUrl(env, slug, isSite) {
   return `https://agentkit.sbs/${path}`;
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function handlePublish(request, env, slug) {
   const gate = await authorizeWrite(request, env, slug);
   if (gate instanceof Response) return gate;
@@ -263,6 +282,7 @@ async function handlePublish(request, env, slug) {
   return Response.json({ ok: true, slug, url: publishedUrl(env, slug, gate.isSite) });
 }
 
+/** @param {Request} request @param {Env} env @param {string} path */
 async function handleAssetWrite(request, env, path) {
   if (!env.SITE_TOKEN || bearerToken(request) !== env.SITE_TOKEN) {
     return new Response("unauthorized\n", { status: 401 });
@@ -287,6 +307,7 @@ async function handleAssetWrite(request, env, path) {
 
 // The deploy can only prune what it can enumerate. Scoped to the docs subtree and
 // SITE_TOKEN, same as the write path: a caller that cannot write cannot list.
+/** @param {Request} request @param {Env} env @param {string} rawPrefix */
 async function handleAssetList(request, env, rawPrefix) {
   if (!env.SITE_TOKEN || bearerToken(request) !== env.SITE_TOKEN) {
     return new Response("unauthorized\n", { status: 401 });
@@ -299,6 +320,7 @@ async function handleAssetList(request, env, rawPrefix) {
   // `docs` would also match a sibling keyspace such as `docsy/`.
   const prefix = `${bare}/`;
   const keys = [];
+  /** @type {string | undefined} */
   let cursor;
   do {
     const page = await env.PAGES.list({ prefix: `${SITE_PREFIX}${prefix}`, cursor });
@@ -308,6 +330,7 @@ async function handleAssetList(request, env, rawPrefix) {
   return Response.json({ ok: true, prefix, keys: keys.sort() });
 }
 
+/** @param {Request} request @param {Env} env @param {string} path */
 async function handleAssetDelete(request, env, path) {
   if (!env.SITE_TOKEN || bearerToken(request) !== env.SITE_TOKEN) {
     return new Response("unauthorized\n", { status: 401 });
@@ -319,6 +342,7 @@ async function handleAssetDelete(request, env, path) {
   return Response.json({ ok: true, deleted: path });
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function handleDelete(request, env, slug) {
   const gate = await authorizeWrite(request, env, slug);
   if (gate instanceof Response) return gate;
@@ -339,10 +363,15 @@ async function handleDelete(request, env, slug) {
   return Response.json({ ok: true, deleted: slug });
 }
 
+/** @param {Request} request */
 function sameOrigin(request) {
   return request.headers.get("origin") === new URL(request.url).origin;
 }
 
+/**
+ * @param {Request} request
+ * @returns {Promise<Record<string, any>>}
+ */
 async function requestBody(request) {
   if (request.headers.get("content-type")?.startsWith("application/json")) return request.json();
   return Object.fromEntries(await request.formData());
@@ -352,6 +381,7 @@ async function requestBody(request) {
 // session stays same-origin. The scope is separate from `pages:write` because
 // enabling a share link changes who can READ the page, which a stolen publish
 // token must not be able to do.
+/** @param {Request} request @param {Env} env @param {string} slug @param {string} bearer */
 async function shareByDevice(request, env, slug, bearer) {
   const credential = await deviceCredential(env, bearer);
   if (!credential) return new Response("unauthorized\n", { status: 401 });
@@ -365,12 +395,14 @@ async function shareByDevice(request, env, slug, bearer) {
   return rateLimitedShareChange(request, env, slug, credential.tokenHash);
 }
 
+/** @param {Awaited<ReturnType<typeof setShareLink>>} result */
 function shareChangeResponse(result) {
   if (result.error === "not found") return new Response("not found\n", { status: 404 });
   if (result.error) return new Response(`share links unavailable: ${result.error}\n`, { status: 503 });
   return Response.json({ ok: true, ...result });
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug @param {string} limiterKey @param {string} [limiterTable] */
 async function rateLimitedShareChange(request, env, slug, limiterKey, limiterTable) {
   const rate = await consumeDeviceWrite(env, limiterKey, limiterTable);
   if (!rate.allowed) {
@@ -384,6 +416,7 @@ async function rateLimitedShareChange(request, env, slug, limiterKey, limiterTab
   return shareChangeResponse(await setShareLink(env, slug, enabled ? "enable" : "off"));
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function handleShare(request, env, slug) {
   const bearer = bearerToken(request);
   if (bearer) return shareByDevice(request, env, slug, bearer);
@@ -400,6 +433,7 @@ async function handleShare(request, env, slug) {
   return shareChangeResponse(result);
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function handleInvite(request, env, slug) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   if (!(await ownerPage(request, env, slug))) return new Response("not found\n", { status: 404 });
@@ -413,6 +447,7 @@ async function handleInvite(request, env, slug) {
   return Response.json({ ok: true, email: String(body.email).trim().toLowerCase() });
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function handleInviteRemove(request, env, slug) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   if (!(await ownerPage(request, env, slug))) return new Response("not found\n", { status: 404 });
@@ -424,6 +459,7 @@ async function handleInviteRemove(request, env, slug) {
   return Response.json({ ok: true });
 }
 
+/** @param {Request} request @param {Env} env */
 async function handleDeviceApprove(request, env) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   const user = await sessionUser(request, env);
@@ -438,6 +474,7 @@ async function handleDeviceApprove(request, env) {
   return Response.json({ ok: true });
 }
 
+/** @param {Request} request @param {Env} env @param {string} tokenHash */
 async function handleDeviceRevoke(request, env, tokenHash) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   const user = await sessionUser(request, env);
@@ -451,9 +488,10 @@ async function handleDeviceRevoke(request, env, tokenHash) {
   return Response.json({ ok: true });
 }
 
+/** @param {string | undefined} value */
 function configuredHost(value) {
   try {
-    return new URL(value).hostname;
+    return new URL(/** @type {string} */ (value)).hostname;
   } catch {
     return null;
   }
@@ -463,12 +501,13 @@ function configuredHost(value) {
 // /access: it lets an owner's browser upgrade a share-link visit to the shell,
 // and lets anyone else fall back to the plain shared page instead of a login
 // wall. Everything else in the query is still rejected.
+/** @param {Request} request @param {Env} env */
 function requestedPageTarget(request, env) {
   const raw = new URL(request.url).searchParams.get("return_to");
   if (!raw) return null;
   try {
     const target = new URL(raw);
-    const pagesOrigin = new URL(env.PAGES_URL).origin;
+    const pagesOrigin = new URL(/** @type {string} */ (env.PAGES_URL)).origin;
     const slug = target.pathname.replace(/^\/+|\/+$/g, "");
     const extraneous = [...target.searchParams.keys()].some((key) => key !== "share");
     const share = target.searchParams.get("share");
@@ -493,11 +532,13 @@ link instead (the Share menu on the page hands one out that works indefinitely).
 
 // The plain=1 marker tells the pages host not to bounce this visit back here,
 // which would otherwise loop for a browser holding an owner cookie.
+/** @param {{ target: URL }} requested */
 function backToSharedPage(requested) {
   requested.target.searchParams.set("plain", "1");
   return new Response(null, { status: 302, headers: { location: requested.target.toString() } });
 }
 
+/** @param {Request} request @param {Env} env */
 async function handlePageAccess(request, env) {
   const requested = requestedPageTarget(request, env);
   if (!requested) return new Response("invalid page target\n", { status: 400 });
@@ -532,6 +573,7 @@ async function handlePageAccess(request, env) {
   return new Response(null, { status: 302, headers: { location: requested.target.toString() } });
 }
 
+/** @param {Request} request */
 function requestedTitle(request) {
   const encoded = request.headers.get("x-page-title");
   if (!encoded) return null;
@@ -545,6 +587,7 @@ function requestedTitle(request) {
 // `servesDocs` separates the two hosts that reach this handler: the docs host
 // serves the `docs/` subtree, the marketing host no longer does. Writes are
 // unaffected — an `api/site/...` path is not a docs path.
+/** @param {Request} request @param {Env} env @param {string} path */
 async function handleSiteRequest(request, env, path, servesDocs = false) {
   if (
     (request.method === "PUT" || request.method === "DELETE")
@@ -580,6 +623,7 @@ async function handleSiteRequest(request, env, path, servesDocs = false) {
   return servePage(env, `_site/${path}/index.html`, BASE_HEADERS);
 }
 
+/** @param {Request} request @param {Env} env @param {string} path */
 async function handleAccountRequest(request, env, path) {
   if (request.method === "PUT" && path.startsWith("api/pages/")) {
     return handlePublish(request, env, path.slice("api/pages/".length));
@@ -649,17 +693,20 @@ async function handleAccountRequest(request, env, path) {
 const OWNER_HINT_COOKIE = "agentkit_owner";
 const OWNER_HINT_MAX_SLUGS = 24;
 
+/** @param {Request} request */
 function ownerHintSlugs(request) {
   return (cookieValue(request, OWNER_HINT_COOKIE) || "").split("|")
     .filter((known) => SLUG_RE.test(known));
 }
 
+/** @param {Request} request @param {string} slug */
 function ownerHintCookie(request, slug) {
   const slugs = [slug, ...ownerHintSlugs(request).filter((known) => known !== slug)]
     .slice(0, OWNER_HINT_MAX_SLUGS);
   return `${OWNER_HINT_COOKIE}=${slugs.join("|")}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=15552000`;
 }
 
+/** @param {Env} env @param {Request} request @param {string | null} share */
 function redirectToAccess(env, request, share) {
   const target = new URL(request.url);
   target.search = "";
@@ -672,6 +719,7 @@ function redirectToAccess(env, request, share) {
   });
 }
 
+/** @param {Request} request @param {Env} env @param {string} path */
 async function handlePagesRequest(request, env, path) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return html(404, NOT_FOUND, PAGE_HEADERS);
@@ -696,7 +744,7 @@ async function handlePagesRequest(request, env, path) {
   }
   const manage = url.searchParams.get("manage");
   if (grant.owner && manage) {
-    return html(200, await shellDocument(env, path, page), {
+    return html(200, await shellDocument(env, path, /** @type {Row} */ (page)), {
       ...SHELL_HEADERS,
       "set-cookie": ownerHintCookie(request, path),
     });
@@ -723,6 +771,7 @@ const EMBED_HEADERS = {
 // (the floating mid-edge tab this replaces could). The bar also keeps the
 // address bar honest: the durable share URL when sharing is on, the clean page
 // URL when it is off — never the personal, expiring access pass.
+/** @param {Env} env @param {string} slug @param {Row} page */
 async function shellDocument(env, slug, page) {
   const title = escapeHtml(page.title || slug);
   const dashboard = `${env.ACCOUNT_URL}/dashboard#page-${slug}`;
@@ -821,8 +870,10 @@ setTimeout(function(){$("aks-copy").textContent="Copy link"},1500);
 })()</script></body></html>`;
 }
 
+/** @type {Record<string, string>} */
 const SHARE_ACTIONS = { enable: "enable", rotate: "rotate", off: "off" };
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 async function handleOwnerShare(request, env, slug) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   if (!SLUG_RE.test(slug) || !env.DB) return new Response("not found\n", { status: 404 });
@@ -851,7 +902,9 @@ async function handleOwnerShare(request, env, slug) {
 }
 
 export default {
-  async fetch(request, env) {
+  /** @param {Request} request @param {WorkerEnv} workerEnv */
+  async fetch(request, workerEnv) {
+    const env = /** @type {Env} */ (workerEnv);
     const url = new URL(request.url);
     const host = url.hostname;
     const path = url.pathname.replace(/\/+$/, "").replace(/^\/+/, "");

@@ -43,3 +43,7 @@ export interface Env {
   MAX_PAGES_PER_USER?: string;
   DEVICE_TOKEN_TTL_SECONDS?: string;
 }
+
+// What the runtime hands the fetch entry: the site and docs hosts run without D1,
+// and account code is reached only behind the router's and handlers' `env.DB` checks.
+export type WorkerEnv = Omit<Env, "DB"> & { DB?: D1Database };
