@@ -55,6 +55,11 @@ row has no known owner, so no account may claim it. Every page published before 
 has a row in its owner's account; the three examples linked from the public Pages index are rows
 with `visibility = 'public'`.
 
+An example deleted and published again comes back as an ordinary private page. Content left in
+R2 without a row (an account row deleted by an operator cascades its pages) cannot be claimed by
+anyone; `bun pages/worker/tools/orphans.ts` lists it and `--delete` removes it, with the Pages
+deploy token in `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+
 The sign-in state is bound to the starting browser by a `__Host-agentkit_oauth` cookie, and the
 callback checks RFC 9207 `iss` when the issuer sends it.
 

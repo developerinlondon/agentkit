@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(pages): **a deploy that leaves the public examples wrong now fails.** A migration checks that
+  a database holding accounts ends with all three examples owned by the operator and public, and
+  aborts otherwise, instead of the earlier silent skip. `pages/worker/tools/orphans.ts` lists page
+  content left in R2 without an owner record and deletes it with `--delete`.
 - fix(pages): **the three public example pages can no longer be claimed by another account.** They
   had no owner record, so publishing to their slug made any account their owner and replaced them.
   A migration gives them public rows in the operator's account, and publishing to any stored page

@@ -313,7 +313,7 @@ test('migration 0007 links every account and leaves every child row in place', (
         (sqlite.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
       );
     const before = counts();
-    for (const file of files.filter((name) => name >= '0007')) sqlite.run(readFileSync(new URL(file, migrationsUrl), 'utf8'));
+    for (const file of files.filter((name) => name >= '0007' && name < '0008')) sqlite.run(readFileSync(new URL(file, migrationsUrl), 'utf8'));
 
     expect(counts()).toEqual(before);
     expect(sqlite.query("SELECT share_enabled, share_generation FROM pages WHERE slug = 'kept'").get())
