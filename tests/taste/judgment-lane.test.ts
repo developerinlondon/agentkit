@@ -137,6 +137,20 @@ function budgetLeaving(ms: number): Budget {
   return budget;
 }
 
+// Exactly this much left when the provider is asked: the real git calls that
+// find the commit get their own cap and are not charged, so a slow runner's git
+// cannot push the provider under the floor.
+function providerLeaving(ms: number): Budget {
+  const budget = budgetLeaving(ms);
+  let asked = 0;
+  return {
+    grant: (maxMs: number) => (asked = maxMs) === JUDGMENT_CALL_MS ? budget.grant(maxMs) : maxMs,
+    spend: (spent: number) => {
+      if (asked === JUDGMENT_CALL_MS) budget.spend(spent);
+    },
+  };
+}
+
 // A git that never answers, so the only thing that ends it is the deadline.
 function stallingGit(): string {
   const dir = scratch();
@@ -166,7 +180,7 @@ describe('a budget too short to finish a step is reported as spent', () => {
     const stub = provider({ noul: 0.99 });
     const outcome = await evaluate({}, {
       url: stub.url,
-      budget: budgetLeaving(JUDGMENT_FLOOR_MS + 1500),
+      budget: providerLeaving(JUDGMENT_FLOOR_MS + 1500),
     });
 
     expect(outcome.verdict).toBe('fires');
@@ -192,14 +206,11 @@ describe('a budget too short to finish a step is reported as spent', () => {
     expect(outcome.verdict === 'unchecked' ? outcome.detail : '').toContain('git could not be run');
   }, 10000);
 
-  // Margins here are wide on purpose: the real git diff before the provider
-  // spends from the same budget, and a slow runner must not push it under the
-  // floor before the provider is reached. 2500ms left is still under the cap.
   test('a provider call cut off by the budget says the budget ran out', async () => {
     const stub = provider({ hang: true });
     const outcome = await evaluate({}, {
       url: stub.url,
-      budget: budgetLeaving(JUDGMENT_FLOOR_MS + 1500),
+      budget: providerLeaving(JUDGMENT_FLOOR_MS + 1500),
     });
 
     expect(outcome).toEqual({ verdict: 'unchecked', detail: BUDGET_SPENT });
@@ -211,7 +222,7 @@ describe('a budget too short to finish a step is reported as spent', () => {
     const outcome = await evaluate({}, {
       url: stub.url,
       env: { TYPESAFE_TIMEOUT_MS: '3500' },
-      budget: budgetLeaving(JUDGMENT_FLOOR_MS + 1500),
+      budget: providerLeaving(JUDGMENT_FLOOR_MS + 1500),
     });
 
     expect(outcome).toEqual({ verdict: 'unchecked', detail: BUDGET_SPENT });
@@ -223,7 +234,7 @@ describe('a budget too short to finish a step is reported as spent', () => {
     const stub = provider({ status: 500 });
     const outcome = await evaluate({}, {
       url: stub.url,
-      budget: budgetLeaving(JUDGMENT_FLOOR_MS + 1500),
+      budget: providerLeaving(JUDGMENT_FLOOR_MS + 1500),
     });
 
     expect(outcome.verdict).toBe('unchecked');
