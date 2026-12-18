@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 const PUBLISH = new URL('../../../skills/publish-page/publish.ts', import.meta.url).pathname;
 const RECORDER = new URL('./fixtures/record-fetch.ts', import.meta.url).pathname;
+const STUB = new URL('./fixtures/stub-agent-fetch.ts', import.meta.url).pathname;
 const roots: string[] = [];
 
 afterEach(() => {
@@ -59,3 +60,38 @@ test('a named agent with an overridden endpoint never contacts the engine and sa
     server.stop(true);
   }
 });
+
+for (const status of [200, 401, 500]) {
+  test(`the minted AgentID token never reaches stdout or stderr (Pages answers ${status})`, async () => {
+    const home = mkdtempSync(join(tmpdir(), 'publish-process-'));
+    roots.push(home);
+    mkdirSync(join(home, '.config/agentid/prod/agents'), { recursive: true });
+    writeFileSync(join(home, '.config/agentid/prod/agents/k7mq2xw9ab3c.json'), JSON.stringify({
+      did: 'did:web:agentid.rs:usr_owner:k7mq2xw9ab3c',
+      private_key: Buffer.alloc(32, 7).toString('base64url'),
+      engine: 'https://auth.agentid.rs',
+    }));
+    writeFileSync(join(home, 'page.md'), '# hello\n');
+    const token = `eyJ.sentinel-${crypto.randomUUID()}.sig`;
+
+    const run = Bun.spawn(['bun', '--preload', STUB, PUBLISH, '--slug', 'probe', '--file', join(home, 'page.md')], {
+      env: {
+        PATH: process.env.PATH!,
+        HOME: home,
+        AGENTKIT_PAGES_AGENT: 'k7mq2xw9ab3c',
+        AGENTKIT_PAGES_REPO: join(home, 'no-repo'),
+        FETCH_LOG: join(home, 'fetch.log'),
+        STUB_TOKEN: token,
+        STUB_PAGES_STATUS: String(status),
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const [code, stdout, stderr] = await Promise.all([run.exited, new Response(run.stdout).text(), new Response(run.stderr).text()]);
+
+    expect(code === 0).toBe(status === 200);
+    expect(readFileSync(join(home, 'fetch.log'), 'utf8')).toContain(`Bearer ${token}`);
+    expect(stdout).not.toContain('sentinel');
+    expect(stderr).not.toContain('sentinel');
+  });
+}

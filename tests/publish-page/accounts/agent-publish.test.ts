@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
 import { agentClaim } from '../../../pages/worker/src/agent-authority.js';
 import { resetJwksCache, verifyAgentToken } from '../../../pages/worker/src/agent-token.js';
+import { PAGES_SERVICE_DID } from '../../../skills/publish-page/agent-auth.ts';
 import { ACCOUNT_URL, accountEnv, accountPost, openDatabases, publish, signedIn } from '../account-harness.ts';
 
 const ISSUER = 'https://auth.agentid.rs/auth';
@@ -151,6 +152,25 @@ describe('whose account the agent publishes into (403 with a reason)', () => {
     expect(rows(s, "SELECT owner_id, publisher_did FROM pages WHERE slug = 'agent-page'"))
       .toEqual([{ owner_id: 'user-a', publisher_did: AGENT }]);
     expect(rows(s, "SELECT actor, outcome FROM page_audit WHERE action = 'publish'")).toEqual([{ actor: AGENT, outcome: 'ok' }]);
+  });
+
+  test('a token shaped exactly like a live AgentID 0.7.12 token publishes', async () => {
+    const s = await setup();
+    const tenant = 'usr_IdsWGBmwD6ONyn4964POeQ';
+    const agent = `did:web:agentid.rs:${tenant}:zz7r6tbhh86e`;
+    s.database.sqlite.run(`UPDATE identities SET subject = ? WHERE provider = 'agentid' AND user_id = 'user-a'`, [tenant]);
+    s.env.PAGES_SERVICE_DID = PAGES_SERVICE_DID;
+    signer = await keypair('kid_xG-k9j6fSCUBYqoqoPicwg');
+    const token = await mint({
+      aud: PAGES_SERVICE_DID, sub: agent, act_for: tenant, tenant_owner: tenant,
+      instance_id: 'inst_nOpS_IUAR0TPrjGE', blueprint_id: 'bpt_SAhpJ_F2LjT85pj_', agent_key: 'key-vxglmpntvb',
+      jti: undefined,
+    });
+    expect(Object.keys(JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()))).not.toContain('jti');
+    const response = await worker.fetch(publish(token, '<h1>live</h1>', 'live-page'), s.env);
+    expect(response.status).toBe(200);
+    expect(rows(s, "SELECT owner_id, publisher_did FROM pages WHERE slug = 'live-page'"))
+      .toEqual([{ owner_id: 'user-a', publisher_did: agent }]);
   });
 });
 
