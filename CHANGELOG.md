@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(install): **skill dependencies survive an install that runs without Bun on `PATH`.** Unattended
+  installs (Ansible `become`, `sudo -u <user> -H`, systemd units) now find Bun at `$BUN_INSTALL/bin/bun`
+  or `~/.bun/bin/bun`. With no Bun at all, a reinstall keeps the skill's existing `node_modules`
+  instead of deleting it, so publish-page and diagram keep working.
 - feat(rules): **`ui-baseline` rule also points at the `ui-foundation` taste**, and loads for vanilla-JS dashboard and console assets.
 - refactor(pages): **the Pages worker typechecks under TypeScript `strict`.** Every function in
   `pages/worker/src` carries JSDoc types against a hand-written `env.d.ts`, and
