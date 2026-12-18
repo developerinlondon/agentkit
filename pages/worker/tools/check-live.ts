@@ -1,5 +1,6 @@
 // Run after every deploy: the public examples must be readable anonymously and
-// a slug nobody published must not be, or the run fails.
+// a slug nobody published must not be, or the run fails. This proves they load,
+// not who owns them; ownership holds because rowless content cannot be claimed.
 export const EXAMPLES = ['skill-test', 'skill-test/deck', 'design/agentkit-pages'];
 
 export async function liveProblems(base: string, fetcher: typeof fetch = fetch): Promise<string[]> {
@@ -7,8 +8,14 @@ export async function liveProblems(base: string, fetcher: typeof fetch = fetch):
   const expected: [string, number][] = [...EXAMPLES.map((slug): [string, number] => [slug, 200]), [unknown, 404]];
   const problems: string[] = [];
   for (const [slug, status] of expected) {
-    const response = await fetcher(`${base}/${slug}`, { redirect: 'manual' });
-    if (response.status !== status) problems.push(`${slug}: HTTP ${response.status}, expected ${status}`);
+    let response: Response;
+    try {
+      response = await fetcher(`${base}/${slug}`, { redirect: 'manual' });
+    } catch (error) {
+      problems.push(`${slug}: network error (${error instanceof Error ? error.message : String(error)}), expected ${status}`);
+      continue;
+    }
+    if (response.status !== status) problems.push(`${slug}: wrong status HTTP ${response.status}, expected ${status}`);
   }
   return problems;
 }

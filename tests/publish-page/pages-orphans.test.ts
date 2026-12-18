@@ -45,7 +45,7 @@ test('listing names only the slugs without a row', async () => {
 test('the R2 cursor is URL-encoded', async () => {
   let calls = 0;
   const paths: string[] = [];
-  const api: Cloudflare = async (path, init = {}) => {
+  const api: Cloudflare = async (path) => {
     paths.push(path);
     if (path.includes('/d1/')) return { success: true, result: [{ results: [{ slug: 'a' }] }] };
     calls += 1;
@@ -80,3 +80,13 @@ test('delete with no slugs named does nothing', async () => {
   await expect(deleteOrphans(api, [], () => {})).rejects.toThrow('name the slugs');
   expect(deleted).toEqual([]);
 });
+
+test.each([['../secret'], ['pages/x/index.html'], ['UPPER'], ['a//b'], ['']])(
+  'a name that is not a page slug (%p) stops the run before any check or delete',
+  async (bad) => {
+    const { api, deleted, paths } = fake(() => []);
+    await expect(deleteOrphans(api, ['b', bad], () => {})).rejects.toThrow('not page slugs');
+    expect(deleted).toEqual([]);
+    expect(paths).toEqual([]);
+  },
+);
