@@ -116,8 +116,10 @@ describe('git-police', () => {
   describe('reads the push refspecs, not every word of the command', () => {
     const allowed = [
       'git push -u origin feat/x -o merge_request.create -o merge_request.target=main',
+      'git push origin feat/x -o merge_request.target=main',
       'git push origin feat/x && glab mr create --target-branch main --assignee @me',
-      'git push origin feat/x; glab mr create --target-branch main',
+      'git push origin feat/x; glab mr create -b main',
+      'git push -u mirror main',
     ];
     const blocked = [
       'git push -o ci.skip origin main',
@@ -126,7 +128,21 @@ describe('git-police', () => {
       'git push origin +main',
       'git push origin refs/heads/main',
       'git push --push-option=x origin main',
+      'git push origin main',
       'git push origin feat/x && git push origin main',
+      '(cd /tmp && git push origin feat/x:main)',
+      '(git push origin feat/x:main)',
+      'echo $(git push origin feat/x:main)',
+      'echo `git push origin feat/x:main`',
+      'git push origin feat/x:main>/dev/null',
+      'git push origin feat/x:main""',
+      'git push origin ${B:-main}',
+      '\\git push origin feat/x:main',
+      'cat <<< x\ngit push origin feat/x:main',
+      'cat <<EOF1\nhi\nEOF1\ngit push origin feat/x:main',
+      'echo $((1<<X))\ngit push origin feat/x:main',
+      '# see <<EOF\ngit push origin feat/x:main',
+      'git push 2>&1 origin main',
     ];
 
     for (const cmd of allowed) {
@@ -374,8 +390,9 @@ describe("git-police cannot be walked around", () => {
 
   const pushAllowed = [
     "git push -u origin feat/x -o merge_request.create -o merge_request.target=main",
+    "git push origin feat/x -o merge_request.target=main",
     "git push origin feat/x && glab mr create --target-branch main --assignee @me",
-    "cat > f <<'EOF'\ngit push origin main\nEOF",
+    "git push origin feat/x; glab mr create -b main",
     "git push -u mirror main",
   ];
   const pushBlocked = [
@@ -386,7 +403,20 @@ describe("git-police cannot be walked around", () => {
     "git push origin refs/heads/main",
     "git push --push-option=x origin main",
     "git push origin main",
-    "cat <<'EOF'; git push origin main\nbody\nEOF",
+    "(cd /tmp && git push origin feat/x:main)",
+    "(git push origin feat/x:main)",
+    "echo $(git push origin feat/x:main)",
+    "echo `git push origin feat/x:main`",
+    "git push origin feat/x:main>/dev/null",
+    'git push origin feat/x:main""',
+    "git push origin ${B:-main}",
+    "\\git push origin feat/x:main",
+    "cat <<< x\ngit push origin feat/x:main",
+    "cat <<EOF1\nhi\nEOF1\ngit push origin feat/x:main",
+    "echo $((1<<X))\ngit push origin feat/x:main",
+    "# see <<EOF\ngit push origin feat/x:main",
+    "git push 2>&1 origin main",
+    "cat > f <<'EOF'\ngit push origin main\nEOF",
   ];
   for (const cmd of pushAllowed) {
     test(`push parsing allows: ${JSON.stringify(cmd)}`, () => {

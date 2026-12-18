@@ -128,70 +128,49 @@ function isForgeWriteCommand(command: string): boolean {
   );
 }
 
-const PUSH_VALUE_FLAGS = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
-
-interface PushSegment {
-  remote: string;
-  dests: string[];
-}
-
-// One entry per `git ... push` segment (split on ; && || | & newline). The
-// remote is the first positional after `push` ('' for the implicit upstream)
-// and the rest are refspecs reduced to the branch they update. Push options
-// and --repo/--receive-pack/--exec take a value that is not a remote.
-// Branch protection guards the canonical repo (origin); pushes naming a
-// different remote are mirror syncs of refs that already went through review.
-function pushSegments(command: string): PushSegment[] {
-  const segments: PushSegment[] = [];
-  for (const seg of command.split(/[;&|\n]/)) {
-    const t = seg.trim().split(/\s+/);
-    const gi = t.findIndex((tok) => /(^|\/)git$/.test(tok));
-    if (gi < 0) continue;
-    let pi = -1;
-    for (let j = gi + 1; j < t.length; j++) {
-      if (t[j] === 'push') {
-        pi = j;
-        break;
-      }
-      if (!t[j].startsWith('-')) break;
-      const next = t[j + 1];
-      if (next !== undefined && !next.startsWith('-') && next !== 'push') j++;
+// The remote a push targets: the first non-flag token after `push` ('' for
+// the implicit upstream). Branch protection guards the canonical repo
+// (origin); pushes naming a different remote are mirror syncs of refs that
+// already went through review there.
+function pushRemote(command: string): string {
+  const after = command.match(/\bpush\b([\s\S]*)/i)?.[1] ?? '';
+  const t = after.trim().split(/\s+/).filter(Boolean);
+  for (let j = 0; j < t.length; j++) {
+    const tok = t[j];
+    if (['-o', '--push-option', '--repo', '--receive-pack', '--exec'].includes(tok)) {
+      j++;
+      continue;
     }
-    if (pi < 0) continue;
-
-    let remote: string | undefined;
-    const dests: string[] = [];
-    let endOpts = false;
-    for (let k = pi + 1; k < t.length; k++) {
-      const tok = t[k];
-      if (!endOpts && tok === '--') {
-        endOpts = true;
-        continue;
-      }
-      if (!endOpts && tok.startsWith('-')) {
-        if (PUSH_VALUE_FLAGS.has(tok)) k++;
-        continue;
-      }
-      if (remote === undefined) {
-        remote = tok;
-        continue;
-      }
-      let d = tok.replace(/^\+/, '');
-      if (d.includes(':')) d = d.slice(d.indexOf(':') + 1);
-      dests.push(d.replace(/^refs\/heads\//, '').toLowerCase());
+    if (tok === '--recurse-submodules' && /^(check|on-demand|only|no)$/.test(t[j + 1] ?? '')) {
+      j++;
+      continue;
     }
-    segments.push({ remote: remote ?? '', dests });
+    if (/^[0-9&]*[<>]+&?$/.test(tok)) {
+      j++;
+      continue;
+    }
+    if (/^[0-9]*[<>]/.test(tok) || tok.startsWith('-')) continue;
+    return tok;
   }
-  return segments;
+  return '';
 }
 
-function pushesToOrigin(segments: PushSegment[]): PushSegment[] {
-  return segments.filter((s) => s.remote === '' || s.remote === 'origin');
-}
-
+// Push-option values are masked and chained commands judged one by one, so a
+// branch named only in `-o merge_request.target=main` or in a later command
+// is not mistaken for the push target. A lone `&` is not a separator.
 function isGitPushToProtected(command: string): boolean {
-  const protectedNames = PROTECTED_BRANCHES.map((b) => b.toLowerCase());
-  return pushesToOrigin(pushSegments(command)).some((s) => s.dests.some((d) => protectedNames.includes(d)));
+  const masked = command
+    .replace(/(^|\s)(-o|--push-option)(=|\s+)[^\s;&|()]+/g, '$1$2 _')
+    .replace(/(^|\s)-o[^\s;&|()=-][^\s;&|()]*/g, '$1-o_');
+  for (const line of masked.split(/&&|[;|\n]/)) {
+    if (!/\bgit\b.*\bpush\b/i.test(line)) continue;
+    const remote = pushRemote(line);
+    if (remote && remote !== 'origin') continue;
+    for (const branch of PROTECTED_BRANCHES) {
+      if (new RegExp(`\\bpush\\b.*\\b${branch}\\b`, 'i').test(line)) return true;
+    }
+  }
+  return false;
 }
 
 function isForcePush(command: string): boolean {
@@ -292,7 +271,7 @@ export default async function gitPolice(ctx: PluginInput) {
         );
       }
 
-      if (pushesToOrigin(pushSegments(stripped)).length > 0) {
+      if (/\bgit\b.*\bpush\b/i.test(stripped) && !isGitPushToProtected(stripped)) {
         const branch = getCurrentBranch(ctx.directory);
         if (branch && PROTECTED_BRANCHES.includes(branch)) {
           throw new Error(
