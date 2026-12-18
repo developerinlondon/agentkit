@@ -15,6 +15,10 @@ pin the diagrams module.
   `pages/worker/src` carries JSDoc types against a hand-written `env.d.ts`, and
   `pages/worker/tsconfig.json` turns `strict` on, so CI now rejects an implicit `any` or an
   unchecked null there. No runtime behaviour changes.
+- fix: **`bounded-run` keeps the invoked command name instead of canonicalizing it.** Multicall
+  binaries (rustup proxies, mise shims, busybox) dispatch on argv[0], so `~/.cargo/bin/cargo` ran
+  as `rustup`. The invoked name and the symlink target are both still checked against the refused
+  commands.
 - ci: **every TypeScript file under `pages/`, `scripts/`, `skills/publish-page/` and
   `tests/publish-page/` is now typechecked.** Twelve publish-page test files, all of `scripts/` and
   the publish client `publish.ts` sat outside every tsconfig CI runs; they are added, with their type errors fixed, and `scripts/check-ts-coverage.ts` fails CI
