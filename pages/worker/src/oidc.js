@@ -1,36 +1,46 @@
 import { cookieValue, randomToken, sha256 } from "./accounts.js";
 import { resolveSignIn } from "./identities.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
 const STATE_TTL_SECONDS = 600;
 const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 // Binds the callback to the browser that started the sign-in, so a callback
 // URL replayed into someone else's browser cannot sign them in as the attacker.
 const STATE_COOKIE = "__Host-agentkit_oauth";
 
+/** @param {string | null} value */
 function safeReturnTo(value) {
   return value?.startsWith("/") && !value.startsWith("//") ? value : "/dashboard";
 }
 
+/** @param {Uint8Array} bytes */
 function base64Url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** @param {string} verifier */
 async function pkceChallenge(verifier) {
   return base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
+/** @param {Env} env */
 function configured(env) {
   return Boolean(env.DB && env.ACCOUNT_URL && env.OIDC_ISSUER && env.OIDC_CLIENT_ID);
 }
 
+/** @param {string} value @param {number} maxAge */
 function stateCookie(value, maxAge) {
   return `${STATE_COOKIE}=${value}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+/** @param {string} message @param {number} status */
 function refuse(message, status) {
   return new Response(message, { status, headers: { "set-cookie": stateCookie("", 0) } });
 }
 
+/** @param {Request} request @param {Env} env */
 export async function startLogin(request, env) {
   if (!configured(env)) return new Response("authentication is not configured\n", { status: 503 });
   const state = randomToken();
@@ -43,7 +53,7 @@ export async function startLogin(request, env) {
   ).bind(await sha256(state), verifier, returnTo, now + STATE_TTL_SECONDS).run();
   const target = new URL(`${env.OIDC_ISSUER}/authorize`);
   target.searchParams.set("response_type", "code");
-  target.searchParams.set("client_id", env.OIDC_CLIENT_ID);
+  target.searchParams.set("client_id", /** @type {string} */ (env.OIDC_CLIENT_ID));
   target.searchParams.set("redirect_uri", `${env.ACCOUNT_URL}/auth/callback`);
   target.searchParams.set("scope", "openid email profile");
   target.searchParams.set("state", state);
@@ -56,13 +66,14 @@ export async function startLogin(request, env) {
 }
 
 // Public PKCE client: AgentID holds no secret for Pages.
+/** @param {Env} env @param {string} code @param {string} verifier */
 async function exchangeCode(env, code, verifier) {
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
     redirect_uri: `${env.ACCOUNT_URL}/auth/callback`,
     code_verifier: verifier,
-    client_id: env.OIDC_CLIENT_ID,
+    client_id: /** @type {string} */ (env.OIDC_CLIENT_ID),
   });
   const oidcFetch = env.OIDC_FETCH || fetch;
   const response = await oidcFetch(`${env.OIDC_ISSUER}/token`, {
@@ -79,6 +90,7 @@ async function exchangeCode(env, code, verifier) {
   return userinfo.ok ? userinfo.json() : null;
 }
 
+/** @param {Request} request @param {Env} env */
 export async function completeLogin(request, env) {
   if (!configured(env)) return new Response("authentication is not configured\n", { status: 503 });
   const url = new URL(request.url);

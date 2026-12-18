@@ -1,6 +1,7 @@
 import { Database, type SQLQueryBindings } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import worker from '../../pages/worker/src/worker.js';
+import type { Env } from '../../pages/worker/src/env';
 
 export const openDatabases: Database[] = [];
 export const ACCOUNT_URL = 'https://account.agentkit.sbs';
@@ -26,10 +27,10 @@ export function d1() {
             return statement;
           },
           async first() {
-            return sqlite.query(sql).get(...values);
+            return sqlite.query<Record<string, unknown>, SQLQueryBindings[]>(sql).get(...values);
           },
           async all() {
-            return { results: sqlite.query(sql).all(...values) };
+            return { results: sqlite.query<Record<string, unknown>, SQLQueryBindings[]>(sql).all(...values) };
           },
           async run() {
             return statement.runNow();
@@ -42,8 +43,8 @@ export function d1() {
         return statement;
       },
       // D1 runs a batch as one transaction: any failure rolls every statement back.
-      async batch(statements: { runNow(): unknown }[]) {
-        return sqlite.transaction(() => statements.map((statement) => statement.runNow()))();
+      async batch(statements: unknown[]) {
+        return sqlite.transaction(() => statements.map((statement) => (statement as { runNow(): unknown }).runNow()))();
       },
     },
   };
@@ -120,9 +121,8 @@ export async function accountEnv() {
     `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
      SELECT 'assay', id, id, email, 1, created_at FROM users`,
   );
-  // Loosely typed on purpose: tests override optional Worker vars (rate
-  // limits, quotas, OIDC fetch stubs) that the base literal never carries.
-  const env: Record<string, unknown> = {
+  // Open-ended on purpose: tests also set vars the Worker never reads.
+  const env: Env & Record<string, unknown> = {
       DB: database.binding,
       PAGES: pages,
       SITE_TOKEN: 'site-secret',

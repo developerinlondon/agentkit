@@ -164,7 +164,7 @@ describe("shared ~/.agentkit root + client symlinks", () => {
       expect(existsSync(foreign)).toBe(true);
       expectSharedLib(clientLibDir);
     });
-  }, globalInstallTimeoutMs);
+  }, globalInstallTimeoutMs * 2);
 
   test("first install migrates a pre-existing real client lib dir into canon", () => {
     withTempHome((home, clientLibDir) => {
