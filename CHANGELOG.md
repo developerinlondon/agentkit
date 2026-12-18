@@ -15,6 +15,9 @@ pin the diagrams module.
   `pages/worker/src` carries JSDoc types against a hand-written `env.d.ts`, and
   `pages/worker/tsconfig.json` turns `strict` on, so CI now rejects an implicit `any` or an
   unchecked null there. No runtime behaviour changes.
+- fix: **`bounded-run` closes three gaps in its command-string and wrapper checks.** A busybox applet
+  given by path (`busybox /bin/sh -c`) and `hush` are now refused, and a link named `env` that
+  points at a forbidden command is refused.
 - fix: **`bounded-run` keeps the invoked command name instead of canonicalizing it.** Multicall
   binaries (rustup proxies, mise shims, busybox) dispatch on argv[0], so `~/.cargo/bin/cargo` ran
   as `rustup`. The invoked name and the symlink target are both still checked against the refused

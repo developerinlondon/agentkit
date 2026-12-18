@@ -290,7 +290,7 @@ build_clean_environment() {
 	local -a allowed=(
 		HOME USER LOGNAME PATH SHELL TERM COLORTERM LANG LANGUAGE LC_ALL TZ
 		XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME
-		BUN_INSTALL CARGO_HOME RUSTUP_HOME GOCACHE GOMODCACHE GOPATH
+		BUN_INSTALL CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR RUSTUP_HOME GOCACHE GOMODCACHE GOPATH
 		GOMEMLIMIT GOMAXPROCS NODE_OPTIONS PLAYWRIGHT_BROWSERS_PATH
 		D2_BIN CI NO_COLOR FORCE_COLOR SSH_AUTH_SOCK
 	)
@@ -336,12 +336,13 @@ resolve_path() {
 }
 
 # The invoked name is checked by the caller; the symlink target is checked here
-# so a link named `cargo` pointing at docker is still refused.
+# so a link named `cargo` pointing at docker is still refused. An optional second
+# argument names a target that is allowed, for the `env` wrapper itself.
 reject_resolved_command() {
 	local canonical
 	canonical="$("$REALPATH_BIN" -e -- "$1")"
 	CANONICAL_CHILD="${canonical##*/}"
-	reject_command_basename "$CANONICAL_CHILD"
+	[[ "$CANONICAL_CHILD" == "${2:-}" ]] || reject_command_basename "$CANONICAL_CHILD"
 }
 
 # `env VAR=1 bun test` is the child that matters; classifying the literal `env`
@@ -389,6 +390,7 @@ resolve_command() {
 		reject_resolved_command "$executable"
 		return 0
 	fi
+	reject_resolved_command "$executable" env
 	child="$(resolve_path "${COMMAND[$CHILD_INDEX]}")"
 	[[ -n "$child" && -x "$child" ]] \
 		|| die "command '${COMMAND[$CHILD_INDEX]}' is not an executable file" "$EX_USAGE"
@@ -401,10 +403,11 @@ inspect_command_arguments() {
 	for name in "${COMMAND[CHILD_INDEX]##*/}" "$CANONICAL_CHILD"; do
 		if [[ "$name" == busybox ]]; then
 			name="${COMMAND[first]:-}"
+			name="${name##*/}"
 			first=$((CHILD_INDEX + 2))
 		fi
 		case "$name" in
-		ash | bash | dash | fish | ksh | mksh | sh | zsh)
+		ash | bash | dash | fish | hush | ksh | mksh | sh | zsh)
 			for argument in "${COMMAND[@]:first}"; do
 				case "$argument" in
 				--command | --command=*)
