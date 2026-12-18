@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- ci: **every TypeScript file under `pages/` and `tests/publish-page/` is now typechecked.** Twelve
+  publish-page test files sat outside every tsconfig CI runs; they are added, with their four type
+  errors fixed, and `scripts/check-ts-coverage.ts` fails CI when a tracked `.ts` file there is in
+  no CI tsc project.
 - fix(pages): **a deploy that leaves the public examples wrong now fails.** After every worker
   deploy, CI fetches the three examples anonymously and requires 200, and a made-up slug must
   answer 404. `pages/worker/tools/orphans.ts` lists page content left in R2 without an owner

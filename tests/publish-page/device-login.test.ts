@@ -39,7 +39,7 @@ describe('publish-page device login', () => {
     const token = await loadOrAuthorize({
       endpoint: 'https://account.agentkit.sbs',
       tokenPath: path,
-      fetcher: async () => { throw new Error('network must not be called'); },
+      fetcher: (async () => { throw new Error('network must not be called'); }) as unknown as typeof fetch,
     });
 
     expect(token).toBe('existing-token');
@@ -68,10 +68,10 @@ describe('publish-page device login', () => {
       endpoint: 'https://account.agentkit.sbs',
       tokenPath: path,
       deviceName: 'Test Mac',
-      fetcher: async (_url, init) => {
+      fetcher: (async (_url: RequestInfo | URL, init?: RequestInit) => {
         if (init?.body) authorizationBodies.push(JSON.parse(String(init.body)));
         return responses.shift()!;
-      },
+      }) as unknown as typeof fetch,
       sleep: async () => {},
       open: (url) => opened.push(url),
       output: (message) => messages.push(message),
@@ -109,7 +109,7 @@ describe('publish-page device login', () => {
     const response = await fetchWithDeviceAuthorization({
       endpoint: 'https://account.agentkit.sbs',
       tokenPath: path,
-      fetcher: async () => authResponses.shift()!,
+      fetcher: (async () => authResponses.shift()!) as unknown as typeof fetch,
       sleep: async () => {},
       open: () => {},
       output: (message) => messages.push(message),

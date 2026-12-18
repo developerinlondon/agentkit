@@ -19,10 +19,22 @@
     "accounts.test.ts",
     "accounts/agentid-signin.test.ts",
     "accounts/fail-closed.test.ts",
+    "browser-launch.test.ts",
+    "browser-launch.ts",
+    "deck-template.test.ts",
+    "device-login.test.ts",
+    "devtools.ts",
+    "figure-tools.test.ts",
+    "lint.test.ts",
+    "mermaid-runtime.test.ts",
     "migrations.test.ts",
     "pages-live-check.test.ts",
     "pages-orphans.test.ts",
+    "pages-police.test.ts",
+    "publish-freshness.test.ts",
     "share-links.test.ts",
+    "theme-chrome.test.ts",
+    "theme-css.ts",
     "worker.test.ts"
   ]
 }

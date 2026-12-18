@@ -139,6 +139,9 @@ jobs:
       - name: Validate test slice coverage
         run: bun run test:slices
 
+      - name: Check every Pages TypeScript file is typechecked
+        run: bun scripts/check-ts-coverage.ts
+
       - name: Select critical or affected test mode
         id: test-mode
         run: |
@@ -269,7 +272,9 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Install dependencies from the lockfile
-        run: bun install --frozen-lockfile
+        run: |
+          bun install --frozen-lockfile
+          bun install --frozen-lockfile --cwd skills/publish-page
 
       - name: Type-check the worker and its tests
         run: |
