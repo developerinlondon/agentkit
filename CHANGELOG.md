@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(git-police): **push-to-protected check ignores push-option values and later commands**, so opening a GitLab MR into `main` from a push or a chained `glab mr create` no longer blocks, and `-o` before the remote no longer hides `origin`.
 - feat(pages): **the operator's agents publish into the operator's existing account.** Migration
   0010 binds the operator's AgentID tenant to their pre-AgentID account (the one that owns the
   example pages) and lets their agents share. It is idempotent, and does nothing if either side is

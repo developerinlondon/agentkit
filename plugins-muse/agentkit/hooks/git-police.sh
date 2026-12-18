@@ -246,22 +246,41 @@ push_remote() {
 	echo "$1" | awk '{
 		for (i = 1; i <= NF; i++)
 			if ($i == "push") {
-				for (j = i + 1; j <= NF; j++)
-					if ($j !~ /^-/) { print $j; exit }
+				for (j = i + 1; j <= NF; j++) {
+					t = $j
+					if (t == "-o" || t == "--push-option" || t == "--repo" || t == "--receive-pack" || t == "--exec") { j++; continue }
+					if (t == "--recurse-submodules" && $(j + 1) ~ /^(check|on-demand|only|no)$/) { j++; continue }
+					if (t ~ /^[0-9&]*[<>]+&?$/) { j++; continue }
+					if (t ~ /^[0-9]*[<>]/ || t ~ /^-/) continue
+					print t; exit
+				}
 				exit
 			}
 	}'
 }
 PUSH_REMOTE=$(push_remote "$STRIPPED")
 
-# 3. Block pushing directly to protected branches (on origin / implicit upstream)
-if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]]; then
-	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
-		if grep -qiE "${GIT_PUSH_RE}.*\b${branch}\b" < <(printf '%s\n' "$STRIPPED"); then
-			deny "BLOCKED: Pushing directly to '${branch}' is forbidden. Create a feature branch and raise a PR instead."
-		fi
-	done
-fi
+# 3. Block pushing directly to protected branches (on origin / implicit upstream).
+#    Push-option values are masked and the command is split into one line per
+#    chained command, so a branch named only in `-o merge_request.target=main`
+#    or in a later command is not mistaken for the push target. A lone `&` is
+#    not a separator, which keeps `2>&1` in one piece.
+PUSH_LINES=$(printf '%s\n' "$STRIPPED" |
+	sed -E 's/(^|[[:space:]])(-o|--push-option)(=|[[:space:]]+)[^[:space:];&|()]+/\1\2 _/g' |
+	sed -E 's/(^|[[:space:]])-o[^[:space:];&|()=-][^[:space:];&|()]*/\1-o_/g' |
+	awk '{ gsub(/&&|[;|]/, "\n"); print }' |
+	grep -iE 'push' || true)
+while IFS= read -r push_line; do
+	grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$push_line") || continue
+	line_remote=$(push_remote "$push_line")
+	if [[ -z "$line_remote" || "$line_remote" == "origin" ]]; then
+		for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
+			if grep -qiE "${GIT_PUSH_RE}.*\b${branch}\b" < <(printf '%s\n' "$push_line"); then
+				deny "BLOCKED: Pushing directly to '${branch}' is forbidden. Create a feature branch and raise a PR instead."
+			fi
+		done
+	fi
+done <<<"$PUSH_LINES"
 
 # 4. Block push when the targeted repo is on a protected branch (even without
 

@@ -133,17 +133,42 @@ function isForgeWriteCommand(command: string): boolean {
 // (origin); pushes naming a different remote are mirror syncs of refs that
 // already went through review there.
 function pushRemote(command: string): string {
-  const m = command.match(/\bpush\b(?:\s+-\S+)*\s+([^-\s]\S*)/i);
-  return m?.[1] ?? '';
+  const after = command.match(/\bpush\b([\s\S]*)/i)?.[1] ?? '';
+  const t = after.trim().split(/\s+/).filter(Boolean);
+  for (let j = 0; j < t.length; j++) {
+    const tok = t[j];
+    if (['-o', '--push-option', '--repo', '--receive-pack', '--exec'].includes(tok)) {
+      j++;
+      continue;
+    }
+    if (tok === '--recurse-submodules' && /^(check|on-demand|only|no)$/.test(t[j + 1] ?? '')) {
+      j++;
+      continue;
+    }
+    if (/^[0-9&]*[<>]+&?$/.test(tok)) {
+      j++;
+      continue;
+    }
+    if (/^[0-9]*[<>]/.test(tok) || tok.startsWith('-')) continue;
+    return tok;
+  }
+  return '';
 }
 
+// Push-option values are masked and chained commands judged one by one, so a
+// branch named only in `-o merge_request.target=main` or in a later command
+// is not mistaken for the push target. A lone `&` is not a separator.
 function isGitPushToProtected(command: string): boolean {
-  if (!/\bgit\b.*\bpush\b/i.test(command)) return false;
-  const remote = pushRemote(command);
-  if (remote && remote !== 'origin') return false;
-
-  for (const branch of PROTECTED_BRANCHES) {
-    if (new RegExp(`\\bpush\\b.*\\b${branch}\\b`, 'i').test(command)) return true;
+  const masked = command
+    .replace(/(^|\s)(-o|--push-option)(=|\s+)[^\s;&|()]+/g, '$1$2 _')
+    .replace(/(^|\s)-o[^\s;&|()=-][^\s;&|()]*/g, '$1-o_');
+  for (const line of masked.split(/&&|[;|\n]/)) {
+    if (!/\bgit\b.*\bpush\b/i.test(line)) continue;
+    const remote = pushRemote(line);
+    if (remote && remote !== 'origin') continue;
+    for (const branch of PROTECTED_BRANCHES) {
+      if (new RegExp(`\\bpush\\b.*\\b${branch}\\b`, 'i').test(line)) return true;
+    }
   }
   return false;
 }
