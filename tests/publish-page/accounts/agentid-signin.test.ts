@@ -144,7 +144,7 @@ describe('AgentID sign-in keeps existing accounts', () => {
 // Runs `competitor` the first time the worker prepares SQL starting with
 // `prefix`, which is where a concurrent callback would interleave.
 function raceBefore(setup: Setup, prefix: string, competitor: string) {
-  const binding = setup.env.DB as { prepare(sql: string): unknown };
+  const binding = setup.env.DB;
   const prepare = binding.prepare.bind(binding);
   let fired = false;
   setup.env.DB = {

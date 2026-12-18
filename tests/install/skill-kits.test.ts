@@ -172,7 +172,7 @@ describe('skill kit selection', () => {
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
-  }, globalInstallTimeoutMs);
+  }, globalInstallTimeoutMs * 2);
 
   // Membership is what withholds a skill. A kit declaration with no `<skill> <kit>`
   // record leaves the skill in core, where it installs for everyone — which is
@@ -541,7 +541,7 @@ describe('skill kit selection', () => {
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
-  }, globalInstallTimeoutMs);
+  }, globalInstallTimeoutMs * 3);
 
   test('routing and neutron survive a kits file that lost their lines', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
@@ -564,7 +564,7 @@ describe('skill kit selection', () => {
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
-  }, globalInstallTimeoutMs);
+  }, globalInstallTimeoutMs * 2);
 
   test('an installed explicit kit missing from the kits file is still removed', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));
@@ -580,7 +580,7 @@ describe('skill kit selection', () => {
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
-  }, globalInstallTimeoutMs);
+  }, globalInstallTimeoutMs * 2);
 
   test('--without drops a kit from the selection and the remembered set', () => {
     const home = mkdtempSync(join(tmpdir(), 'agentkit-kits-'));

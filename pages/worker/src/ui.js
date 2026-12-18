@@ -11,14 +11,15 @@ export const UI_HEADERS = {
     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
 };
 
+/** @param {unknown} value */
 export function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+  return String(value ?? "").replace(/[&<>"']/g, (character) => (/** @type {Record<string, string>} */ ({
     "&": "&amp;",
     "<": "&lt;",
     ">": "&gt;",
     '"': "&quot;",
     "'": "&#39;",
-  })[character]);
+  }))[character]);
 }
 
 // The serving CSP is `default-src 'none'` with only inline style allowed, so
@@ -152,6 +153,7 @@ export const MARK = `<svg width="20" height="20" viewBox="0 0 32 32" role="img" 
 <path d="M6 9 L12 16 L6 23" fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
 <rect x="16" y="19.5" width="10" height="3.5" rx="1.75" fill="currentColor"/></svg>`;
 
+/** @param {string} title @param {string} body */
 export function shell(title, body) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
