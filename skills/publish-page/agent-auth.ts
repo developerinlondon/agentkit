@@ -3,9 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export const DEFAULT_ENDPOINT = "https://account.agentkit.sbs";
-// Set when AgentKit Pages is registered as an AgentID service. While empty,
-// no AgentID token is minted and publishing uses the device token.
-export const PAGES_SERVICE_DID: string = "";
+export const PAGES_SERVICE_DID = "did:web:agentid.rs:usr_Il35gqa8Ub9DBq8l:a3r447kgdtzp";
 const STATEMENT_TTL_SECONDS = 120;
 const AGENT_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -114,6 +112,5 @@ export function deviceFallbackNotice(choice: AgentChoice): string | null {
 export function describeIdentity(choice: AgentChoice): string {
   if (!choice.agentName) return "device token (no AGENTKIT_PAGES_AGENT or AGENTID_AGENT set)";
   if (!isDefaultEndpoint(choice.endpoint)) return `device token (endpoint ${choice.endpoint} is not the default)`;
-  if (!(choice.serviceDid ?? PAGES_SERVICE_DID)) return "device token (AgentKit Pages is not yet an AgentID service)";
   return `agent ${readKey(agentKeyPath(choice.agentName, choice.keyRoot)).did}`;
 }

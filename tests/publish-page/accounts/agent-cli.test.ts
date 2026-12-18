@@ -53,7 +53,7 @@ describe('publish.ts mints AgentID tokens only for the real Pages', () => {
     expect(agentPathEnabled({ endpoint: 'https://account.agentkit.sbs', agentName: 'a', serviceDid: '' })).toBe(false);
     expect(agentPathEnabled({ endpoint: 'https://account.agentkit.sbs', agentName: undefined, serviceDid: SERVICE })).toBe(false);
     expect(agentPathEnabled({ endpoint: 'https://account.agentkit.sbs', agentName: 'a', serviceDid: SERVICE })).toBe(true);
-    expect(PAGES_SERVICE_DID === '' || PAGES_SERVICE_DID.startsWith('did:web:agentid.rs:')).toBe(true);
+    expect(PAGES_SERVICE_DID).toBe('did:web:agentid.rs:usr_Il35gqa8Ub9DBq8l:a3r447kgdtzp');
   });
 
   test('an agent name cannot leave the agents directory', async () => {
@@ -110,8 +110,6 @@ describe('publish.ts mints AgentID tokens only for the real Pages', () => {
     expect(deviceFallbackNotice({ endpoint: 'https://account.agentkit.sbs', agentName: 'bot', serviceDid: SERVICE })).toBeNull();
     expect(deviceFallbackNotice({ endpoint: 'https://pages.example.test', agentName: 'bot', serviceDid: SERVICE }))
       .toBe('publish-page: using the device token, not agent "bot": endpoint https://pages.example.test is not the default');
-    expect(deviceFallbackNotice({ endpoint: 'https://account.agentkit.sbs', agentName: 'bot', serviceDid: '' }))
-      .toContain('AgentKit Pages is not yet an AgentID service');
   });
 
   test('a named agent whose mint fails stops the run instead of falling back', async () => {
