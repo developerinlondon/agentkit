@@ -5,7 +5,7 @@ import { join } from "node:path";
 export const DEFAULT_ENDPOINT = "https://account.agentkit.sbs";
 // Set when AgentKit Pages is registered as an AgentID service. While empty,
 // no AgentID token is minted and publishing uses the device token.
-export const PAGES_SERVICE_DID = "";
+export const PAGES_SERVICE_DID: string = "";
 const STATEMENT_TTL_SECONDS = 120;
 const AGENT_NAME = /^[A-Za-z0-9_-]+$/;
 
