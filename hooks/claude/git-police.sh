@@ -238,29 +238,99 @@ if [[ ${#ALLOWED_REPOS[@]} -gt 0 && -z "$TARGET_NOTE" ]]; then
 	done
 fi
 
-# The remote a push targets: the first non-flag token after `push` (empty for
-# the implicit upstream). Branch protection guards the canonical repo (origin);
-# pushes that explicitly name a different remote are mirror syncs of refs that
-# already went through review there, so rules 3 and 4 let them pass.
-push_remote() {
-	echo "$1" | awk '{
-		for (i = 1; i <= NF; i++)
-			if ($i == "push") {
-				for (j = i + 1; j <= NF; j++)
-					if ($j !~ /^-/) { print $j; exit }
-				exit
+# One line per `git ... push` segment of the command: "<remote>|<destinations>".
+# Segments split on ; && || | & and newlines; heredoc bodies are skipped. The
+# remote is the first positional after `push` (empty for the implicit
+# upstream) and the rest are refspecs, reduced to the branch they update.
+# Push options and --repo/--receive-pack/--exec take a value that is not a
+# remote. Branch protection guards the canonical repo (origin); pushes that
+# explicitly name a different remote are mirror syncs of refs that already
+# went through review there, so rules 3 and 4 let them pass.
+push_segments() {
+	printf '%s\n' "$1" | awk '
+	function emit(pi,   k, tok, rem, nrem, dests, d, endopts) {
+		rem = ""; nrem = 0; dests = ""; endopts = 0
+		for (k = pi + 1; k <= nt; k++) {
+			tok = t[k]
+			if (!endopts && tok == "--") { endopts = 1; continue }
+			if (!endopts && tok ~ /^-/) {
+				if (tok == "-o" || tok == "--push-option" || tok == "--repo" || tok == "--receive-pack" || tok == "--exec") k++
+				continue
 			}
+			if (nrem == 0) { rem = tok; nrem = 1; continue }
+			d = tok
+			sub(/^\+/, "", d)
+			if (index(d, ":")) sub(/^[^:]*:/, "", d)
+			sub(/^refs\/heads\//, "", d)
+			dests = dests " " tolower(d)
+		}
+		print rem "|" dests
+	}
+	function segment(seg,   i, j, nx) {
+		nt = split(seg, t, /[[:space:]]+/)
+		for (i = 1; i <= nt; i++) {
+			if (t[i] !~ /(^|\/)git$/) continue
+			for (j = i + 1; j <= nt; j++) {
+				if (t[j] == "push") { emit(j); return }
+				if (t[j] !~ /^-/) break
+				nx = t[j + 1]
+				if (j < nt && nx !~ /^-/ && nx != "push") j++
+			}
+		}
+	}
+	function line(l,   n, q, parts) {
+		n = split(l, parts, /;|&|\|/)
+		for (q = 1; q <= n; q++) segment(parts[q])
+	}
+	{
+		if (skip != "") {
+			if ($0 ~ ("^[[:space:]]*" skip "$")) skip = ""
+			next
+		}
+		if (opener) {
+			opener = 0
+			line($0)
+			skip = pending
+			next
+		}
+		if ($0 ~ /^[A-Za-z_]+_HEREDOC_START$/) {
+			pending = $0
+			sub(/_HEREDOC_START$/, "", pending)
+			opener = 1
+			next
+		}
+		line($0)
 	}'
 }
-PUSH_REMOTE=$(push_remote "$STRIPPED")
+PUSH_SEGMENTS=$(push_segments "$STRIPPED")
+
+# True when some push segment targets origin or the implicit upstream; also
+# true when no push segment parsed, so the GIT_PUSH_RE gates below decide.
+PUSH_TO_ORIGIN=false
+if [[ -z "$PUSH_SEGMENTS" ]]; then
+	PUSH_TO_ORIGIN=true
+else
+	while IFS='|' read -r seg_remote _seg_dests; do
+		if [[ -z "$seg_remote" || "$seg_remote" == "origin" ]]; then
+			PUSH_TO_ORIGIN=true
+		fi
+	done <<<"$PUSH_SEGMENTS"
+fi
 
 # 3. Block pushing directly to protected branches (on origin / implicit upstream)
-if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]]; then
-	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
-		if grep -qiE "${GIT_PUSH_RE}.*\b${branch}\b" < <(printf '%s\n' "$STRIPPED"); then
-			deny "BLOCKED: Pushing directly to '${branch}' is forbidden. Create a feature branch and raise a PR instead."
+if [[ -n "$PUSH_SEGMENTS" ]]; then
+	while IFS='|' read -r seg_remote seg_dests; do
+		if [[ -n "$seg_remote" && "$seg_remote" != "origin" ]]; then
+			continue
 		fi
-	done
+		for dest in $seg_dests; do
+			for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
+				if [[ "$dest" == "$(printf '%s' "$branch" | tr '[:upper:]' '[:lower:]')" ]]; then
+					deny "BLOCKED: Pushing directly to '${branch}' is forbidden. Create a feature branch and raise a PR instead."
+				fi
+			done
+		done
+	done <<<"$PUSH_SEGMENTS"
 fi
 
 # 4. Block push when the targeted repo is on a protected branch (even without
@@ -290,7 +360,7 @@ Intentional (nobody else is in this clone): prefix with AGENTKIT_ALLOW_SHARED_BR
 	fi
 fi
 #    branch name in command) — same origin scoping as rule 3.
-if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
+if [[ "$PUSH_TO_ORIGIN" == true ]] \
 	&& grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$STRIPPED"); then
 	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
 	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
@@ -314,7 +384,7 @@ STALE_PUSH_OK="${AGENTKIT_ALLOW_STALE_PUSH:-0}"
 if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_STALE_PUSH=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
 	STALE_PUSH_OK=1
 fi
-if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
+if [[ "$PUSH_TO_ORIGIN" == true ]] \
 	&& [[ "$STALE_PUSH_OK" != "1" ]] \
 	&& grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$STRIPPED"); then
 	INTEGRATION_BRANCH=$(tgit config --get agentkit.integration-branch 2>/dev/null || true)

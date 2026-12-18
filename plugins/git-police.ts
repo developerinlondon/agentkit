@@ -128,24 +128,70 @@ function isForgeWriteCommand(command: string): boolean {
   );
 }
 
-// The remote a push targets: the first non-flag token after `push` ('' for
-// the implicit upstream). Branch protection guards the canonical repo
-// (origin); pushes naming a different remote are mirror syncs of refs that
-// already went through review there.
-function pushRemote(command: string): string {
-  const m = command.match(/\bpush\b(?:\s+-\S+)*\s+([^-\s]\S*)/i);
-  return m?.[1] ?? '';
+const PUSH_VALUE_FLAGS = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
+
+interface PushSegment {
+  remote: string;
+  dests: string[];
+}
+
+// One entry per `git ... push` segment (split on ; && || | & newline). The
+// remote is the first positional after `push` ('' for the implicit upstream)
+// and the rest are refspecs reduced to the branch they update. Push options
+// and --repo/--receive-pack/--exec take a value that is not a remote.
+// Branch protection guards the canonical repo (origin); pushes naming a
+// different remote are mirror syncs of refs that already went through review.
+function pushSegments(command: string): PushSegment[] {
+  const segments: PushSegment[] = [];
+  for (const seg of command.split(/[;&|\n]/)) {
+    const t = seg.trim().split(/\s+/);
+    const gi = t.findIndex((tok) => /(^|\/)git$/.test(tok));
+    if (gi < 0) continue;
+    let pi = -1;
+    for (let j = gi + 1; j < t.length; j++) {
+      if (t[j] === 'push') {
+        pi = j;
+        break;
+      }
+      if (!t[j].startsWith('-')) break;
+      const next = t[j + 1];
+      if (next !== undefined && !next.startsWith('-') && next !== 'push') j++;
+    }
+    if (pi < 0) continue;
+
+    let remote: string | undefined;
+    const dests: string[] = [];
+    let endOpts = false;
+    for (let k = pi + 1; k < t.length; k++) {
+      const tok = t[k];
+      if (!endOpts && tok === '--') {
+        endOpts = true;
+        continue;
+      }
+      if (!endOpts && tok.startsWith('-')) {
+        if (PUSH_VALUE_FLAGS.has(tok)) k++;
+        continue;
+      }
+      if (remote === undefined) {
+        remote = tok;
+        continue;
+      }
+      let d = tok.replace(/^\+/, '');
+      if (d.includes(':')) d = d.slice(d.indexOf(':') + 1);
+      dests.push(d.replace(/^refs\/heads\//, '').toLowerCase());
+    }
+    segments.push({ remote: remote ?? '', dests });
+  }
+  return segments;
+}
+
+function pushesToOrigin(segments: PushSegment[]): PushSegment[] {
+  return segments.filter((s) => s.remote === '' || s.remote === 'origin');
 }
 
 function isGitPushToProtected(command: string): boolean {
-  if (!/\bgit\b.*\bpush\b/i.test(command)) return false;
-  const remote = pushRemote(command);
-  if (remote && remote !== 'origin') return false;
-
-  for (const branch of PROTECTED_BRANCHES) {
-    if (new RegExp(`\\bpush\\b.*\\b${branch}\\b`, 'i').test(command)) return true;
-  }
-  return false;
+  const protectedNames = PROTECTED_BRANCHES.map((b) => b.toLowerCase());
+  return pushesToOrigin(pushSegments(command)).some((s) => s.dests.some((d) => protectedNames.includes(d)));
 }
 
 function isForcePush(command: string): boolean {
@@ -246,7 +292,7 @@ export default async function gitPolice(ctx: PluginInput) {
         );
       }
 
-      if (/\bgit\b.*\bpush\b/i.test(stripped) && !isGitPushToProtected(stripped)) {
+      if (pushesToOrigin(pushSegments(stripped)).length > 0) {
         const branch = getCurrentBranch(ctx.directory);
         if (branch && PROTECTED_BRANCHES.includes(branch)) {
           throw new Error(

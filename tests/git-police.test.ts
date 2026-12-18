@@ -113,6 +113,38 @@ describe('git-police', () => {
     }
   });
 
+  describe('reads the push refspecs, not every word of the command', () => {
+    const allowed = [
+      'git push -u origin feat/x -o merge_request.create -o merge_request.target=main',
+      'git push origin feat/x && glab mr create --target-branch main --assignee @me',
+      'git push origin feat/x; glab mr create --target-branch main',
+    ];
+    const blocked = [
+      'git push -o ci.skip origin main',
+      'git push origin HEAD:main',
+      'git push origin feat:main',
+      'git push origin +main',
+      'git push origin refs/heads/main',
+      'git push --push-option=x origin main',
+      'git push origin feat/x && git push origin main',
+    ];
+
+    for (const cmd of allowed) {
+      test(`allows: ${cmd}`, async () => {
+        const hooks = await gitPolice(mockCtx);
+        const { input, output } = makeInput(cmd);
+        expect(hooks['tool.execute.before']!(input, output)).resolves.toBeUndefined();
+      });
+    }
+    for (const cmd of blocked) {
+      test(`blocks: ${cmd}`, async () => {
+        const hooks = await gitPolice(mockCtx);
+        const { input, output } = makeInput(cmd);
+        expect(hooks['tool.execute.before']!(input, output)).rejects.toThrow('protected branch');
+      });
+    }
+  });
+
   describe('blocks AI attribution trailers in commits', () => {
     const commands = [
       'git commit -m "fix stuff\n\nCo-authored-by: Claude <claude@anthropic.com>"',
@@ -339,6 +371,37 @@ describe("git-police cannot be walked around", () => {
     expect(r.status).toBe(0);
     expect(r.denied).toBe(true);
   });
+
+  const pushAllowed = [
+    "git push -u origin feat/x -o merge_request.create -o merge_request.target=main",
+    "git push origin feat/x && glab mr create --target-branch main --assignee @me",
+    "cat > f <<'EOF'\ngit push origin main\nEOF",
+    "git push -u mirror main",
+  ];
+  const pushBlocked = [
+    "git push -o ci.skip origin main",
+    "git push origin HEAD:main",
+    "git push origin feat:main",
+    "git push origin +main",
+    "git push origin refs/heads/main",
+    "git push --push-option=x origin main",
+    "git push origin main",
+    "cat <<'EOF'; git push origin main\nbody\nEOF",
+  ];
+  for (const cmd of pushAllowed) {
+    test(`push parsing allows: ${JSON.stringify(cmd)}`, () => {
+      const r = run(cmd);
+      expect(r.status).toBe(0);
+      expect(r.denied).toBe(false);
+    });
+  }
+  for (const cmd of pushBlocked) {
+    test(`push parsing blocks: ${JSON.stringify(cmd)}`, () => {
+      const r = run(cmd);
+      expect(r.denied).toBe(true);
+      expect(r.out).toContain("Pushing directly to");
+    });
+  }
 
   test("a working directory that is not a repository does not skip the rule", () => {
     const r = run(`git commit -m "x\n\n${TRAILER}" && git push origin b`, { cwd: scratch });
