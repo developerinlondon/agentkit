@@ -72,6 +72,7 @@ export const TEST_SLICES = {
     'tests/install/nested-packages.test.ts',
     'tests/install/plugin-scripts.test.ts',
     'tests/install/release-tag.test.ts',
+    'tests/install/skill-deps.test.ts',
     'tests/install/skill-kits.test.ts',
     'tests/install/uninstall.test.ts',
     'tests/install/update-notice.test.ts',

@@ -556,6 +556,17 @@ install_skills() {
 		# re-resolving the shim after cd'ing into a copied skill can lose the pin.
 		bun_bin="$(cd "$REPO_DIR" && bun -e 'process.stdout.write(process.execPath)' 2>/dev/null || true)"
 	fi
+	# Unattended installs (Ansible become, sudo -u <user> -H, systemd units) run
+	# without the login PATH, so Bun's own install location is checked too.
+	if [[ -z "$bun_bin" ]]; then
+		local candidate
+		for candidate in "${BUN_INSTALL:+$BUN_INSTALL/bin/bun}" "$HOME/.bun/bin/bun"; do
+			if [[ -n "$candidate" && -x "$candidate" ]]; then
+				bun_bin="$candidate"
+				break
+			fi
+		done
+	fi
 
 	for skill_dir in "$REPO_DIR"/skills/*/; do
 		local skill_name kit
@@ -577,8 +588,15 @@ install_skills() {
 			continue
 		fi
 
+		local kept_modules=""
 		if [[ -d "$target" && ! -L "$target" ]]; then
 			echo "[skills] Updating: $skill_name"
+			# Without Bun the dependencies cannot be reinstalled, so the working
+			# set is carried over rather than deleted with the old copy.
+			if [[ -z "$bun_bin" && -d "$target/node_modules" && -f "$skill_dir/package.json" ]]; then
+				kept_modules="$(mktemp -d "${dest%/}/.${skill_name}.node_modules.XXXXXX")"
+				mv "$target/node_modules" "$kept_modules/node_modules"
+			fi
 			rm -rf "$target"
 		elif [[ -L "$target" ]]; then
 			# Should not happen for the canonical tree; defend anyway.
@@ -599,6 +617,11 @@ install_skills() {
 			fi
 			cp -R "$entry" "$target/"
 		done
+		if [[ -n "$kept_modules" ]]; then
+			mv "$kept_modules/node_modules" "$target/node_modules"
+			rmdir "$kept_modules"
+			echo "[skills] Kept the previous node_modules for $skill_name; they may not match the new package.json"
+		fi
 
 		# Skills that ship runtime dependencies (a package.json) need an install
 		# step: bun does NOT auto-install when a package.json is present.

@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix(install): **skill dependencies survive an install that runs without Bun on `PATH`.** Unattended
+  installs (Ansible `become`, `sudo -u <user> -H`, systemd units) now find Bun at `$BUN_INSTALL/bin/bun`
+  or `~/.bun/bin/bun`. With no Bun at all, a reinstall keeps the skill's existing `node_modules`
+  instead of deleting it, so publish-page and diagram keep working.
 - feat(pages): **agents publish to AgentKit Pages as themselves.** `publish.ts` exchanges the
   agent's AgentID key for a short-lived token when `AGENTKIT_PAGES_AGENT` names one, and the
   worker accepts that token for the agent's owner: agents enrolled in the owner's own tenant
