@@ -269,7 +269,9 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Install dependencies from the lockfile
-        run: bun install --frozen-lockfile
+        run: |
+          bun install --frozen-lockfile
+          bun install --frozen-lockfile --cwd skills/publish-page
 
       - name: Type-check the worker and its tests
         run: |
@@ -277,6 +279,11 @@ jobs:
           node node_modules/typescript/bin/tsc -p pages/worker/tools/tsconfig.json
           node node_modules/typescript/bin/tsc -p tests/publish-page/tsconfig.json
           node node_modules/typescript/bin/tsc -p tests/docs/tsconfig.json
+          node node_modules/typescript/bin/tsc -p scripts/tsconfig.json
+          node node_modules/typescript/bin/tsc -p skills/publish-page/tsconfig.json
+
+      - name: Check every Pages, scripts and publish skill TypeScript file is typechecked
+        run: bun scripts/check-ts-coverage.ts
 
   docs:
     name: Docs site

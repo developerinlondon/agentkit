@@ -19,6 +19,18 @@ pin the diagrams module.
   of their agents from the dashboard. Off until the Pages service DID is configured.
   `publish.ts` no longer follows redirects on its page writes, deletes and share changes, for
   device tokens too: a redirect would carry the token to another host, so it fails instead.
+- fix: **`bounded-run` closes three gaps in its command-string and wrapper checks.** A busybox applet
+  given by path (`busybox /bin/sh -c`) and `hush` are now refused, and a link named `env` that
+  points at a forbidden command is refused.
+- fix: **`bounded-run` keeps the invoked command name instead of canonicalizing it.** Multicall
+  binaries (rustup proxies, mise shims, busybox) dispatch on argv[0], so `~/.cargo/bin/cargo` ran
+  as `rustup`. The invoked name and the symlink target are both still checked against the refused
+  commands.
+- ci: **every TypeScript file under `pages/`, `scripts/`, `skills/publish-page/` and
+  `tests/publish-page/` is now typechecked.** Twelve publish-page test files, all of `scripts/` and
+  the publish client `publish.ts` sat outside every tsconfig CI runs; they are added, with their type errors fixed, and `scripts/check-ts-coverage.ts` fails CI
+  when a tracked `.ts` file there is in no CI tsc project. A change under `skills/` or a plugin's
+  skill mirror now reruns the skill byte-identity check in affected mode; it did not before.
 - fix(pages): **a deploy that leaves the public examples wrong now fails.** After every worker
   deploy, CI fetches the three examples anonymously and requires 200, and a made-up slug must
   answer 404. `pages/worker/tools/orphans.ts` lists page content left in R2 without an owner

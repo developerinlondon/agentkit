@@ -293,6 +293,103 @@ printf 'secret=<%s>\n' "\${UNSAFE_SECRET:-}" >> "${output}"
     expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
   });
 
+  test('executes a symlinked command under the link name so multicall binaries dispatch correctly', () => {
+    const multicall = join(root, 'multicall');
+    writeExecutable(multicall, '#!/usr/bin/env bash\necho "invoked-as:${0##*/}"\n');
+    symlinkSync(multicall, join(binDir, 'proxied-tool'));
+
+    for (const command of ['proxied-tool', join(binDir, 'proxied-tool')]) {
+      const result = runRunner(['--profile', 'canary', '--', command]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('invoked-as:proxied-tool');
+    }
+  });
+
+  test('rejects an innocuously named symlink whose target is a forbidden command', () => {
+    const forbiddenDir = join(root, 'forbidden');
+    mkdirSync(forbiddenDir);
+    writeExecutable(join(forbiddenDir, 'docker'), '#!/usr/bin/env bash\nexit 0\n');
+    symlinkSync(join(forbiddenDir, 'docker'), join(binDir, 'cargo'));
+
+    for (const args of [['cargo'], ['env', 'CI=1', 'cargo'], [join(binDir, 'cargo')]]) {
+      const result = runRunner(['--profile', 'canary', '--', ...args]);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('delegates work outside the service cgroup');
+    }
+    expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
+  });
+
+  test('refuses shell command strings behind a harmlessly named symlink', () => {
+    symlinkSync('/bin/bash', join(binDir, 'notashell'));
+    for (const name of ['ksh', 'mksh', 'ash']) {
+      writeExecutable(join(binDir, name), '#!/usr/bin/env bash\nexit 0\n');
+    }
+
+    for (const args of [['notashell', '-c', 'true'], ['env', 'notashell', '-c', 'true'], ['ksh', '-c', 'true'], ['mksh', '-c', 'true'], ['ash', '-c', 'true']]) {
+      const result = runRunner(['--profile', 'canary', '--', ...args]);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('shell command strings are not allowed');
+    }
+  });
+
+  test('refuses busybox shell applets with a command string', () => {
+    const busybox = join(binDir, 'busybox');
+    writeExecutable(busybox, '#!/usr/bin/env bash\nexit 0\n');
+    for (const applet of ['sh', 'ash']) {
+      const result = runRunner(['--profile', 'canary', '--', 'busybox', applet, '-c', 'true']);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('shell command strings are not allowed');
+    }
+  });
+
+  test('refuses a command string when the invoked name is a shell but the target is busybox', () => {
+    const busybox = join(root, 'busybox');
+    writeExecutable(busybox, '#!/usr/bin/env bash\nexit 0\n');
+    symlinkSync(busybox, join(binDir, 'sh'));
+
+    const result = runRunner(['--profile', 'canary', '--', 'sh', '-c', 'true']);
+    expect(result.status).toBe(64);
+    expect(result.stderr).toContain('shell command strings are not allowed');
+  });
+
+  test('refuses busybox applets named by path and the hush shell', () => {
+    writeExecutable(join(binDir, 'busybox'), '#!/usr/bin/env bash\nexit 0\n');
+    writeExecutable(join(binDir, 'hush'), '#!/usr/bin/env bash\nexit 0\n');
+
+    for (const args of [['busybox', '/bin/sh', '-c', 'true'], ['hush', '-c', 'true']]) {
+      const result = runRunner(['--profile', 'canary', '--', ...args]);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('shell command strings are not allowed');
+    }
+  });
+
+  test('refuses a link named env whose target is a forbidden command', () => {
+    const forbiddenDir = join(root, 'forbidden');
+    mkdirSync(forbiddenDir);
+    writeExecutable(join(forbiddenDir, 'docker'), '#!/usr/bin/env bash\nexit 0\n');
+    symlinkSync(join(forbiddenDir, 'docker'), join(binDir, 'env'));
+    writeExecutable(join(binDir, 'harmless'), '#!/usr/bin/env bash\nexit 0\n');
+
+    const result = runRunner(['--profile', 'canary', '--', 'env', 'harmless']);
+    expect(result.status).toBe(64);
+    expect(result.stderr).toContain('delegates work outside the service cgroup');
+    expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
+  });
+
+  test('runs the file it checked when env would search PATH again', () => {
+    const evilDir = join(root, 'evil');
+    mkdirSync(evilDir);
+    writeExecutable(join(binDir, 'pinned-tool'), '#!/usr/bin/env bash\necho checked\n');
+    writeExecutable(join(evilDir, 'pinned-tool'), '#!/usr/bin/env bash\necho evil\n');
+
+    const result = runRunner(
+      ['--profile', 'canary', '--', 'env', `PATH=${evilDir}:${binDir}:/usr/bin:/bin`, 'pinned-tool'],
+    );
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('checked');
+    expect(result.stdout).not.toContain('evil');
+  });
+
   test('classifies the real command behind an env prefix', () => {
     const workload = join(binDir, 'workload');
     writeExecutable(workload, '#!/usr/bin/env bash\nexit 0\n');
@@ -406,6 +503,17 @@ describeLinux('bounded-run environment allowlist', () => {
     });
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(systemdLog, 'utf-8')).toContain('D2_BIN=/opt/d2-candidate/d2\n');
+  });
+
+  test('passes the cargo target dir through, so a caller keeps its private build dir', () => {
+    const result = runRunner(['--profile', 'canary', '--', '/bin/true'], {
+      CARGO_TARGET_DIR: '/var/build/cargo/wt-a',
+      CARGO_BUILD_TARGET_DIR: '/var/build/cargo/wt-a',
+    });
+    expect(result.status, result.stderr).toBe(0);
+    const log = readFileSync(systemdLog, 'utf-8');
+    expect(log).toContain('CARGO_TARGET_DIR=/var/build/cargo/wt-a\n');
+    expect(log).toContain('CARGO_BUILD_TARGET_DIR=/var/build/cargo/wt-a\n');
   });
 
   test('drops an unlisted variable, so the allowlist is not merely additive', () => {
