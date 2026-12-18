@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- refactor(pages): **the Pages worker typechecks under TypeScript `strict`.** Every function in
+  `pages/worker/src` carries JSDoc types against a hand-written `env.d.ts`, and
+  `pages/worker/tsconfig.json` turns `strict` on, so CI now rejects an implicit `any` or an
+  unchecked null there. No runtime behaviour changes.
 - ci: **every TypeScript file under `pages/`, `scripts/`, `skills/publish-page/` and
   `tests/publish-page/` is now typechecked.** Twelve publish-page test files, all of `scripts/` and
   the publish client `publish.ts` sat outside every tsconfig CI runs; they are added, with their type errors fixed, and `scripts/check-ts-coverage.ts` fails CI
@@ -34,12 +38,14 @@ pin the diagrams module.
   now denied instead of served, except three linked pre-account examples. A push to main that
   changes `pages/worker` now deploys it, migrations first, and CI type-checks the worker.
 - docs(skills): **`video-production` carries provider traps from real jobs.** Motion transfer and lipsync join the approach guide, plus how to get a source clip into a generator and the Higgsfield and aggregator (SpicyAPI) traps: schema-keyed media roles, `rawUrl` results, HEVC output, trained-character bodies, per-model limits and expiring result URLs.
+
 ## v0.9.10 — 2026-12-17
 
 ## v0.9.9 — 2026-12-17
 
 - fix(taste): **`git-tag-sequence` reads the tags of the repository the command works in.** It listed the tags of the session's directory, so `git -C <repo> tag` or `cd <repo> && git tag` from another checkout was judged against that checkout's tags and needed the override. It now follows `-C` and `cd` the way the other repository checks do.
 - fix(install): **an installed kit leaves only when `--without <kit>` names it.** A kit missing from `~/.agentkit/kits` (lost file, downgrade, unattended run) used to be uninstalled on the next run, tools included. Installed non-explicit kits now stay selected and are re-recorded; explicit kits still need a recorded selection.
+
 ## v0.9.8 — 2026-12-17
 
 - fix(install): **installing an older release no longer erases kits it does not know.** The remembered kit set in `~/.agentkit/kits` was rewritten from the kits the installed release declares, so `bootstrap.sh` landing on a tag that predates a kit dropped that kit permanently. Undeclared entries are now carried over unchanged.

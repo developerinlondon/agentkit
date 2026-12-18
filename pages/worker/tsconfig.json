@@ -6,6 +6,7 @@
     "moduleResolution": "bundler",
     "allowJs": true,
     "checkJs": true,
+    "strict": true,
     "types": [],
     "noUnusedLocals": true,
     "noUnusedParameters": true,
