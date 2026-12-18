@@ -96,8 +96,12 @@ async function signatureValid(jwk, signingInput, signaturePart) {
   }
 }
 
-function refuse(reason) {
-  return { ok: false, status: 401, reason };
+// An engine-signed agent DID this verifier does not recognise: audited, so a
+// change in the engine's id format shows up at once instead of as bare 401s.
+export const SUB_FORMAT = "unrecognised agent id format";
+
+function refuse(reason, subject) {
+  return { ok: false, status: 401, reason, subject };
 }
 
 function claimsProblem(env, claims, now) {
@@ -107,8 +111,8 @@ function claimsProblem(env, claims, now) {
   if (claims.exp <= now) return "expired";
   if (claims.iat > now + MAX_IAT_SKEW_SECONDS) return "iat in the future";
   if (claims.exp - claims.iat > MAX_LIFETIME_SECONDS) return "lifetime";
-  const sub = typeof claims.sub === "string" ? AGENT_SUB.exec(claims.sub) : null;
-  if (!sub) return "sub";
+  if (typeof claims.sub !== "string" || !claims.sub.startsWith("did:web:agentid.rs:")) return "sub";
+  if (!AGENT_SUB.test(claims.sub)) return SUB_FORMAT;
   if (typeof claims.instance_id !== "string" || !claims.instance_id) return "instance_id";
   if (typeof claims.agent_key !== "string" || !claims.agent_key) return "agent_key";
   for (const name of ["act_for", "tenant_owner"]) {
@@ -141,6 +145,6 @@ export async function verifyAgentToken(env, token, now = Math.floor(Date.now() /
     return refuse("signature");
   }
   const problem = claimsProblem(env, claims, now);
-  if (problem) return refuse(problem);
+  if (problem) return refuse(problem, problem === SUB_FORMAT ? claims.sub : undefined);
   return { ok: true, claims, tenant: AGENT_SUB.exec(claims.sub)[1] };
 }

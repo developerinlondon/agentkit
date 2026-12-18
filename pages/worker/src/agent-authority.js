@@ -1,6 +1,6 @@
 import { consumeDeviceWrite } from "./accounts.js";
 import { claimPage } from "./pages-acl.js";
-import { verifyAgentToken } from "./agent-token.js";
+import { SUB_FORMAT, verifyAgentToken } from "./agent-token.js";
 
 const REFUSAL_ROWS_PER_DID_PER_DAY = 1000;
 const AUDIT_RETENTION_SECONDS = 90 * 24 * 3600;
@@ -62,6 +62,10 @@ export async function agentPrincipal(env, token, action, slug) {
   const verified = await verifyAgentToken(env, token);
   if (!verified.ok) {
     if (verified.status === 503) return new Response("agent tokens unavailable\n", { status: 503 });
+    if (verified.reason === SUB_FORMAT) {
+      await auditRefusal(env, { did: verified.subject, slug, action, reason: SUB_FORMAT });
+      return new Response(`${SUB_FORMAT}\n`, { status: 401 });
+    }
     console.warn(`agent token refused: ${verified.reason}`);
     return new Response("unauthorized\n", { status: 401 });
   }

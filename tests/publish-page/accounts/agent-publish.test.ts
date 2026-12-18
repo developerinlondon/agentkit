@@ -101,9 +101,7 @@ describe('agent token verification (401 is one generic answer)', () => {
     ['an OIDC token for the same human from the same JWKS', () => mint({ sub: OWNER, aud: 'agentkit-pages', instance_id: undefined, agent_key: undefined })],
     ['signature from a key not in the JWKS', async () => mint({}, {}, { ...(await keypair('k1')) })],
     ['a one-character signature', async () => (await mint()).replace(/\.[^.]+$/, '.A')],
-    ['agent slug outside the engine alphabet', () => mint({ sub: `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3l` })],
-    ['agent slug of the wrong length', () => mint({ sub: `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3` })],
-    ['agent slug in upper case', () => mint({ sub: `did:web:agentid.rs:${OWNER}:K7MQ2XW9AB3C` })],
+    ['alg RS256', () => mint({}, { alg: 'RS256' })],
   ];
   for (const [name, token] of refused) {
     test(`${name} -> 401, nothing written`, async () => {
@@ -295,6 +293,44 @@ describe('owner controls', () => {
 });
 
 describe('review fixes', () => {
+  test.each([
+    ['outside the engine alphabet', `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3l`],
+    ['of the wrong length', `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3`],
+    ['in upper case', `did:web:agentid.rs:${OWNER}:K7MQ2XW9AB3C`],
+  ])('an engine-signed agent DID with a slug %s is refused out loud and audited', async (_name, sub) => {
+    const s = await setup();
+    const response = await worker.fetch(publish(await mint({ sub }), '<h1>x</h1>', 'agent-page'), s.env);
+    expect(response.status).toBe(401);
+    expect(await response.text()).toBe('unrecognised agent id format\n');
+    expect(rows(s, 'SELECT actor, action, outcome FROM page_audit'))
+      .toEqual([{ actor: sub, action: 'publish', outcome: 'refused:unrecognised agent id format' }]);
+    expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
+  });
+
+  test('a token that only claims an agent DID is not audited', async () => {
+    const s = await setup();
+    const forged = await mint({ sub: `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3l` }, {}, await keypair('k1'));
+    const response = await worker.fetch(publish(forged, '<h1>x</h1>', 'agent-page'), s.env);
+    expect(await response.text()).toBe('unauthorized\n');
+    expect(rows(s, 'SELECT COUNT(*) AS n FROM page_audit')).toEqual([{ n: 0 }]);
+  });
+
+  test('refusals stop being recorded at 1000 per agent per day', async () => {
+    const s = await setup();
+    const now = Math.floor(Date.now() / 1000);
+    const seed = s.database.sqlite.prepare(
+      "INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome) VALUES (?, 'user-a', 'x', ?, 'agentid', 'publish', 'refused:publisher')",
+    );
+    for (let i = 0; i < 1000; i++) seed.run(now - 60, AGENT);
+    s.database.sqlite.run("INSERT INTO pages (slug, owner_id, visibility, created_at, updated_at) VALUES ('owner-page', 'user-a', 'private', 1, 1)");
+    const response = await worker.fetch(publish(await mint(), '<h1>x</h1>', 'owner-page'), s.env);
+    expect(response.status).toBe(403);
+    expect(rows(s, `SELECT COUNT(*) AS n FROM page_audit WHERE actor = '${AGENT}'`)).toEqual([{ n: 1000 }]);
+    s.database.sqlite.run(`UPDATE page_audit SET at = ${now - 25 * 3600} WHERE rowid = (SELECT MIN(rowid) FROM page_audit)`);
+    await worker.fetch(publish(await mint(), '<h1>x</h1>', 'owner-page'), s.env);
+    expect(rows(s, `SELECT COUNT(*) AS n FROM page_audit WHERE actor = '${AGENT}'`)).toEqual([{ n: 1001 }]);
+  });
+
   test('a row that appears after the handler read is never updated by the agent', async () => {
     const s = await setup();
     s.database.sqlite.run(

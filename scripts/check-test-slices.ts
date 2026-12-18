@@ -97,6 +97,7 @@ export const TEST_SLICES = {
     'tests/product-intelligence/schemas.test.ts',
     'tests/publish-page/accounts.test.ts',
     'tests/publish-page/accounts/agent-cli.test.ts',
+    'tests/publish-page/accounts/agent-cli-process.test.ts',
     'tests/publish-page/accounts/agent-publish.test.ts',
     'tests/publish-page/accounts/agentid-signin.test.ts',
     'tests/publish-page/accounts/fail-closed.test.ts',
