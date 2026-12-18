@@ -7,6 +7,7 @@ describe('every Pages TypeScript file is typechecked in CI', () => {
     const projects = ciProjects(readFileSync('.github/workflows/ci.yml', 'utf8'));
     expect(projects).toContain('tests/publish-page/tsconfig.json');
     expect(projects).toContain('pages/worker/tools/tsconfig.json');
+    expect(projects).toContain('scripts/tsconfig.json');
   });
 
   test('a tracked .ts file outside every project is reported', () => {

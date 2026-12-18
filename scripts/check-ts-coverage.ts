@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
-const ROOTS = ["pages", "tests/publish-page"];
+const ROOTS = ["pages", "scripts", "tests/publish-page"];
 const CI = ".github/workflows/ci.yml";
 
 export function ciProjects(workflow: string): string[] {
