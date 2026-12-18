@@ -17,8 +17,13 @@
   "files": [
     "account-harness.ts",
     "accounts.test.ts",
+    "accounts/agent-cli-process.test.ts",
+    "accounts/agent-cli.test.ts",
+    "accounts/agent-publish.test.ts",
     "accounts/agentid-signin.test.ts",
     "accounts/fail-closed.test.ts",
+    "accounts/fixtures/record-fetch.ts",
+    "accounts/fixtures/stub-agent-fetch.ts",
     "browser-launch.test.ts",
     "browser-launch.ts",
     "deck-template.test.ts",
