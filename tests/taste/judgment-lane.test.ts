@@ -255,10 +255,13 @@ describe('a budget too short to finish a step is reported as spent', () => {
   }, 10000);
 });
 
-// Grants the same amount however much has been spent, so a step's deadline is
-// exact even after a real git call has taken its few milliseconds.
+// Shortens only the provider call: on a loaded runner the git calls before it
+// can outlast the provider's grant and would read as the budget running out.
 function fixedBudget(ms: number): Budget {
-  return { grant: (maxMs: number) => Math.min(maxMs, ms), spend: () => {} };
+  return {
+    grant: (maxMs: number) => maxMs === JUDGMENT_CALL_MS ? Math.min(maxMs, ms) : maxMs,
+    spend: () => {},
+  };
 }
 
 describe('a timeout is the budget\'s only when the budget clearly shortened the step', () => {
