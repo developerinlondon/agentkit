@@ -253,9 +253,21 @@ slide with nothing but a kicker and an `h2` above them.
 ## Requirements and behavior
 
 - Device token: `~/.config/agentkit/pages-token`. First use starts the bounded device flow at
-  `account.agentkit.sbs/device`, signs in through Assay, and stores the token with mode `0600`.
+  `account.agentkit.sbs/device`, signs in through AgentID, and stores the token with mode `0600`.
   The credential grants `pages:write`, `pages:delete` and `pages:share`, expires after 90 days,
   and is replaced through the same device flow when the service rejects it.
+- Agent identity: with `AGENTKIT_PAGES_AGENT` (or `AGENTID_AGENT`) naming a key under
+  `~/.config/agentid/*/agents/<name>.json`, each run exchanges that key for a short-lived AgentID
+  token and publishes as the agent itself; the token is never written or printed. This applies
+  only to the default endpoint and needs the agent granted AgentKit Pages in the AgentID console.
+  A named agent that cannot take this path (overridden endpoint, Pages not yet an AgentID
+  service) publishes with the device token and says why; a failed key exchange stops the run. `--whoami` prints which identity a run would use.
+  Agents enrolled in your own tenant (the tenant founded with your account) publish to your
+  account; others are refused. An agent enrolled before engine 0.7.12 is refused until an owner
+  re-enrols it from the AgentID console with a code that replaces its keys.
+  An agent touches only pages it published, and `--share` needs the owner to allow agent sharing
+  on the dashboard. That switch covers `--unshare` too: while it is off, an agent cannot turn a
+  share link off either, and the owner revokes it from the dashboard.
 - Themes are bundled with the skill; if a clone of `gitlab.com/agentkit/agentkit-pages`
   exists at `~/code/agentkit-pages` (override: `AGENTKIT_PAGES_REPO`), the publish
   archives `src/` + `dist/` there only with explicit `--git` — otherwise it
@@ -272,7 +284,7 @@ slide with nothing but a kicker and an `h2` above them.
   before the accounts migration remain public until claimed or removed.
 - A device can perform at most 60 publish/delete operations per minute. A
   `429` includes `Retry-After`; wait for that interval instead of retrying in a
-  loop. Each page remains capped at 5 MB and each account at 100 pages.
+  loop. Each page remains capped at 5 MB and each account at 1000 pages.
 - Same name (or slug) republished overwrites silently, and on machines without
   the pages repo clone there is no git history to recover from — pick
   distinctive names, reuse one only when deliberately updating that page.

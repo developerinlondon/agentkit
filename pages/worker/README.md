@@ -69,6 +69,15 @@ made-up slug 404, or the run fails.
 The sign-in state is bound to the starting browser by a `__Host-agentkit_oauth` cookie, and the
 callback checks RFC 9207 `iss` when the issuer sends it.
 
+An agent publishes with a short-lived AgentID token addressed to `PAGES_SERVICE_DID`, and lands
+in the account of the human the token names in `act_for`. Agents enrolled in your own tenant (the
+tenant founded with your account) publish to your account; others are refused. Pages cannot tell a
+personal tenant from a shared one, so a co-owner's agents in your tenant are refused too. The engine
+puts `act_for` in a token only when the signing key was added by the owner who enrolled the agent,
+and that owner is still active. An agent whose current key someone else added, or one enrolled
+before engine 0.7.12, carries no `act_for` and is refused until its owner re-enrols it with a fresh
+key. The engine also mints a Pages token only for an agent holding `consumer` on the Pages service.
+
 ## Deployment
 
 A push to main that changes `pages/worker` deploys it, as do release tags and manual publishes.

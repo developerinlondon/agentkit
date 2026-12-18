@@ -2,6 +2,7 @@ import { deviceTokensForUser } from "./accounts.js";
 import { invitesForUserPages, pagesForUser } from "./pages-acl.js";
 import { shareState, shareUrl } from "./share-links.js";
 import { escapeHtml, MARK, shell } from "./ui.js";
+import { agentSettingsCard, knownAgentDids, publisherRow } from "./agent-owner.js";
 
 /** @typedef {import("./env").Env} Env */
 /** @typedef {import("./env").Row} Row */
@@ -55,8 +56,8 @@ function inviteRow(slug, email) {
   </div>`;
 }
 
-/** @param {Env} env @param {Row} page @param {Row[]} invites */
-function pageCard(env, page, invites) {
+/** @param {Env} env @param {Row} page @param {Row[]} invites @param {string[]} dids */
+function pageCard(env, page, invites, dids) {
   const slug = escapeHtml(page.slug);
   const address = `${env.PAGES_URL}/${page.slug}`;
   const open = `/access?return_to=${encodeURIComponent(address)}`;
@@ -73,6 +74,7 @@ function pageCard(env, page, invites) {
       <div class="row">
         <span class="grant">You <span class="how">owner</span></span>
       </div>
+      ${publisherRow(page, dids)}
       ${invites.map((invite) => inviteRow(page.slug, invite.email)).join("")}
       ${shareRow(env, page)}
     </div>
@@ -115,10 +117,11 @@ function section(title, count, cards, blank) {
 
 /** @param {Env} env @param {Row} user */
 export async function dashboard(env, user) {
-  const [bare, invites, devices] = await Promise.all([
+  const [bare, invites, devices, dids] = await Promise.all([
     pagesForUser(env, user.id),
     invitesForUserPages(env, user.id),
     deviceTokensForUser(env, user.id),
+    knownAgentDids(env, user.id),
   ]);
   /** @type {Row[]} */
   const pages = await Promise.all(
@@ -137,9 +140,17 @@ export async function dashboard(env, user) {
     section(
       "Pages",
       pages.length,
-      pages.map((page) => pageCard(env, page, byPage.get(page.slug) || [])).join(""),
+      pages.map((page) => pageCard(env, page, byPage.get(page.slug) || [], dids)).join(""),
       `<p>Nothing published yet.</p><p class="note">Your agent publishes one for you.</p>
        <code>PUT /api/pages/&lt;slug&gt;</code>`,
+    )
+  }
+    ${
+    section(
+      "Agents",
+      dids.length,
+      agentSettingsCard(user, dids),
+      "",
     )
   }
     ${
