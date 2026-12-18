@@ -16,7 +16,7 @@ const SERVICE = 'did:web:agentid.rs:usr_pagessvc:pages';
 const AGENT_DID = 'did:web:agentid.rs:usr_owner:k7mq2xw9ab3c';
 const roots: string[] = [];
 
-async function keyRoot(name = 'k7mq2xw9ab3c') {
+async function keyRoot(name = 'k7mq2xw9ab3c', engine = 'https://auth.agentid.rs') {
   const root = mkdtempSync(join(tmpdir(), 'agentkeys-'));
   roots.push(root);
   const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']) as CryptoKeyPair;
@@ -25,7 +25,7 @@ async function keyRoot(name = 'k7mq2xw9ab3c') {
   writeFileSync(join(root, 'prod', 'agents', `${name}.json`), JSON.stringify({
     did: AGENT_DID,
     private_key: pkcs8.subarray(-32).toString('base64url'),
-    engine: 'https://auth.agentid.rs',
+    engine,
   }));
   return { root, publicKey: pair.publicKey };
 }
@@ -80,6 +80,20 @@ describe('publish.ts mints AgentID tokens only for the real Pages', () => {
     expect(body.resource).toBe(SERVICE);
     const valid = await crypto.subtle.verify({ name: 'Ed25519' }, publicKey, Buffer.from(body.signature, 'base64url'), new TextEncoder().encode(body.statement));
     expect(valid).toBe(true);
+  });
+
+  test('a key naming any engine but auth.agentid.rs is refused before anything is sent', async () => {
+    for (const engine of ['https://auth.agentid.rs.evil.test', 'https://staging.agentid.rs', 'http://auth.agentid.rs', 'https://auth.agentid.rs:8443']) {
+      const { root } = await keyRoot('k7mq2xw9ab3c', engine);
+      let calls = 0;
+      const fetcher = (async () => {
+        calls += 1;
+        return Response.json({ access_token: 'never' });
+      }) as unknown as typeof fetch;
+      await expect(mintAgentToken({ endpoint: 'https://account.agentkit.sbs', agentName: 'k7mq2xw9ab3c', keyRoot: root }, fetcher))
+        .rejects.toThrow(/the only issuer AgentKit Pages accepts/);
+      expect(calls).toBe(0);
+    }
   });
 
   test('invalid_target tells the operator to grant Pages in the console', async () => {

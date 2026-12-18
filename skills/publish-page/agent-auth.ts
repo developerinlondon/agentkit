@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 export const DEFAULT_ENDPOINT = "https://account.agentkit.sbs";
 export const PAGES_SERVICE_DID = "did:web:agentid.rs:usr_Il35gqa8Ub9DBq8l:a3r447kgdtzp";
+export const AGENTID_ENGINE = "https://auth.agentid.rs";
 const STATEMENT_TTL_SECONDS = 120;
 const AGENT_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -34,7 +35,11 @@ export function agentKeyPath(name: string, root = join(homedir(), ".config/agent
 function readKey(path: string): AgentKey {
   const key = JSON.parse(readFileSync(path, "utf8")) as Partial<AgentKey>;
   if (!key.did || !key.private_key || !key.engine) throw new Error(`${path} is not an AgentID agent key`);
-  if (new URL(key.engine).protocol !== "https:") throw new Error(`${path}: engine must be https`);
+  // The exchange statement does not name the engine, so a key pointing elsewhere
+  // would hand that host a statement it could replay to the real engine.
+  if (new URL(key.engine).origin !== AGENTID_ENGINE) {
+    throw new Error(`${path}: engine ${key.engine} is not ${AGENTID_ENGINE}, the only issuer AgentKit Pages accepts`);
+  }
   return key as AgentKey;
 }
 

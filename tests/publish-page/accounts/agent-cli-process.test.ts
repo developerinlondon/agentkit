@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -61,8 +61,20 @@ test('a named agent with an overridden endpoint never contacts the engine and sa
   }
 });
 
-for (const status of [200, 401, 500]) {
-  test(`the minted AgentID token never reaches stdout or stderr (Pages answers ${status})`, async () => {
+const LEAK_CASES: [string, string[], number][] = [
+  ['publish', ['--slug', 'probe', '--file', 'page.md'], 200],
+  ['publish', ['--slug', 'probe', '--file', 'page.md'], 401],
+  ['publish', ['--slug', 'probe', '--file', 'page.md'], 403],
+  ['publish', ['--slug', 'probe', '--file', 'page.md'], 500],
+  ['publish', ['--slug', 'probe', '--file', 'page.md'], 302],
+  ['share', ['--slug', 'probe', '--share'], 200],
+  ['share', ['--slug', 'probe', '--share'], 403],
+  ['delete', ['--slug', 'probe', '--delete'], 200],
+  ['delete', ['--slug', 'probe', '--delete'], 403],
+];
+
+for (const [action, args, status] of LEAK_CASES) {
+  test(`the minted AgentID token never reaches output or disk (${action}, Pages answers ${status})`, async () => {
     const home = mkdtempSync(join(tmpdir(), 'publish-process-'));
     roots.push(home);
     mkdirSync(join(home, '.config/agentid/prod/agents'), { recursive: true });
@@ -74,7 +86,8 @@ for (const status of [200, 401, 500]) {
     writeFileSync(join(home, 'page.md'), '# hello\n');
     const token = `eyJ.sentinel-${crypto.randomUUID()}.sig`;
 
-    const run = Bun.spawn(['bun', '--preload', STUB, PUBLISH, '--slug', 'probe', '--file', join(home, 'page.md')], {
+    const run = Bun.spawn(['bun', '--preload', STUB, PUBLISH, ...args.map((arg) => arg === 'page.md' ? join(home, arg) : arg)], {
+      cwd: home,
       env: {
         PATH: process.env.PATH!,
         HOME: home,
@@ -93,5 +106,8 @@ for (const status of [200, 401, 500]) {
     expect(readFileSync(join(home, 'fetch.log'), 'utf8')).toContain(`Bearer ${token}`);
     expect(stdout).not.toContain('sentinel');
     expect(stderr).not.toContain('sentinel');
+    const written = readdirSync(home, { recursive: true }).map(String)
+      .filter((path) => path !== 'fetch.log' && statSync(join(home, path)).isFile());
+    for (const path of written) expect(readFileSync(join(home, path), 'utf8')).not.toContain('sentinel');
   });
 }

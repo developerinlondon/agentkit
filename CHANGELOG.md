@@ -20,6 +20,7 @@ pin the diagrams module.
   `did:web:agentid.rs:usr_Il35gqa8Ub9DBq8l:a3r447kgdtzp`.
   `publish.ts` no longer follows redirects on its page writes, deletes and share changes, for
   device tokens too: a redirect would carry the token to another host, so it fails instead.
+  An agent key whose engine is not `https://auth.agentid.rs` is refused before any exchange.
 - feat(rules): **`ui-baseline` rule also points at the `ui-foundation` taste**, and loads for vanilla-JS dashboard and console assets.
 - refactor(pages): **the Pages worker typechecks under TypeScript `strict`.** Every function in
   `pages/worker/src` carries JSDoc types against a hand-written `env.d.ts`, and

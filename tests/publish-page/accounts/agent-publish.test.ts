@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
 import { agentClaim } from '../../../pages/worker/src/agent-authority.js';
 import { resetJwksCache, verifyAgentToken } from '../../../pages/worker/src/agent-token.js';
-import { PAGES_SERVICE_DID } from '../../../skills/publish-page/agent-auth.ts';
+import { AGENTID_ENGINE, PAGES_SERVICE_DID } from '../../../skills/publish-page/agent-auth.ts';
 import { ACCOUNT_URL, accountEnv, accountPost, openDatabases, publish, signedIn } from '../account-harness.ts';
 
 const ISSUER = 'https://auth.agentid.rs/auth';
@@ -152,6 +152,14 @@ describe('whose account the agent publishes into (403 with a reason)', () => {
     expect(rows(s, "SELECT owner_id, publisher_did FROM pages WHERE slug = 'agent-page'"))
       .toEqual([{ owner_id: 'user-a', publisher_did: AGENT }]);
     expect(rows(s, "SELECT actor, outcome FROM page_audit WHERE action = 'publish'")).toEqual([{ actor: AGENT, outcome: 'ok' }]);
+  });
+
+  test('the deployed worker config names the service and issuer publish.ts mints for', async () => {
+    const toml = await Bun.file(new URL('../../../pages/worker/wrangler.toml', import.meta.url)).text();
+    const { vars } = Bun.TOML.parse(toml) as { vars: Record<string, string> };
+    expect(vars.PAGES_SERVICE_DID).toBe(PAGES_SERVICE_DID);
+    expect(vars.OIDC_ISSUER).toBe(ISSUER);
+    expect(new URL(vars.OIDC_ISSUER).origin).toBe(AGENTID_ENGINE);
   });
 
   test('a token shaped exactly like a live AgentID 0.7.12 token publishes', async () => {
