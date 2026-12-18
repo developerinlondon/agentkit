@@ -3,15 +3,21 @@ import { transferTargetAllowed } from "./agent-authority.js";
 import { ownerPage } from "./pages-acl.js";
 import { escapeHtml } from "./ui.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
+/** @param {Request} request */
 function sameOrigin(request) {
   return request.headers.get("origin") === new URL(request.url).origin;
 }
 
+/** @param {Request} request @returns {Promise<Row>} */
 async function formOrJson(request) {
   if (request.headers.get("content-type")?.startsWith("application/json")) return request.json();
   return Object.fromEntries(await request.formData());
 }
 
+/** @param {Request} request @param {Row} body */
 function done(request, body) {
   if (request.headers.get("content-type")?.startsWith("application/json")) return Response.json(body);
   return new Response(null, { status: 303, headers: { location: "/dashboard" } });
@@ -19,6 +25,7 @@ function done(request, body) {
 
 // Only a signed-in owner, from the dashboard's own origin, changes what agents
 // may do. No bearer token (device or agent) reaches these handlers.
+/** @param {Request} request @param {Env} env */
 export async function handleAgentSettings(request, env) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   const user = await sessionUser(request, env);
@@ -35,6 +42,7 @@ export async function handleAgentSettings(request, env) {
   return done(request, { ok: true, agents_may_share: share === 1, agent_page_quota: quota });
 }
 
+/** @param {Request} request @param {Env} env @param {string} slug */
 export async function handlePublisherTransfer(request, env, slug) {
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
   const owned = await ownerPage(request, env, slug);
@@ -52,6 +60,7 @@ export async function handlePublisherTransfer(request, env, slug) {
 
 // Only DIDs transferTargetAllowed would accept: a DID left over from another
 // tenant (after a relink) is neither listed nor offered.
+/** @param {Env} env @param {string} userId @returns {Promise<string[]>} */
 export async function knownAgentDids(env, userId) {
   const seen = (await env.DB.prepare(
     `SELECT publisher_did AS did FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL
@@ -62,6 +71,7 @@ export async function knownAgentDids(env, userId) {
   return seen.filter((_did, index) => allowed[index]);
 }
 
+/** @param {Row} page @param {string[]} dids */
 export function publisherRow(page, dids) {
   const options = [`<option value="">You (owner)</option>`]
     .concat(dids.map((did) =>
@@ -77,6 +87,7 @@ export function publisherRow(page, dids) {
   </div>`;
 }
 
+/** @param {Row} user @param {string[]} dids */
 export function agentSettingsCard(user, dids) {
   return `<article class="card">
     <div class="card-head"><h2>Agents</h2><span class="pill">${dids.length} seen</span></div>

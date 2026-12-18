@@ -1,3 +1,11 @@
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+/** @typedef {Pick<Env, "OIDC_ISSUER" | "PAGES_SERVICE_DID" | "JWKS_FETCH">} TokenEnv */
+/** @typedef {{ kid?: string, kty?: string, crv?: string, x?: string }} Jwk */
+/** @typedef {{ keys: Jwk[], fetchedAt: number, attemptedAt: number }} JwksEntry */
+/** @typedef {{ ok: true, claims: Row, tenant: string }} Verified */
+/** @typedef {{ ok: false, status: number, reason: string, subject?: string }} Refused */
+
 const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 const AGENT_SUB = /^did:web:agentid\.rs:(usr_[A-Za-z0-9_-]+):([a-hjkmnp-z2-9]{12})$/;
 const USER_ID = /^usr_[A-Za-z0-9_-]+$/;
@@ -9,18 +17,23 @@ const JWKS_REFETCH_GAP_SECONDS = 60;
 const JWKS_FETCH_TIMEOUT_MS = 2000;
 
 const decoder = new TextDecoder();
+/** @type {Map<string, JwksEntry>} */
 const memoryJwks = new Map();
+/** @type {Map<string, Promise<Jwk[]>>} */
 const inflightJwks = new Map();
 
+/** @param {string} token */
 export function isJwtShaped(token) {
   return JWT_SHAPE.test(token);
 }
 
+/** @param {string} part */
 function base64urlBytes(part) {
   const padded = part.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(part.length / 4) * 4, "=");
   return Uint8Array.from(atob(padded), (char) => char.charCodeAt(0));
 }
 
+/** @param {string} part @returns {Row | null} */
 function jsonPart(part) {
   try {
     const value = JSON.parse(decoder.decode(base64urlBytes(part)));
@@ -30,10 +43,12 @@ function jsonPart(part) {
   }
 }
 
+/** @param {TokenEnv} env */
 function jwksUrl(env) {
   return `${env.OIDC_ISSUER}/.well-known/jwks.json`;
 }
 
+/** @param {TokenEnv} env @returns {Promise<Jwk[]>} */
 async function fetchJwks(env) {
   const response = await (env.JWKS_FETCH || fetch)(jwksUrl(env), {
     headers: { accept: "application/json" },
@@ -46,6 +61,7 @@ async function fetchJwks(env) {
 }
 
 // Concurrent requests in one isolate share a single fetch.
+/** @param {TokenEnv} env */
 function sharedJwksFetch(env) {
   const url = jwksUrl(env);
   let pending = inflightJwks.get(url);
@@ -58,6 +74,7 @@ function sharedJwksFetch(env) {
 
 // Per isolate: while the issuer is unreachable a warm set is served stale for
 // as long as this isolate lives (at most 24 h); a cold isolate refuses.
+/** @param {TokenEnv} env @param {number} now @param {string} wantKid @returns {Promise<JwksEntry | null>} */
 async function jwksEntry(env, now, wantKid) {
   const url = jwksUrl(env);
   const cached = memoryJwks.get(url);
@@ -85,6 +102,7 @@ export function resetJwksCache() {
   inflightJwks.clear();
 }
 
+/** @param {Jwk} jwk @param {string} signingInput @param {string} signaturePart */
 async function signatureValid(jwk, signingInput, signaturePart) {
   if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string") return false;
   try {
@@ -100,10 +118,12 @@ async function signatureValid(jwk, signingInput, signaturePart) {
 // change in the engine's id format shows up at once instead of as bare 401s.
 export const SUB_FORMAT = "unrecognised agent id format";
 
+/** @param {string} reason @param {string} [subject] @returns {Refused} */
 function refuse(reason, subject) {
   return { ok: false, status: 401, reason, subject };
 }
 
+/** @param {TokenEnv} env @param {Row} claims @param {number} now */
 function claimsProblem(env, claims, now) {
   if (claims.iss !== env.OIDC_ISSUER) return "iss";
   if (typeof claims.aud !== "string" || claims.aud !== env.PAGES_SERVICE_DID) return "aud";
@@ -125,6 +145,7 @@ function claimsProblem(env, claims, now) {
 
 // Returns { ok: true, claims, tenant } or { ok: false, status, reason }. The
 // reason is for the Worker log; callers answer every 401 with one body.
+/** @param {TokenEnv} env @param {string} token @returns {Promise<Verified | Refused>} */
 export async function verifyAgentToken(env, token, now = Math.floor(Date.now() / 1000)) {
   if (!env.PAGES_SERVICE_DID || !env.OIDC_ISSUER) {
     return { ok: false, status: 503, reason: "agent tokens not configured" };
@@ -146,5 +167,5 @@ export async function verifyAgentToken(env, token, now = Math.floor(Date.now() /
   }
   const problem = claimsProblem(env, claims, now);
   if (problem) return refuse(problem, problem === SUB_FORMAT ? claims.sub : undefined);
-  return { ok: true, claims, tenant: AGENT_SUB.exec(claims.sub)[1] };
+  return { ok: true, claims, tenant: /** @type {RegExpExecArray} */ (AGENT_SUB.exec(claims.sub))[1] };
 }

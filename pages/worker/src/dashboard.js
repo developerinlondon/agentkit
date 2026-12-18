@@ -4,6 +4,10 @@ import { shareState, shareUrl } from "./share-links.js";
 import { escapeHtml, MARK, shell } from "./ui.js";
 import { agentSettingsCard, knownAgentDids, publisherRow } from "./agent-owner.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
+/** @param {number} seconds */
 function day(seconds) {
   return new Date(seconds * 1000).toISOString().slice(0, 10);
 }
@@ -13,6 +17,7 @@ function day(seconds) {
 // scheme cannot be re-displayed; the row says so instead of showing nothing.
 // A keyless deployment gets no toggle at all: offering "turn off" for a
 // config error would destroy working share state.
+/** @param {Env} env @param {Row} page */
 function shareRow(env, page) {
   const state = shareState(env, page);
   if (state === "unavailable") {
@@ -39,6 +44,7 @@ function shareRow(env, page) {
   </div>`;
 }
 
+/** @param {string} slug @param {string} email */
 function inviteRow(slug, email) {
   return `<div class="row">
     <span class="grant">Access: ${escapeHtml(email)}
@@ -50,6 +56,7 @@ function inviteRow(slug, email) {
   </div>`;
 }
 
+/** @param {Env} env @param {Row} page @param {Row[]} invites @param {string[]} dids */
 function pageCard(env, page, invites, dids) {
   const slug = escapeHtml(page.slug);
   const address = `${env.PAGES_URL}/${page.slug}`;
@@ -81,6 +88,7 @@ function pageCard(env, page, invites, dids) {
   </article>`;
 }
 
+/** @param {Row} device */
 function deviceCard(device) {
   const used = device.last_used_at ? `last used ${day(device.last_used_at)}` : "never used";
   return `<article class="card">
@@ -101,11 +109,13 @@ function deviceCard(device) {
   </article>`;
 }
 
+/** @param {string} title @param {number} count @param {string} cards @param {string} blank */
 function section(title, count, cards, blank) {
   return `<h2 class="label">${title}<span class="count">${count}</span></h2>
     ${cards || `<div class="blank">${blank}</div>`}`;
 }
 
+/** @param {Env} env @param {Row} user */
 export async function dashboard(env, user) {
   const [bare, invites, devices, dids] = await Promise.all([
     pagesForUser(env, user.id),
@@ -113,6 +123,7 @@ export async function dashboard(env, user) {
     deviceTokensForUser(env, user.id),
     knownAgentDids(env, user.id),
   ]);
+  /** @type {Row[]} */
   const pages = await Promise.all(
     bare.map(async (page) => ({ ...page, share_link: await shareUrl(env, page) })),
   );

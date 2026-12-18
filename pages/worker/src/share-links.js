@@ -1,14 +1,20 @@
 import { sha256 } from "./accounts.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
 const encoder = new TextEncoder();
 
 // The share token is derived, not stored: HMAC(SHARE_LINK_KEY, slug:generation),
 // so the server can re-display the current link at any time, "enable" never has
 // to rotate a circulating link just to have something to show, and a database
 // dump alone reveals no share capability. Rotation = bump the generation.
+/** @type {string | null | undefined} */
 let cachedSecret = null;
+/** @type {CryptoKey | null} */
 let cachedKey = null;
 
+/** @param {Env} env */
 async function hmacKey(env) {
   if (cachedSecret !== env.SHARE_LINK_KEY) {
     cachedSecret = env.SHARE_LINK_KEY;
@@ -20,9 +26,10 @@ async function hmacKey(env) {
       ["sign"],
     );
   }
-  return cachedKey;
+  return /** @type {CryptoKey} */ (cachedKey);
 }
 
+/** @param {Env} env @param {string} slug @param {number} generation */
 async function deriveShareToken(env, slug, generation) {
   const mac = await crypto.subtle.sign(
     "HMAC",
@@ -33,6 +40,7 @@ async function deriveShareToken(env, slug, generation) {
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** @param {Env} env */
 export function shareCapable(env) {
   return Boolean(env.SHARE_LINK_KEY);
 }
@@ -43,6 +51,7 @@ export function shareCapable(env) {
 // guessable, so they keep requiring the derived token.
 const GENERATED_SLUG_RE = /^[0-9a-f]{20}$/;
 
+/** @param {Row | null | undefined} page */
 export function bareShared(page) {
   if (!page) return false;
   if (!page.share_enabled && !page.share_token_hash) return false;
@@ -54,6 +63,7 @@ export function bareShared(page) {
 // "unavailable" = the page says shared but this deployment has no share key —
 // a config error, which must never be presented as a data condition the owner
 // could "fix" destructively.
+/** @param {Env} env @param {Row | null | undefined} page */
 export function shareState(env, page) {
   if (!page) return "off";
   // Bare sharing works without the HMAC key, so it can never be "unavailable".
@@ -64,14 +74,16 @@ export function shareState(env, page) {
 
 // The current share URL: the bare page URL when the slug is its own secret,
 // the derived-token URL otherwise, null when sharing is off, legacy, or keyless.
+/** @param {Env} env @param {Row | null | undefined} page */
 export async function shareUrl(env, page) {
-  if (bareShared(page)) return `${env.PAGES_URL}/${page.slug}`;
+  if (bareShared(page)) return `${env.PAGES_URL}/${/** @type {Row} */ (page).slug}`;
   if (!page || !page.share_enabled || !shareCapable(env)) return null;
   const token = await deriveShareToken(env, page.slug, page.share_generation);
   return `${env.PAGES_URL}/${page.slug}?share=${token}`;
 }
 
 // Hash both sides before comparing so string comparison timing reveals nothing.
+/** @param {Env} env @param {Row | null | undefined} page @param {string | null | undefined} presented */
 export async function shareTokenValid(env, page, presented) {
   if (!page || !presented) return false;
   if (page.share_token_hash && page.share_token_hash === await sha256(presented)) return true;
@@ -84,6 +96,7 @@ export async function shareTokenValid(env, page, presented) {
 // hash cleared); "enable" is idempotent — already-on pages keep their link and
 // get it handed back, which is the whole point of derivable tokens. Anything
 // else is refused: the destructive rotation must never be a fall-through.
+/** @param {Env} env @param {string} slug @param {unknown} mode */
 export async function setShareLink(env, slug, mode) {
   if (mode === "off") {
     await env.DB.prepare(

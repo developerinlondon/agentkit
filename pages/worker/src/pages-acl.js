@@ -1,7 +1,11 @@
 import { randomToken, sessionUser, sha256 } from "./accounts.js";
 import { bareShared, shareTokenValid } from "./share-links.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
 const PAGE_ACCESS_TTL_SECONDS = 10 * 60;
+/** @param {Env} env @param {string} slug */
 export async function pageRecord(env, slug) {
   if (!env.DB) return null;
   return env.DB.prepare(
@@ -11,6 +15,10 @@ export async function pageRecord(env, slug) {
 
 // `agent` is { did, quota } when an AgentID agent publishes: the row records
 // the DID, and agents together stay under the owner's agent page quota.
+/**
+ * @param {Env} env @param {string} slug @param {string} userId @param {string | null | undefined} title
+ * @param {{ did: string, quota: number } | null} [agent]
+ */
 export async function claimPage(env, slug, userId, title, agent = null) {
   const existing = await pageRecord(env, slug);
   if (existing && existing.owner_id !== userId) return "forbidden";
@@ -30,7 +38,7 @@ export async function claimPage(env, slug, userId, title, agent = null) {
     if (result.meta.changes === 1) return "claimed";
     if (!agent) return "quota";
     const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ?").bind(userId).first();
-    return owned.n < limit ? "agent-quota" : "quota";
+    return owned && owned.n < limit ? "agent-quota" : "quota";
   }
   // Ownership is re-checked in the write itself, so a row that changed hands
   // after the read above is never updated.
@@ -40,6 +48,7 @@ export async function claimPage(env, slug, userId, title, agent = null) {
   ).bind(title || null, now, slug, userId, agent?.did ?? null, agent?.did ?? null).run();
   return updated.meta.changes === 1 ? "claimed" : "forbidden";
 }
+/** @param {Env} env @param {string} slug @param {string} userId */
 export async function deletePageRecord(env, slug, userId) {
   const existing = await pageRecord(env, slug);
   if (!existing) return "missing";
@@ -53,6 +62,7 @@ export async function deletePageRecord(env, slug, userId) {
 // A missing row denies, so a deleted row, a bug or a partial migration can
 // never expose content.
 
+/** @param {Request} request @param {Env} env @param {Row | null} page */
 export async function pageReadGrant(request, env, page) {
   if (!env.DB) return { allowed: true, owner: false };
   if (!page) return { allowed: false, owner: false };
@@ -73,6 +83,7 @@ export async function pageReadGrant(request, env, page) {
   if (bareShared(page)) return { allowed: true, owner: false, viaShare: true };
   return { allowed: false, owner: false };
 }
+/** @param {Env} env @param {string} slug @param {string} token */
 export async function ownerByAccess(env, slug, token) {
   return env.DB.prepare(
     `SELECT user_id FROM page_access_tokens
@@ -82,6 +93,7 @@ export async function ownerByAccess(env, slug, token) {
 
 // SQLite lower() folds ASCII only; JS toLowerCase() also folds characters such
 // as the Kelvin sign onto "k". Both sides of every invite match use ASCII.
+/** @param {string} value */
 export function asciiLower(value) {
   return value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
@@ -89,6 +101,7 @@ export function asciiLower(value) {
 // The one invite predicate: grant and revoke both select users through it.
 const INVITED_USER = "lower(users.email) = page_invites.email AND page_invites.page_slug = ?";
 
+/** @param {Env} env @param {Row | null} user @param {Row | null} page */
 async function userCanReadPage(env, user, page) {
   if (!user || !page) return false;
   if (user.id === page.owner_id) return true;
@@ -97,6 +110,7 @@ async function userCanReadPage(env, user, page) {
   ).bind(page.slug, user.id).first();
   return Boolean(invite);
 }
+/** @param {Env} env @param {string} table @param {string} slug @param {string} userId @param {number} now */
 async function mintCapability(env, table, slug, userId, now) {
   await env.DB.prepare(`DELETE FROM ${table} WHERE expires_at <= ?`).bind(now).run();
   const token = randomToken();
@@ -114,6 +128,7 @@ async function mintCapability(env, table, slug, userId, now) {
 // Owners get a second, separately-stored capability for the share menu. Only
 // the trusted shell document ever holds it; the read token alone can never
 // change state.
+/** @param {Env} env @param {string} slug @param {Row} user */
 export async function issuePageAccess(env, slug, user) {
   const page = await pageRecord(env, slug);
   if (!(await userCanReadPage(env, user, page))) return null;
@@ -125,6 +140,7 @@ export async function issuePageAccess(env, slug, user) {
   return { access, manage };
 }
 
+/** @param {Env} env @param {string} slug @param {string} token */
 export async function ownerByManage(env, slug, token) {
   const grant = await env.DB.prepare(
     `SELECT user_id FROM page_manage_tokens
@@ -132,11 +148,13 @@ export async function ownerByManage(env, slug, token) {
   ).bind(await sha256(token), slug, Math.floor(Date.now() / 1000)).first();
   return grant ?? null;
 }
+/** @param {Request} request @param {Env} env @param {string} slug */
 export async function ownerPage(request, env, slug) {
   const [user, page] = await Promise.all([sessionUser(request, env), pageRecord(env, slug)]);
   if (!user || !page || page.owner_id !== user.id) return null;
   return { user, page };
 }
+/** @param {Env} env @param {string} slug @param {string} email */
 export async function inviteEmail(env, slug, email) {
   const normalized = asciiLower(email.trim());
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) return false;
@@ -145,6 +163,7 @@ export async function inviteEmail(env, slug, email) {
   ).bind(slug, normalized, Math.floor(Date.now() / 1000)).run();
   return true;
 }
+/** @param {Env} env @param {string} slug @param {unknown} email */
 export async function removeInvite(env, slug, email) {
   const normalized = asciiLower(String(email || "").trim());
   await env.DB.batch([
@@ -157,6 +176,7 @@ export async function removeInvite(env, slug, email) {
     env.DB.prepare("DELETE FROM page_invites WHERE page_slug = ? AND email = ?").bind(slug, normalized),
   ]);
 }
+/** @param {Env} env @param {string} userId */
 export async function pagesForUser(env, userId) {
   return (await env.DB.prepare(
     `SELECT slug, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled,
@@ -164,6 +184,7 @@ export async function pagesForUser(env, userId) {
        FROM pages WHERE owner_id = ? ORDER BY updated_at DESC`,
   ).bind(userId).all()).results;
 }
+/** @param {Env} env @param {string} userId */
 export async function invitesForUserPages(env, userId) {
   return (await env.DB.prepare(
     `SELECT page_invites.page_slug, page_invites.email

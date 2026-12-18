@@ -464,9 +464,9 @@ describe('JWKS cache', () => {
     const hung = {
       OIDC_ISSUER: ISSUER,
       PAGES_SERVICE_DID: PAGES_DID,
-      JWKS_FETCH: (_url: string, init: RequestInit) =>
+      JWKS_FETCH: (_url: RequestInfo | URL, init?: RequestInit) =>
         new Promise<Response>((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
         }),
     };
     const started = Date.now();
