@@ -157,3 +157,12 @@ describe('nested skill packages are installed by a root install', () => {
     }
   });
 });
+
+describe('skill build scripts', () => {
+  test('run with the located bun first on PATH, since package scripts call `bun` by name', () => {
+    const install = read('install.sh');
+    const build = install.split('\n').find((l) => l.includes('"$bun_bin" run build'));
+    expect(build).toBeDefined();
+    expect(build).toContain('PATH="$(dirname "$bun_bin"):$PATH"');
+  });
+});
