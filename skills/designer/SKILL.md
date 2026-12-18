@@ -209,6 +209,10 @@ taste is the canonical copy — re-read it before starting and before calling th
   a restore window for big ones, audited.
 - **States and access**: empty, loading, error; keyboard navigation; light/dark; 390px mobile.
 
+How the UI is built follows the `ui-foundation` taste: one token file and no colour, size,
+radius or duration literals outside it (lint in CI); primitives with one meaning each; one
+shared component per non-success state; accessibility as a failing test.
+
 **Verification — browser click-through (required).** Before reporting app UI done, drive
 it in a real browser: exercise each item above, at 390px and in both themes, and report
 what was clicked. Unit tests alone never satisfy this. Static doc pages are exempt.

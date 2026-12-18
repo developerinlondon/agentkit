@@ -1,8 +1,11 @@
 ---
-globs: ["**/*.{tsx,jsx,vue,svelte,html,css}"]
+globs: ["**/*.{tsx,jsx,vue,svelte,html,css}", "**/assets/**/*.js"]
 ---
 
 # UI Baseline
 
-UI work follows the `ui-baseline` taste: re-read it before starting and before calling app UI
-done, and click the result through in a real browser. The `designer` skill carries the checklist.
+UI work follows two tastes: `ui-baseline` (what every screen must offer) and `ui-foundation`
+(how the UI is built: one token file, a literal lint, primitives with one meaning, shared
+non-success states, accessibility as a failing test). Re-read both before starting and before
+calling app UI done, and click the result through in a real browser. The `designer` skill
+carries the checklist.
