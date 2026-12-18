@@ -268,7 +268,8 @@ PUSH_REMOTE=$(push_remote "$STRIPPED")
 PUSH_LINES=$(printf '%s\n' "$STRIPPED" |
 	sed -E 's/(^|[[:space:]])(-o|--push-option)(=|[[:space:]]+)[^[:space:];&|()]+/\1\2 _/g' |
 	sed -E 's/(^|[[:space:]])-o[^[:space:];&|()=-][^[:space:];&|()]*/\1-o_/g' |
-	awk '{ gsub(/&&|[;|]/, "\n"); print }')
+	awk '{ gsub(/&&|[;|]/, "\n"); print }' |
+	grep -iE 'push' || true)
 while IFS= read -r push_line; do
 	grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$push_line") || continue
 	line_remote=$(push_remote "$push_line")
