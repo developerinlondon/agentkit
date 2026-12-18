@@ -1,12 +1,16 @@
 import { randomToken, sessionUser, sha256 } from "./accounts.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
 const DEVICE_TTL_SECONDS = 600;
 const DEFAULT_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60;
 const POLL_INTERVAL_SECONDS = 5;
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ALLOWED_SCOPES = ["pages:write", "pages:delete", "pages:share"];
 
+/** @param {unknown} value */
 function requestedScopes(value) {
   if (value === undefined || value === null) return ALLOWED_SCOPES;
   const requested = Array.isArray(value) ? value.map(String) : String(value).split(/\s+/);
@@ -15,6 +19,7 @@ function requestedScopes(value) {
   return ALLOWED_SCOPES.filter((scope) => unique.includes(scope));
 }
 
+/** @param {Env} env */
 function tokenTtl(env) {
   const configured = Number(env.DEVICE_TOKEN_TTL_SECONDS || DEFAULT_TOKEN_TTL_SECONDS);
   return Number.isSafeInteger(configured) && configured > 0 ? configured : DEFAULT_TOKEN_TTL_SECONDS;
@@ -27,6 +32,7 @@ function userCode() {
   return `${code.slice(0, 4)}-${code.slice(4)}`;
 }
 
+/** @param {Env} env @param {unknown} deviceName @param {unknown} requested */
 export async function startDevice(env, deviceName, requested) {
   const scopes = requestedScopes(requested);
   if (!scopes) return null;
@@ -60,6 +66,7 @@ export async function startDevice(env, deviceName, requested) {
   };
 }
 
+/** @param {Env} env @param {unknown} userCodeValue @param {unknown} userId */
 export async function approveDevice(env, userCodeValue, userId) {
   const now = Math.floor(Date.now() / 1000);
   const result = await env.DB.prepare(
@@ -69,10 +76,12 @@ export async function approveDevice(env, userCodeValue, userId) {
   return result.meta.changes === 1;
 }
 
+/** @param {string} error */
 function deviceError(error, status = 400) {
   return Response.json({ error }, { status });
 }
 
+/** @param {Env} env @param {unknown} deviceCode */
 export async function pollDevice(env, deviceCode) {
   const deviceHash = await sha256(String(deviceCode || ""));
   const row = await env.DB.prepare(
@@ -114,6 +123,7 @@ export async function pollDevice(env, deviceCode) {
   });
 }
 
+/** @param {Request} request @param {Env} env */
 export async function devicePage(request, env) {
   const user = await sessionUser(request, env);
   if (!user) {
