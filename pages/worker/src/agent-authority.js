@@ -102,7 +102,8 @@ export async function agentPrincipal(env, token, action, slug) {
   const problem = ownershipProblem(verified.claims, verified.tenant);
   if (problem) return refuseAgent(env, { did, slug, action, reason: problem[0] }, problem[1]);
   let user = await ownerAccount(env, verified.claims.act_for);
-  if (!user && await provisionAgentOwner(env, verified.claims.act_for)) {
+  if (!user) {
+    await provisionAgentOwner(env, verified.claims.act_for);
     user = await ownerAccount(env, verified.claims.act_for);
   }
   if (!user) return refuseAgent(env, { did, slug, action, reason: "owner-absent" }, OWNER_ABSENT);

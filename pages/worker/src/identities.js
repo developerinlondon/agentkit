@@ -45,7 +45,7 @@ function verifiedHolder(env, provider, email) {
 // placeholder email, so verified-email matching never lands anyone on it.
 /** @param {string} subject */
 export function placeholderEmail(subject) {
-  return `${asciiLower(subject)}@agentid.invalid`;
+  return `${subject}@agentid.invalid`;
 }
 
 /** @param {Env} env @param {string} provider @param {string} subject @param {string} userId */
@@ -72,17 +72,26 @@ export async function provisionAgentOwner(env, subject) {
     `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
      VALUES ('agentid', ?, ?, NULL, 0, ?) ON CONFLICT DO NOTHING`,
   ).bind(subject, subject, now()).run();
-  if (await ownerOf(env, "agentid", subject) !== subject) return false;
+  if (await ownerOf(env, "agentid", subject) !== subject) {
+    await env.DB.prepare(
+      "DELETE FROM users WHERE id = ? AND email = ? AND NOT EXISTS (SELECT 1 FROM identities WHERE user_id = ?)",
+    ).bind(subject, email, subject).run();
+    return false;
+  }
   await audit(env, "agentid", subject, subject, "agent_token");
   return true;
 }
 
 // First browser sign-in for an agent-provisioned account: fold it into the
 // account already holding this verified email, else make it a normal account.
-/** @param {Env} env @param {string} provider @param {string} subject @param {string} provisional @param {string} email */
-async function adoptProvisional(env, provider, subject, provisional, email) {
+/**
+ * @param {Env} env @param {string} provider @param {string} subject @param {string} provisional
+ * @param {string} email @param {string} name
+ */
+async function adoptProvisional(env, provider, subject, provisional, email, name) {
   const holder = await verifiedHolder(env, provider, email);
-  if (holder && !holder.claimed && holder.id !== provisional) {
+  if (holder?.claimed) return null;
+  if (holder && holder.id !== provisional) {
     await env.DB.batch([
       env.DB.prepare("UPDATE pages SET owner_id = ? WHERE owner_id = ?").bind(holder.id, provisional),
       env.DB.prepare("UPDATE page_audit SET account_id = ? WHERE account_id = ?").bind(holder.id, provisional),
@@ -99,6 +108,7 @@ async function adoptProvisional(env, provider, subject, provisional, email) {
   await env.DB.prepare("UPDATE identities SET email = ?, email_verified = 1 WHERE provider = ? AND subject = ?")
     .bind(email, provider, subject).run();
   await followEmail(env, provisional, email);
+  await env.DB.prepare("UPDATE users SET display_name = ? WHERE id = ? AND display_name = id").bind(name, provisional).run();
   await audit(env, provider, subject, provisional, "verified_email");
   return provisional;
 }
@@ -115,7 +125,7 @@ export async function resolveSignIn(env, provider, userinfo) {
 
   const linked = await ownerOf(env, provider, subject);
   if (linked && await isProvisional(env, provider, subject, linked)) {
-    return adoptProvisional(env, provider, subject, linked, email);
+    return adoptProvisional(env, provider, subject, linked, email, name);
   }
   if (linked) {
     await followEmail(env, linked, email);
@@ -147,6 +157,9 @@ export async function resolveSignIn(env, provider, userinfo) {
      VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT DO NOTHING`,
   ).bind(provider, subject, userId, email, now()).run();
   const owner = await ownerOf(env, provider, subject);
+  if (owner && owner !== userId && await isProvisional(env, provider, subject, owner)) {
+    return adoptProvisional(env, provider, subject, owner, email, name);
+  }
   if (owner === userId) await audit(env, provider, subject, userId, holder ? "verified_email" : "new_account");
   return owner;
 }

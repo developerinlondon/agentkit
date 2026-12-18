@@ -361,9 +361,10 @@ describe('an account an agent token created first', () => {
     const setup = await accountEnv();
     await agentProvisioned(setup, 'usr_fresh');
 
-    const first = await signIn(setup, { sub: 'usr_fresh', email: 'fresh@example.com', email_verified: true });
+    const first = await signIn(setup, { sub: 'usr_fresh', email: 'fresh@example.com', email_verified: true, name: 'Fresh' });
     expect(first.userId).toBe('usr_fresh');
-    expect(query(setup, "SELECT email FROM users WHERE id = 'usr_fresh'")).toEqual([{ email: 'fresh@example.com' }]);
+    expect(query(setup, "SELECT email, display_name FROM users WHERE id = 'usr_fresh'"))
+      .toEqual([{ email: 'fresh@example.com', display_name: 'Fresh' }]);
     expect(query(setup, "SELECT email, email_verified FROM identities WHERE provider = 'agentid' AND subject = 'usr_fresh'"))
       .toEqual([{ email: 'fresh@example.com', email_verified: 1 }]);
 
@@ -379,5 +380,59 @@ describe('an account an agent token created first', () => {
     const other = await signIn(setup, { sub: 'usr_intruder', email: 'usr_fresh@agentid.invalid', email_verified: true });
     expect(other.userId).not.toBe('usr_fresh');
     expect(query(setup, "SELECT owner_id FROM pages WHERE slug = 'agent-page'")).toEqual([{ owner_id: 'usr_fresh' }]);
+  });
+  test('an email holder already linked to another AgentID subject goes to an operator, as a plain sign-in does', async () => {
+    const setup = await accountEnv();
+    setup.database.sqlite.run(
+      "INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at) VALUES ('agentid', 'usr_other', 'user-a', 'owner@example.com', 1, 0)",
+    );
+    await agentProvisioned(setup, 'usr_owner');
+
+    const first = await signIn(setup, { sub: 'usr_owner', email: 'owner@example.com', email_verified: true });
+    expect(first.response.status).toBe(409);
+    expect(query(setup, "SELECT owner_id FROM pages WHERE slug = 'agent-page'")).toEqual([{ owner_id: 'usr_owner' }]);
+  });
+
+  test('an agent provisioning the subject mid-callback still lands the owner on their real account', async () => {
+    const setup = await accountEnv();
+    const database = setup.env.DB;
+    let raced = false;
+    setup.env.DB = new Proxy(database, {
+      get(target, key) {
+        if (key !== 'prepare') return Reflect.get(target, key);
+        return (sql: string) => {
+          if (raced || !sql.includes('VALUES (?, ?, ?, ?, 1, ?) ON CONFLICT DO NOTHING')) return target.prepare(sql);
+          raced = true;
+          return {
+            bind: (...args: unknown[]) => ({
+              run: async () => {
+                await provisionAgentOwner({ ...setup.env, DB: database }, 'usr_owner');
+                return target.prepare(sql).bind(...args).run();
+              },
+            }),
+          };
+        };
+      },
+    });
+
+    const first = await signIn(setup, { sub: 'usr_owner', email: 'owner@example.com', email_verified: true });
+    expect(raced).toBe(true);
+    expect(first.userId).toBe('user-a');
+    expect(query(setup, "SELECT id FROM users WHERE id = 'usr_owner'")).toEqual([]);
+  });
+
+  test('an identity linked elsewhere leaves no orphan placeholder account behind', async () => {
+    const setup = await accountEnv();
+    setup.database.sqlite.run(
+      "INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at) VALUES ('agentid', 'usr_owner', 'user-a', 'owner@example.com', 1, 0)",
+    );
+    expect(await provisionAgentOwner(setup.env, 'usr_owner')).toBe(false);
+    expect(query(setup, "SELECT id FROM users WHERE id = 'usr_owner'")).toEqual([]);
+  });
+
+  test('subjects differing only in case get separate accounts', async () => {
+    const setup = await accountEnv();
+    expect(await provisionAgentOwner(setup.env, 'usr_aB')).toBe(true);
+    expect(await provisionAgentOwner(setup.env, 'usr_Ab')).toBe(true);
   });
 });
