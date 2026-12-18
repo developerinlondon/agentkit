@@ -57,8 +57,14 @@ with `visibility = 'public'`.
 
 An example deleted and published again comes back as an ordinary private page. Content left in
 R2 without a row (an account row deleted by an operator cascades its pages) cannot be claimed by
-anyone; `bun pages/worker/tools/orphans.ts` lists it and `--delete` removes it, with the Pages
-deploy token in `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+anyone. `bun pages/worker/tools/orphans.ts` lists it (read-only), and
+`bun pages/worker/tools/orphans.ts --delete <slug>... --confirm` deletes only the slugs named from
+that list, after rechecking each against D1; a slug that has a row, or a failed check, stops the
+run with nothing deleted. Both use the Pages deploy token in `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`.
+
+Every deploy ends with `tools/check-live.ts`: the three examples must answer 200 anonymously and a
+made-up slug 404, or the run fails.
 
 The sign-in state is bound to the starting browser by a `__Host-agentkit_oauth` cookie, and the
 callback checks RFC 9207 `iss` when the issuer sends it.

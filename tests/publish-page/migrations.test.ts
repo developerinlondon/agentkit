@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { describe, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 
 const migrationsUrl = new URL('../../pages/worker/migrations/', import.meta.url);
@@ -56,7 +56,7 @@ test('forward migrations backfill scoped expiring device credentials and rate li
       "INSERT INTO device_tokens (token_hash, user_id, name, created_at) VALUES ('legacy-token', 'user-a', 'Old Mac', 1)",
     );
 
-    for (const migration of readdirSync(migrationsUrl).filter((name) => name > '0001_accounts.sql' && name < '0008').sort()) {
+    for (const migration of readdirSync(migrationsUrl).filter((name) => name > '0001_accounts.sql').sort()) {
       sqlite.run(readFileSync(new URL(migration, migrationsUrl), 'utf8'));
     }
 
@@ -108,61 +108,4 @@ test('the examples migration writes nothing where the operator account does not 
   } finally {
     sqlite.close();
   }
-});
-
-describe('the examples assertion stops a deploy that left them wrong', () => {
-  const OPERATOR = 'usr_JhkMruUHcuvCLga1GdaPfw';
-  const before = (sqlite: Database, first: string) => {
-    for (const migration of readdirSync(migrationsUrl).filter((name) => name.endsWith('.sql') && name < first).sort()) {
-      sqlite.run(readFileSync(new URL(migration, migrationsUrl), 'utf8'));
-    }
-  };
-  const assertion = readFileSync(new URL('0009_example_pages_assert.sql', migrationsUrl), 'utf8');
-  const withDatabase = (body: (sqlite: Database) => void) => {
-    const sqlite = new Database(':memory:');
-    try {
-      body(sqlite);
-    } finally {
-      sqlite.close();
-    }
-  };
-  const addUser = (sqlite: Database, id: string) =>
-    sqlite.run('INSERT INTO users (id, email, display_name, created_at) VALUES (?, ?, ?, 1)', [id, `${id}@example.com`, id]);
-
-  test('passes when the operator owns all three, public', () => withDatabase((sqlite) => {
-    before(sqlite, '0008');
-    addUser(sqlite, OPERATOR);
-    sqlite.run(readFileSync(new URL('0008_example_pages_owner.sql', migrationsUrl), 'utf8'));
-    expect(() => sqlite.run(assertion)).not.toThrow();
-    expect(sqlite.query("SELECT name FROM sqlite_master WHERE name = 'example_pages_assert'").all()).toEqual([]);
-  }));
-
-  test('passes on a database with no accounts yet', () => withDatabase((sqlite) => {
-    before(sqlite, '0009');
-    expect(() => sqlite.run(assertion)).not.toThrow();
-  }));
-
-  test('fails when accounts exist but the operator does not', () => withDatabase((sqlite) => {
-    before(sqlite, '0008');
-    addUser(sqlite, 'someone-else');
-    sqlite.run(readFileSync(new URL('0008_example_pages_owner.sql', migrationsUrl), 'utf8'));
-    expect(() => sqlite.run(assertion)).toThrow(/CHECK constraint failed/);
-  }));
-
-  test('fails when the operator already held an example as a private page', () => withDatabase((sqlite) => {
-    before(sqlite, '0008');
-    addUser(sqlite, OPERATOR);
-    sqlite.run(`INSERT INTO pages (slug, owner_id, visibility, created_at, updated_at) VALUES ('skill-test', '${OPERATOR}', 'private', 1, 1)`);
-    sqlite.run(readFileSync(new URL('0008_example_pages_owner.sql', migrationsUrl), 'utf8'));
-    expect(() => sqlite.run(assertion)).toThrow(/CHECK constraint failed/);
-  }));
-
-  test('fails when another account already claimed an example', () => withDatabase((sqlite) => {
-    before(sqlite, '0008');
-    addUser(sqlite, OPERATOR);
-    addUser(sqlite, 'claimer');
-    sqlite.run("INSERT INTO pages (slug, owner_id, visibility, created_at, updated_at) VALUES ('skill-test/deck', 'claimer', 'private', 1, 1)");
-    sqlite.run(readFileSync(new URL('0008_example_pages_owner.sql', migrationsUrl), 'utf8'));
-    expect(() => sqlite.run(assertion)).toThrow(/CHECK constraint failed/);
-  }));
 });

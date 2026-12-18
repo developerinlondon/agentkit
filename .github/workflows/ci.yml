@@ -422,6 +422,10 @@ jobs:
           # wrangler under node, never bun: under bun it exits 0 having done nothing.
           node node_modules/wrangler/bin/wrangler.js deploy
 
+      - name: Check the live Pages examples
+        if: steps.current.outputs.deploy == 'true'
+        run: bun pages/worker/tools/check-live.ts https://pages.agentkit.sbs
+
   docs-publish:
     name: Publish the docs site
     if: >-
