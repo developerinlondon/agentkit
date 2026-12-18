@@ -451,6 +451,15 @@ describe('agentkit plugin skills', () => {
     }
   });
 
+  test('any skill change reruns the parity check above in affected mode', () => {
+    const moon = readFileSync(join(repoRoot, 'moon.yml'), 'utf-8');
+    const block = moon.slice(moon.indexOf('  hookInputs:'), moon.indexOf('  installInputs:'));
+    const globs = [...block.matchAll(/^    - "([^"]+)"$/gm)].map((match) => new Bun.Glob(match[1]));
+    for (const changed of ['skills/publish-page/agent-auth.ts', 'plugins-cc/agentkit/skills/publish-page/agent-auth.ts']) {
+      expect(globs.some((glob) => glob.match(changed)), `${changed} does not select the hooks slice`).toBe(true);
+    }
+  });
+
   test('a gitignored build artifact present on only one side does not break parity', () => {
     // skills/diagram/renderer/bundle.js is gitignored on both sides and
     // SKILL.md tells the author to build it locally, so a fresh clone that

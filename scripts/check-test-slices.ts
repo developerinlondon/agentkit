@@ -82,6 +82,7 @@ export const TEST_SLICES = {
     'tests/model-routing/cheap-worker.test.ts',
     'tests/model-routing/skill.test.ts',
     'tests/test-slices.test.ts',
+    'tests/ts-coverage.test.ts',
   ],
   memory: [
     'tests/memory/memory-hooks.test.ts',

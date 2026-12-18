@@ -54,7 +54,7 @@ describe('figures are fitted to the screen, never stretched to the column', () =
       // width: 100% upscaled every figure narrower than the column: a 757px
       // sketch rendered at 977px and its height grew with it. Nothing then
       // bounded the height, so a 717x1292 sketch ran 1.4 screens tall.
-      expect({ name, ...parse(sizing(css).body) }).toEqual({
+      expect<Record<string, string>>({ name, ...parse(sizing(css).body) }).toEqual({
         name,
         'display': 'block',
         'max-width': '100%',

@@ -34,7 +34,7 @@ beforeAll(() => {
       return Response.json([{ type: 'page', webSocketDebuggerUrl: pageTarget() }]);
     },
   });
-  debugPort = server.port;
+  debugPort = server.port!;
 });
 
 afterAll(() => {
