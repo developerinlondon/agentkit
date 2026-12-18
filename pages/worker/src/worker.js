@@ -25,9 +25,9 @@ import { completeLogin, startLogin } from "./oidc.js";
 import { agentClaim, agentMayTouch, agentPrincipal, audit, pruneAudit, refuseAgent } from "./agent-authority.js";
 import { isJwtShaped } from "./agent-token.js";
 import { handleAgentSettings, handlePublisherTransfer } from "./agent-owner.js";
+import { SLUG_RE } from "./slug.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
-const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}(\/[a-z0-9][a-z0-9-]{0,63}){0,3}$/;
 const MAX_PAGE_BYTES = 5 * 1024 * 1024;
 
 // Slugs the site deploy flow may write, gated by SITE_TOKEN instead of

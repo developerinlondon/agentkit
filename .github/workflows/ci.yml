@@ -274,6 +274,7 @@ jobs:
       - name: Type-check the worker and its tests
         run: |
           node node_modules/typescript/bin/tsc -p pages/worker/tsconfig.json
+          node node_modules/typescript/bin/tsc -p pages/worker/tools/tsconfig.json
           node node_modules/typescript/bin/tsc -p tests/publish-page/tsconfig.json
           node node_modules/typescript/bin/tsc -p tests/docs/tsconfig.json
 
@@ -421,6 +422,12 @@ jobs:
           fi
           # wrangler under node, never bun: under bun it exits 0 having done nothing.
           node node_modules/wrangler/bin/wrangler.js deploy
+
+      # Proves the examples load anonymously, not who owns them; ownership is
+      # safe because content without an owner record cannot be claimed.
+      - name: Check the live Pages examples
+        if: steps.current.outputs.deploy == 'true'
+        run: bun pages/worker/tools/check-live.ts https://pages.agentkit.sbs
 
   docs-publish:
     name: Publish the docs site

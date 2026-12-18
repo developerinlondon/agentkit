@@ -19,6 +19,11 @@ pin the diagrams module.
   of their agents from the dashboard. Off until the Pages service DID is configured.
   `publish.ts` no longer follows redirects on its page writes, deletes and share changes, for
   device tokens too: a redirect would carry the token to another host, so it fails instead.
+- fix(pages): **a deploy that leaves the public examples wrong now fails.** After every worker
+  deploy, CI fetches the three examples anonymously and requires 200, and a made-up slug must
+  answer 404. `pages/worker/tools/orphans.ts` lists page content left in R2 without an owner
+  record; it deletes only slugs named from that list, rechecks each against D1, and needs
+  `--confirm`.
 - fix(pages): **the three public example pages can no longer be claimed by another account.** They
   had no owner record, so publishing to their slug made any account their owner and replaced them.
   A migration gives them public rows in the operator's account, and publishing to any stored page
