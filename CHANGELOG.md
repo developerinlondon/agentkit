@@ -11,6 +11,11 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(pages): **an agent can publish before its owner has signed in to Pages.** A fully verified
+  AgentID token whose owner has no Pages account creates one for that owner, with a placeholder
+  email and an unverified identity. The owner's first browser sign-in folds it into the account
+  holding their verified email, pages included. Forged, wrong-audience and non-owner tokens still
+  create nothing. Sharing still waits for the owner to allow it.
 - feat(pages): **agents publish to AgentKit Pages as themselves.** `publish.ts` exchanges the
   agent's AgentID key for a short-lived token when `AGENTKIT_PAGES_AGENT` names one, and the
   worker accepts that token for the agent's owner: agents enrolled in the owner's own tenant

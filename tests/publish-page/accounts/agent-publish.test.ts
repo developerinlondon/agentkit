@@ -135,16 +135,6 @@ describe('whose account the agent publishes into (403 with a reason)', () => {
     });
   }
 
-  test('an owner who never signed in to Pages gets no account created', async () => {
-    const s = await setup();
-    const usersBefore = rows(s, 'SELECT COUNT(*) AS n FROM users');
-    const token = await mint({ sub: 'did:web:agentid.rs:usr_newcomer:h4n8w2q7r9tx', act_for: 'usr_newcomer', tenant_owner: 'usr_newcomer' });
-    const response = await worker.fetch(publish(token, '<h1>x</h1>', 'agent-page'), s.env);
-    expect(response.status).toBe(403);
-    expect(await response.text()).toContain('has not signed in');
-    expect(rows(s, 'SELECT COUNT(*) AS n FROM users')).toEqual(usersBefore);
-  });
-
   test('a valid agent publishes into the act_for account, recorded with its DID', async () => {
     const s = await setup();
     const response = await worker.fetch(publish(await mint(), '<h1>agent</h1>', 'agent-page'), s.env);
@@ -481,4 +471,75 @@ describe('JWKS cache', () => {
     expect((await verifyAgentToken(hung, await mint(), now)).ok).toBe(false);
     expect(Date.now() - started).toBeLessThan(4000);
   }, 8000);
+});
+
+describe('an owner who never signed in to Pages', () => {
+  const NEWCOMER = 'usr_newcomer';
+  const NEWCOMER_AGENT = `did:web:agentid.rs:${NEWCOMER}:h4n8w2q7r9tx`;
+  const newcomer = (claims: Claims = {}) =>
+    mint({ sub: NEWCOMER_AGENT, act_for: NEWCOMER, tenant_owner: NEWCOMER, ...claims });
+  const accountRows = (s: Awaited<ReturnType<typeof setup>>) => ({
+    users: rows(s, 'SELECT id, email FROM users ORDER BY id'),
+    identities: rows(s, 'SELECT provider, subject, user_id FROM identities ORDER BY provider, subject'),
+  });
+
+  test('gets an unverified account from a fully verified token, and the publish lands in it', async () => {
+    const s = await setup();
+    const response = await worker.fetch(publish(await newcomer(), '<h1>x</h1>', 'agent-page'), s.env);
+    expect(response.status).toBe(200);
+    expect(rows(s, 'SELECT id, email FROM users WHERE id = ?', NEWCOMER))
+      .toEqual([{ id: NEWCOMER, email: 'usr_newcomer@agentid.invalid' }]);
+    expect(rows(s, "SELECT user_id, email, email_verified FROM identities WHERE provider = 'agentid' AND subject = ?", NEWCOMER))
+      .toEqual([{ user_id: NEWCOMER, email: null, email_verified: 0 }]);
+    expect(rows(s, 'SELECT how FROM identity_audit WHERE subject = ?', NEWCOMER)).toEqual([{ how: 'agent_token' }]);
+    expect(rows(s, "SELECT owner_id, publisher_did FROM pages WHERE slug = 'agent-page'"))
+      .toEqual([{ owner_id: NEWCOMER, publisher_did: NEWCOMER_AGENT }]);
+
+    const again = await worker.fetch(publish(await newcomer(), '<h1>y</h1>', 'agent-page-2'), s.env);
+    expect(again.status).toBe(200);
+    expect(rows(s, 'SELECT COUNT(*) AS n FROM users WHERE id = ?', NEWCOMER)).toEqual([{ n: 1 }]);
+  });
+
+  test('keeps the agent default that sharing waits for the owner', async () => {
+    const s = await setup();
+    expect((await worker.fetch(publish(await newcomer(), '<h1>x</h1>', 'agent-page'), s.env)).status).toBe(200);
+    expect((await worker.fetch(shareRequest(await newcomer(), 'agent-page'), s.env)).status).toBe(403);
+  });
+
+  const refused: [string, () => Promise<string>, number][] = [
+    ['a token signed by a key the issuer never published', async () => newcomerSignedBy(await keypair('k1')), 401],
+    ['a token for another service', () => newcomer({ aud: 'did:web:agentid.rs:usr_x:other' }), 401],
+    ['a token from another issuer', () => newcomer({ iss: 'https://evil.example/auth' }), 401],
+    ['an expired token', () => newcomer({ exp: Math.floor(Date.now() / 1000) - 3600 }), 401],
+    ['an agent acting for someone else in the tenant', () => newcomer({ tenant_owner: 'usr_founder' }), 403],
+    ['an agent of another tenant', () => newcomer({ sub: FOREIGN }), 403],
+    ['a token with no owner claims', () => newcomer({ act_for: undefined, tenant_owner: undefined }), 403],
+  ];
+  async function newcomerSignedBy(forger: Awaited<ReturnType<typeof keypair>>) {
+    return mint({ sub: NEWCOMER_AGENT, act_for: NEWCOMER, tenant_owner: NEWCOMER }, {}, forger);
+  }
+  for (const [name, token, status] of refused) {
+    test(`${name} -> ${status} and no account is created`, async () => {
+      const s = await setup();
+      const before = accountRows(s);
+      const response = await worker.fetch(publish(await token(), '<h1>x</h1>', 'agent-page'), s.env);
+      expect(response.status).toBe(status);
+      expect(accountRows(s)).toEqual(before);
+      expect(rows(s, 'SELECT COUNT(*) AS n FROM identity_audit')).toEqual([{ n: 0 }]);
+      expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
+    });
+  }
+
+  test('an existing account that already holds the subject as its id is not taken over', async () => {
+    const s = await setup();
+    s.database.sqlite.run(
+      "INSERT INTO users (id, email, display_name, created_at) VALUES (?, 'someone@example.com', 'Someone', 0)",
+      [NEWCOMER],
+    );
+    const before = accountRows(s);
+    const response = await worker.fetch(publish(await newcomer(), '<h1>x</h1>', 'agent-page'), s.env);
+    expect(response.status).toBe(403);
+    expect(await response.text()).toContain('should sign in');
+    expect(accountRows(s)).toEqual(before);
+  });
 });

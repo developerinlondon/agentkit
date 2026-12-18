@@ -1,6 +1,7 @@
 import { consumeDeviceWrite } from "./accounts.js";
 import { claimPage } from "./pages-acl.js";
 import { SUB_FORMAT, verifyAgentToken } from "./agent-token.js";
+import { provisionAgentOwner } from "./identities.js";
 
 /** @typedef {import("./env").Env} Env */
 /** @typedef {import("./env").Row} Row */
@@ -13,7 +14,7 @@ const AUDIT_RETENTION_SECONDS = 90 * 24 * 3600;
 const NO_OWNER = "this agent has no accountable owner; re-enrol it while signed in as the tenant owner";
 const OTHER_TENANT = "only agents enrolled in your own tenant (the tenant founded with your account) can publish to your AgentKit Pages account";
 const NOT_OWNER = "only agents acting for the tenant owner can publish to AgentKit Pages";
-const OWNER_ABSENT = "the owner of this agent has not signed in to AgentKit Pages yet";
+const OWNER_ABSENT = "no AgentKit Pages account can be created for the owner of this agent; the owner should sign in at account.agentkit.sbs";
 
 function now() {
   return Math.floor(Date.now() / 1000);
@@ -67,6 +68,15 @@ function ownershipProblem(claims, tenant) {
   return null;
 }
 
+/** @param {Env} env @param {string} subject @returns {Promise<Row | null>} */
+function ownerAccount(env, subject) {
+  return env.DB.prepare(
+    `SELECT users.id, users.email, users.display_name, users.agent_page_quota, users.agents_may_share
+       FROM identities JOIN users ON users.id = identities.user_id
+      WHERE identities.provider = 'agentid' AND identities.subject = ?`,
+  ).bind(subject).first();
+}
+
 // Verify, charge the DID's limit, then decide whose account the agent acts in.
 // Returns a Response to send, or { did, user }.
 /**
@@ -91,11 +101,10 @@ export async function agentPrincipal(env, token, action, slug) {
   if (!perDid.allowed) return rateLimited("agent write rate exceeded", perDid.retryAfter);
   const problem = ownershipProblem(verified.claims, verified.tenant);
   if (problem) return refuseAgent(env, { did, slug, action, reason: problem[0] }, problem[1]);
-  const user = await env.DB.prepare(
-    `SELECT users.id, users.email, users.display_name, users.agent_page_quota, users.agents_may_share
-       FROM identities JOIN users ON users.id = identities.user_id
-      WHERE identities.provider = 'agentid' AND identities.subject = ?`,
-  ).bind(verified.claims.act_for).first();
+  let user = await ownerAccount(env, verified.claims.act_for);
+  if (!user && await provisionAgentOwner(env, verified.claims.act_for)) {
+    user = await ownerAccount(env, verified.claims.act_for);
+  }
   if (!user) return refuseAgent(env, { did, slug, action, reason: "owner-absent" }, OWNER_ABSENT);
   const perAccount = await consumeDeviceWrite(env, user.id, "account_agent_write_limits");
   if (!perAccount.allowed) return rateLimited("account agent write rate exceeded", perAccount.retryAfter);

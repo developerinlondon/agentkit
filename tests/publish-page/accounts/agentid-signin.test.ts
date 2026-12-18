@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import worker from '../../../pages/worker/src/worker.js';
+import { provisionAgentOwner } from '../../../pages/worker/src/identities.js';
 import {
   ACCOUNT_URL,
   accountEnv,
@@ -324,4 +325,59 @@ test('migration 0007 links every account and leaves every child row in place', (
   } finally {
     sqlite.close();
   }
+});
+
+describe('an account an agent token created first', () => {
+  async function agentProvisioned(setup: Setup, subject: string) {
+    expect(await provisionAgentOwner(setup.env, subject)).toBe(true);
+    setup.database.sqlite.run(
+      `INSERT INTO pages (slug, owner_id, created_at, updated_at, publisher_did) VALUES ('agent-page', ?, 1, 1, ?)`,
+      [subject, `did:web:agentid.rs:${subject}:k7mq2xw9ab3c`],
+    );
+    setup.database.sqlite.run(
+      `INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome) VALUES (1, ?, 'agent-page', 'did', 'agentid', 'publish', 'ok')`,
+      [subject],
+    );
+  }
+  const query = (setup: Setup, sql: string, ...args: string[]) => setup.database.sqlite.query(sql).all(...args);
+
+  test('folds into the account holding the verified email, pages and all', async () => {
+    const setup = await accountEnv();
+    await agentProvisioned(setup, 'usr_owner');
+
+    const first = await signIn(setup, { sub: 'usr_owner', email: 'owner@example.com', email_verified: true });
+    expect(first.response.status).toBe(302);
+    expect(first.userId).toBe('user-a');
+    expect(query(setup, "SELECT owner_id FROM pages WHERE slug = 'agent-page'")).toEqual([{ owner_id: 'user-a' }]);
+    expect(query(setup, "SELECT account_id FROM page_audit WHERE slug = 'agent-page'")).toEqual([{ account_id: 'user-a' }]);
+    expect(query(setup, "SELECT id FROM users WHERE id = 'usr_owner'")).toEqual([]);
+    expect(query(setup, "SELECT user_id, email_verified FROM identities WHERE provider = 'agentid' AND subject = 'usr_owner'"))
+      .toEqual([{ user_id: 'user-a', email_verified: 1 }]);
+    expect(query(setup, "SELECT how FROM identity_audit WHERE subject = 'usr_owner' ORDER BY at, how"))
+      .toEqual([{ how: 'agent_token' }, { how: 'folded_agent_account' }]);
+  });
+
+  test('becomes a normal account with the real email when no account holds it', async () => {
+    const setup = await accountEnv();
+    await agentProvisioned(setup, 'usr_fresh');
+
+    const first = await signIn(setup, { sub: 'usr_fresh', email: 'fresh@example.com', email_verified: true });
+    expect(first.userId).toBe('usr_fresh');
+    expect(query(setup, "SELECT email FROM users WHERE id = 'usr_fresh'")).toEqual([{ email: 'fresh@example.com' }]);
+    expect(query(setup, "SELECT email, email_verified FROM identities WHERE provider = 'agentid' AND subject = 'usr_fresh'"))
+      .toEqual([{ email: 'fresh@example.com', email_verified: 1 }]);
+
+    const again = await signIn(setup, { sub: 'usr_fresh', email: 'owner@example.com', email_verified: true });
+    expect(again.userId).toBe('usr_fresh');
+    expect(query(setup, "SELECT owner_id FROM pages WHERE slug = 'agent-page'")).toEqual([{ owner_id: 'usr_fresh' }]);
+  });
+
+  test('is never matched by another sign-in through its placeholder email', async () => {
+    const setup = await accountEnv();
+    await agentProvisioned(setup, 'usr_fresh');
+
+    const other = await signIn(setup, { sub: 'usr_intruder', email: 'usr_fresh@agentid.invalid', email_verified: true });
+    expect(other.userId).not.toBe('usr_fresh');
+    expect(query(setup, "SELECT owner_id FROM pages WHERE slug = 'agent-page'")).toEqual([{ owner_id: 'usr_fresh' }]);
+  });
 });

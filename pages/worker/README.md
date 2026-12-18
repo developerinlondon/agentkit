@@ -78,6 +78,13 @@ and that owner is still active. An agent whose current key someone else added, o
 before engine 0.7.12, carries no `act_for` and is refused until its owner re-enrols it with a fresh
 key. The engine also mints a Pages token only for an agent holding `consumer` on the Pages service.
 
+An owner who has never signed in to Pages gets an account from their agent's first verified token:
+id = the owner's AgentID subject, email `<subject>@agentid.invalid`, and an unverified identity, so
+verified-email matching never lands anyone else on it. Agents may not share from it until the owner
+allows sharing on the dashboard. The owner's first browser sign-in folds it into the account that
+already holds their verified email (pages and audit rows move, the placeholder account is deleted),
+or else gives it their real email.
+
 ## Deployment
 
 A push to main that changes `pages/worker` deploys it, as do release tags and manual publishes.
