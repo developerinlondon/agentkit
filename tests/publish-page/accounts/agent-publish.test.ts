@@ -307,6 +307,18 @@ describe('review fixes', () => {
     expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
   });
 
+  test('an unrecognised agent id is charged to its per-DID limit before it is audited', async () => {
+    const s = await setup();
+    s.env.WRITE_RATE_LIMIT_PER_MINUTE = '2';
+    const sub = `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3l`;
+    const statuses = [];
+    for (let i = 0; i < 3; i += 1) {
+      statuses.push((await worker.fetch(publish(await mint({ sub }), '<h1>x</h1>', `p${i}`), s.env)).status);
+    }
+    expect(statuses).toEqual([401, 401, 429]);
+    expect(rows(s, 'SELECT COUNT(*) AS n FROM page_audit')).toEqual([{ n: 2 }]);
+  });
+
   test('a token that only claims an agent DID is not audited', async () => {
     const s = await setup();
     const forged = await mint({ sub: `did:web:agentid.rs:${OWNER}:k7mq2xw9ab3l` }, {}, await keypair('k1'));

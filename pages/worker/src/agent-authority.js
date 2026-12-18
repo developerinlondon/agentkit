@@ -63,6 +63,8 @@ export async function agentPrincipal(env, token, action, slug) {
   if (!verified.ok) {
     if (verified.status === 503) return new Response("agent tokens unavailable\n", { status: 503 });
     if (verified.reason === SUB_FORMAT) {
+      const limit = await consumeDeviceWrite(env, verified.subject, "agent_write_limits");
+      if (!limit.allowed) return rateLimited("agent write rate exceeded", limit.retryAfter);
       await auditRefusal(env, { did: verified.subject, slug, action, reason: SUB_FORMAT });
       return new Response(`${SUB_FORMAT}\n`, { status: 401 });
     }
