@@ -342,6 +342,40 @@ printf 'secret=<%s>\n' "\${UNSAFE_SECRET:-}" >> "${output}"
     }
   });
 
+  test('refuses a command string when the invoked name is a shell but the target is busybox', () => {
+    const busybox = join(root, 'busybox');
+    writeExecutable(busybox, '#!/usr/bin/env bash\nexit 0\n');
+    symlinkSync(busybox, join(binDir, 'sh'));
+
+    const result = runRunner(['--profile', 'canary', '--', 'sh', '-c', 'true']);
+    expect(result.status).toBe(64);
+    expect(result.stderr).toContain('shell command strings are not allowed');
+  });
+
+  test('refuses busybox applets named by path and the hush shell', () => {
+    writeExecutable(join(binDir, 'busybox'), '#!/usr/bin/env bash\nexit 0\n');
+    writeExecutable(join(binDir, 'hush'), '#!/usr/bin/env bash\nexit 0\n');
+
+    for (const args of [['busybox', '/bin/sh', '-c', 'true'], ['hush', '-c', 'true']]) {
+      const result = runRunner(['--profile', 'canary', '--', ...args]);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('shell command strings are not allowed');
+    }
+  });
+
+  test('refuses a link named env whose target is a forbidden command', () => {
+    const forbiddenDir = join(root, 'forbidden');
+    mkdirSync(forbiddenDir);
+    writeExecutable(join(forbiddenDir, 'docker'), '#!/usr/bin/env bash\nexit 0\n');
+    symlinkSync(join(forbiddenDir, 'docker'), join(binDir, 'env'));
+    writeExecutable(join(binDir, 'harmless'), '#!/usr/bin/env bash\nexit 0\n');
+
+    const result = runRunner(['--profile', 'canary', '--', 'env', 'harmless']);
+    expect(result.status).toBe(64);
+    expect(result.stderr).toContain('delegates work outside the service cgroup');
+    expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
+  });
+
   test('runs the file it checked when env would search PATH again', () => {
     const evilDir = join(root, 'evil');
     mkdirSync(evilDir);
