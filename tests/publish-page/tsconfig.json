@@ -20,6 +20,8 @@
     "accounts/agentid-signin.test.ts",
     "accounts/fail-closed.test.ts",
     "migrations.test.ts",
+    "pages-live-check.test.ts",
+    "pages-orphans.test.ts",
     "share-links.test.ts",
     "worker.test.ts"
   ]

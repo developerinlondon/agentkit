@@ -68,3 +68,14 @@ describe('every merge to main deploys the Pages worker', () => {
     expect(gate).toMatch(/refs\/heads\/main[\s\S]*WORKER_PUBLISH_RESULT" != 'success'/);
   });
 });
+
+describe('every deploy proves the public examples are still public', () => {
+  test('the live check runs right after the worker deploy, under the same gate', () => {
+    const steps = publish.steps ?? [];
+    const deploy = steps.findIndex((step) => step.name === 'Deploy the worker');
+    const check = steps[deploy + 1];
+    expect(check?.name).toBe('Check the live Pages examples');
+    expect(check?.if).toBe("steps.current.outputs.deploy == 'true'");
+    expect(check?.run).toBe('bun pages/worker/tools/check-live.ts https://pages.agentkit.sbs');
+  });
+});
