@@ -1,10 +1,10 @@
 // Account-page content in R2 with no `pages` row, left behind when an account
 // row is deleted and its pages cascade. Usage is in pages/worker/README.md.
+import { SLUG_RE } from "../src/slug.js";
+
 const DATABASE_ID = "4b11c774-698c-4bd8-b31f-77552b5bbab6";
 const BUCKET = "agentkit-pages";
 const PAGE_KEY = /^pages\/(.+)\/index\.html$/;
-// The worker's slug pattern: a named slug can only ever address pages/<slug>/index.html.
-const SLUG = /^[a-z0-9][a-z0-9-]{0,63}(\/[a-z0-9][a-z0-9-]{0,63}){0,3}$/;
 
 export type Cloudflare = (path: string, init?: RequestInit) => Promise<any>;
 
@@ -44,7 +44,7 @@ export async function listOrphans(cloudflare: Cloudflare): Promise<string[]> {
 // has a row, or a check that fails, stops the whole run with nothing deleted.
 export async function deleteOrphans(cloudflare: Cloudflare, slugs: string[], log = console.error): Promise<string[]> {
   if (slugs.length === 0) throw new Error("name the slugs to delete");
-  const invalid = slugs.filter((slug) => !SLUG.test(slug));
+  const invalid = slugs.filter((slug) => !SLUG_RE.test(slug));
   if (invalid.length) throw new Error(`not page slugs: ${invalid.join(", ")}; nothing deleted`);
   for (const slug of slugs) {
     const rows = await query(cloudflare, "SELECT 1 FROM pages WHERE slug = ?", [slug]);

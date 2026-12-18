@@ -4,6 +4,7 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "allowJs": true,
     "types": ["bun-types"],
     "strict": true,
     "noUnusedLocals": true,
