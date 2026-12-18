@@ -262,6 +262,9 @@ slide with nothing but a kicker and an `h2` above them.
   only to the default endpoint and needs the agent granted AgentKit Pages in the AgentID console.
   A named agent that cannot take this path (overridden endpoint, Pages not yet an AgentID
   service) publishes with the device token and says why; a failed key exchange stops the run. `--whoami` prints which identity a run would use.
+  Agents enrolled in your own tenant (the tenant founded with your account) publish to your
+  account; others are refused. An agent enrolled before engine 0.7.12 is refused until an owner
+  re-enrols it from the AgentID console with a code that replaces its keys.
   An agent touches only pages it published, and `--share` needs the owner to allow agent sharing
   on the dashboard. That switch covers `--unshare` too: while it is off, an agent cannot turn a
   share link off either, and the owner revokes it from the dashboard.

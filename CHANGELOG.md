@@ -13,8 +13,8 @@ pin the diagrams module.
 
 - feat(pages): **agents publish to AgentKit Pages as themselves.** `publish.ts` exchanges the
   agent's AgentID key for a short-lived token when `AGENTKIT_PAGES_AGENT` names one, and the
-  worker accepts that token for the agent's owner: personal tenants only, only pages the agent
-  published, sharing only once the owner allows it, a per-agent page quota, per-agent and
+  worker accepts that token for the agent's owner: agents enrolled in the owner's own tenant
+  only, only pages the agent published, sharing only once the owner allows it, a per-agent page quota, per-agent and
   per-account write limits, and an audit trail kept 90 days. The owner can hand a page to another
   of their agents from the dashboard. Off until the Pages service DID is configured.
   `publish.ts` no longer follows redirects on its page writes, deletes and share changes, for

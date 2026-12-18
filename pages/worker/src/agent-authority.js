@@ -6,7 +6,7 @@ const REFUSAL_ROWS_PER_DID_PER_DAY = 1000;
 const AUDIT_RETENTION_SECONDS = 90 * 24 * 3600;
 
 const NO_OWNER = "this agent has no accountable owner; re-enrol it while signed in as the tenant owner";
-const ORG_TENANT = "agents of organisation tenants cannot publish to AgentKit Pages yet";
+const OTHER_TENANT = "only agents enrolled in your own tenant (the tenant founded with your account) can publish to your AgentKit Pages account";
 const NOT_OWNER = "only agents acting for the tenant owner can publish to AgentKit Pages";
 const OWNER_ABSENT = "the owner of this agent has not signed in to AgentKit Pages yet";
 
@@ -51,7 +51,7 @@ export async function refuseAgent(env, row, message = "forbidden") {
 
 function ownershipProblem(claims, tenant) {
   if (typeof claims.act_for !== "string" || typeof claims.tenant_owner !== "string") return ["no-owner", NO_OWNER];
-  if (tenant !== claims.act_for) return ["org-tenant", ORG_TENANT];
+  if (tenant !== claims.act_for) return ["other-tenant", OTHER_TENANT];
   if (claims.act_for !== claims.tenant_owner) return ["not-owner", NOT_OWNER];
   return null;
 }

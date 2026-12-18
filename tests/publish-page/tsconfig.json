@@ -17,8 +17,12 @@
   "files": [
     "account-harness.ts",
     "accounts.test.ts",
+    "accounts/agent-cli-process.test.ts",
+    "accounts/agent-cli.test.ts",
+    "accounts/agent-publish.test.ts",
     "accounts/agentid-signin.test.ts",
     "accounts/fail-closed.test.ts",
+    "accounts/fixtures/record-fetch.ts",
     "migrations.test.ts",
     "pages-live-check.test.ts",
     "pages-orphans.test.ts",

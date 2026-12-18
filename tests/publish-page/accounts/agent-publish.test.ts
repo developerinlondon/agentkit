@@ -120,7 +120,7 @@ describe('whose account the agent publishes into (403 with a reason)', () => {
   const cases: [string, Claims, string][] = [
     ['act_for absent', { act_for: undefined }, 'no accountable owner'],
     ['tenant_owner absent', { tenant_owner: undefined }, 'no accountable owner'],
-    ['an org or foreign tenant', { sub: FOREIGN }, 'organisation tenants'],
+    ['an agent of another tenant', { sub: FOREIGN }, 'only agents enrolled in your own tenant'],
     ['act_for is not the tenant owner', { tenant_owner: 'usr_other' }, 'tenant owner'],
   ];
   for (const [name, claims, message] of cases) {
@@ -395,7 +395,7 @@ describe('audit retention', () => {
     insert.run(now - 91 * day, 'old');
     insert.run(now - 89 * day, 'recent');
     insert.run(now, 'today');
-    await worker.scheduled({} as ScheduledController, s.env);
+    await worker.scheduled({}, s.env);
     expect(rows(s, 'SELECT actor FROM page_audit ORDER BY at')).toEqual([{ actor: 'recent' }, { actor: 'today' }]);
   });
 });
