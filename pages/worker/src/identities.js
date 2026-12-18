@@ -1,13 +1,18 @@
 import { asciiLower } from "./pages-acl.js";
 
+/** @typedef {import("./env").Env} Env */
+/** @typedef {import("./env").Row} Row */
+
 const now = () => Math.floor(Date.now() / 1000);
 const NON_ASCII = /[^\x20-\x7e]/;
 
+/** @param {Env} env @param {string} provider @param {string} subject */
 async function ownerOf(env, provider, subject) {
   return (await env.DB.prepare("SELECT user_id FROM identities WHERE provider = ? AND subject = ?")
     .bind(provider, subject).first())?.user_id ?? null;
 }
 
+/** @param {Env} env @param {string} provider @param {string} subject @param {string} userId @param {string} how */
 function audit(env, provider, subject, userId, how) {
   return env.DB.prepare(
     "INSERT INTO identity_audit (at, provider, subject, user_id, how) VALUES (?, ?, ?, ?, ?)",
@@ -16,6 +21,7 @@ function audit(env, provider, subject, userId, how) {
 
 // users.email follows the current verified address, unless another account
 // holds it: then the stored value stays and sign-in still succeeds.
+/** @param {Env} env @param {string} userId @param {string} email */
 async function followEmail(env, userId, email) {
   await env.DB.prepare(
     `UPDATE users SET email = ?
@@ -27,6 +33,7 @@ async function followEmail(env, userId, email) {
 // identity linked to this subject; else the verified account holding that
 // email, if no subject of this provider has claimed it; else a new account.
 // Returns null when the sign-in must go to an operator instead.
+/** @param {Env} env @param {string} provider @param {Row} userinfo */
 export async function resolveSignIn(env, provider, userinfo) {
   const subject = String(userinfo.sub);
   const email = asciiLower(String(userinfo.email).trim());
