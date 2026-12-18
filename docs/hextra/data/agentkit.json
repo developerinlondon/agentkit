@@ -709,7 +709,7 @@
     {
       "name": "ui-baseline",
       "file": "rules/ui-baseline.md",
-      "globs": "[\"**/*.{tsx,jsx,vue,svelte,html,css}\"]"
+      "globs": "[\"**/*.{tsx,jsx,vue,svelte,html,css}\", \"**/*dashboard*/assets/**/*.js\", \"**/*console*/assets/**/*.js\"]"
     },
     {
       "name": "writing-discipline",

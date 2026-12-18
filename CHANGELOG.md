@@ -11,6 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- feat(rules): **`ui-baseline` rule also points at the `ui-foundation` taste**, and loads for vanilla-JS dashboard and console assets.
 - refactor(pages): **the Pages worker typechecks under TypeScript `strict`.** Every function in
   `pages/worker/src` carries JSDoc types against a hand-written `env.d.ts`, and
   `pages/worker/tsconfig.json` turns `strict` on, so CI now rejects an implicit `any` or an
