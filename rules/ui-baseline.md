@@ -1,5 +1,5 @@
 ---
-globs: ["**/*.{tsx,jsx,vue,svelte,html,css}", "**/assets/**/*.js"]
+globs: ["**/*.{tsx,jsx,vue,svelte,html,css}", "**/*dashboard*/assets/**/*.js", "**/*console*/assets/**/*.js"]
 ---
 
 # UI Baseline

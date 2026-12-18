@@ -11,7 +11,7 @@ pin the diagrams module.
 
 ## [Unreleased]
 
-- feat(rules): **`ui-baseline` rule also points at the `ui-foundation` taste** (one token file, a literal lint, shared non-success states, a11y as a failing test) and now loads for `assets/**/*.js`, so vanilla-JS consoles get it. `designer` carries the pointer.
+- feat(rules): **`ui-baseline` rule also points at the `ui-foundation` taste**, and loads for vanilla-JS dashboard and console assets.
 
 - fix: **`bounded-run` closes three gaps in its command-string and wrapper checks.** A busybox applet
   given by path (`busybox /bin/sh -c`) and `hush` are now refused, and a link named `env` that
