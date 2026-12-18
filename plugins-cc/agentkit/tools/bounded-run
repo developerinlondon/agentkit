@@ -318,17 +318,29 @@ reject_command_basename() {
 	esac
 }
 
+# Returns an absolute path that keeps the final symlink: multicall binaries
+# (rustup proxies, mise shims, busybox) pick their personality from argv[0], so
+# executing the canonical target would run the wrong tool.
 resolve_path() {
-	local candidate="$1" resolved
-	if [[ "$candidate" == */* ]]; then
-		resolved="$("$REALPATH_BIN" -e -- "$candidate" 2>/dev/null || true)"
-	else
-		resolved="$(type -P -- "$candidate" || true)"
-		if [[ -n "$resolved" ]]; then
-			resolved="$("$REALPATH_BIN" -e -- "$resolved" 2>/dev/null || true)"
-		fi
+	local candidate="$1" resolved=""
+	if [[ "$candidate" != */* ]]; then
+		candidate="$(type -P -- "$candidate" || true)"
+		[[ -n "$candidate" ]] || return 0
+	fi
+	[[ "$candidate" == /* ]] || candidate="$PWD/$candidate"
+	if "$REALPATH_BIN" -e -- "$candidate" >/dev/null 2>&1; then
+		resolved="$candidate"
 	fi
 	printf '%s' "$resolved"
+}
+
+# The invoked name and the symlink target both count: a link named `cargo`
+# pointing at docker must still be refused.
+reject_resolved_command() {
+	local executable="$1" canonical
+	reject_command_basename "${executable##*/}"
+	canonical="$("$REALPATH_BIN" -e -- "$executable")"
+	reject_command_basename "${canonical##*/}"
 }
 
 # `env VAR=1 bun test` is the child that matters; classifying the literal `env`
@@ -373,13 +385,13 @@ resolve_command() {
 		|| die "command '${COMMAND[0]}' is not an executable file" "$EX_USAGE"
 	COMMAND[0]="$executable"
 	if ((CHILD_INDEX == 0)); then
-		reject_command_basename "${COMMAND[0]##*/}"
+		reject_resolved_command "$executable"
 		return 0
 	fi
 	child="$(resolve_path "${COMMAND[$CHILD_INDEX]}")"
 	[[ -n "$child" && -x "$child" ]] \
 		|| die "command '${COMMAND[$CHILD_INDEX]}' is not an executable file" "$EX_USAGE"
-	reject_command_basename "${child##*/}"
+	reject_resolved_command "$child"
 }
 
 inspect_command_arguments() {

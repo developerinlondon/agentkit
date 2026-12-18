@@ -293,6 +293,32 @@ printf 'secret=<%s>\n' "\${UNSAFE_SECRET:-}" >> "${output}"
     expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
   });
 
+  test('executes a symlinked command under the link name so multicall binaries dispatch correctly', () => {
+    const multicall = join(root, 'multicall');
+    writeExecutable(multicall, '#!/usr/bin/env bash\necho "invoked-as:${0##*/}"\n');
+    symlinkSync(multicall, join(binDir, 'proxied-tool'));
+
+    for (const command of ['proxied-tool', join(binDir, 'proxied-tool')]) {
+      const result = runRunner(['--profile', 'canary', '--', command]);
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain('invoked-as:proxied-tool');
+    }
+  });
+
+  test('rejects an innocuously named symlink whose target is a forbidden command', () => {
+    const forbiddenDir = join(root, 'forbidden');
+    mkdirSync(forbiddenDir);
+    writeExecutable(join(forbiddenDir, 'docker'), '#!/usr/bin/env bash\nexit 0\n');
+    symlinkSync(join(forbiddenDir, 'docker'), join(binDir, 'cargo'));
+
+    for (const args of [['cargo'], ['env', 'CI=1', 'cargo'], [join(binDir, 'cargo')]]) {
+      const result = runRunner(['--profile', 'canary', '--', ...args]);
+      expect(result.status).toBe(64);
+      expect(result.stderr).toContain('delegates work outside the service cgroup');
+    }
+    expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
+  });
+
   test('classifies the real command behind an env prefix', () => {
     const workload = join(binDir, 'workload');
     writeExecutable(workload, '#!/usr/bin/env bash\nexit 0\n');
