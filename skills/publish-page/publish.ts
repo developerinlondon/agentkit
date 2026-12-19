@@ -26,7 +26,7 @@ function arg(name: string): string | undefined {
 
 const agentChoice = {
   endpoint: process.env.AGENTKIT_PAGES_ENDPOINT ?? DEFAULT_ENDPOINT,
-  agentName: process.env.AGENTKIT_PAGES_AGENT ?? process.env.AGENTID_AGENT,
+  agentName: process.env.AGENTKIT_PAGES_AGENT ?? process.env.NEUTRONID_AGENT,
 };
 if (process.argv.includes("--whoami")) {
   try {
