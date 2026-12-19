@@ -22,7 +22,7 @@ export function isDefaultEndpoint(endpoint: string): boolean {
   }
 }
 
-export function agentKeyPath(name: string, root = join(homedir(), ".config/agentid")): string {
+export function agentKeyPath(name: string, root = join(homedir(), ".config/neutronid")): string {
   if (!AGENT_NAME.test(name)) throw new Error(`agent name must match ${AGENT_NAME} (got "${name}")`);
   const found = existsSync(root)
     ? readdirSync(root).map((profile) => join(root, profile, "agents", `${name}.json`)).filter(existsSync)
@@ -115,7 +115,7 @@ export function deviceFallbackNotice(choice: AgentChoice): string | null {
 }
 
 export function describeIdentity(choice: AgentChoice): string {
-  if (!choice.agentName) return "device token (no AGENTKIT_PAGES_AGENT or AGENTID_AGENT set)";
+  if (!choice.agentName) return "device token (no AGENTKIT_PAGES_AGENT or NEUTRONID_AGENT set)";
   if (!isDefaultEndpoint(choice.endpoint)) return `device token (endpoint ${choice.endpoint} is not the default)`;
   return `agent ${readKey(agentKeyPath(choice.agentName, choice.keyRoot)).did}`;
 }

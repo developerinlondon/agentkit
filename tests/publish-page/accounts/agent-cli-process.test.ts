@@ -15,8 +15,8 @@ afterEach(() => {
 test('a named agent with an overridden endpoint never contacts the engine and says so', async () => {
   const home = mkdtempSync(join(tmpdir(), 'publish-process-'));
   roots.push(home);
-  mkdirSync(join(home, '.config/agentid/prod/agents'), { recursive: true });
-  writeFileSync(join(home, '.config/agentid/prod/agents/k7mq2xw9ab3c.json'), JSON.stringify({
+  mkdirSync(join(home, '.config/neutronid/prod/agents'), { recursive: true });
+  writeFileSync(join(home, '.config/neutronid/prod/agents/k7mq2xw9ab3c.json'), JSON.stringify({
     did: 'did:web:agentid.rs:usr_owner:k7mq2xw9ab3c',
     private_key: Buffer.alloc(32, 7).toString('base64url'),
     engine: 'https://auth.agentid.rs',
@@ -77,8 +77,8 @@ for (const [action, args, status] of LEAK_CASES) {
   test(`the minted AgentID token never reaches output or disk (${action}, Pages answers ${status})`, async () => {
     const home = mkdtempSync(join(tmpdir(), 'publish-process-'));
     roots.push(home);
-    mkdirSync(join(home, '.config/agentid/prod/agents'), { recursive: true });
-    writeFileSync(join(home, '.config/agentid/prod/agents/k7mq2xw9ab3c.json'), JSON.stringify({
+    mkdirSync(join(home, '.config/neutronid/prod/agents'), { recursive: true });
+    writeFileSync(join(home, '.config/neutronid/prod/agents/k7mq2xw9ab3c.json'), JSON.stringify({
       did: 'did:web:agentid.rs:usr_owner:k7mq2xw9ab3c',
       private_key: Buffer.alloc(32, 7).toString('base64url'),
       engine: 'https://auth.agentid.rs',
