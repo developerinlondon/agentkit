@@ -1,12 +1,12 @@
 # AgentKit Pages Worker
 
-The Worker serves three isolated origins from one deployment. AgentID is the identity provider;
-AgentKit-specific ownership and sharing remain in D1. User-authored HTML is confined to the Pages
+The Worker serves three isolated origins from one deployment. People sign in through Neutron Core.
+Page ownership and sharing stay in D1. User-authored HTML is confined to the Pages
 origin and never shares an origin or session cookie with the account dashboard.
 
 ```mermaid
 flowchart LR
-  browser[Browser] -- OIDC code + PKCE --> agentid[auth.agentid.rs]
+  browser[Browser] -- OIDC code + PKCE --> core[id.neutroncore.ai]
   browser -- host-only session --> account[account.agentkit.sbs]
   account -- page-scoped 10 minute capability --> pages[pages.agentkit.sbs]
   browser -- capability or share link --> pages
@@ -21,18 +21,19 @@ flowchart LR
 
 ## Bindings and configuration
 
-| Name                 | Kind     | Purpose                                     |
-| -------------------- | -------- | ------------------------------------------- |
-| `PAGES`              | R2       | Site and rendered page bodies               |
-| `DB`                 | D1       | Users, sessions, devices, pages, and grants |
-| `SITE_TOKEN`         | Secret   | Marketing and documentation deployment only |
-| `SHARE_LINK_KEY`     | Secret   | HMAC key share tokens are derived from      |
-| `ACCOUNT_MODE`       | Variable | `required` fails closed without D1          |
-| `ACCOUNT_URL`        | Variable | Trusted dashboard and account API origin    |
-| `PAGES_URL`          | Variable | Untrusted rendered-page origin              |
-| `OIDC_ISSUER`        | Variable | AgentID issuer                              |
-| `OIDC_CLIENT_ID`     | Variable | AgentID public PKCE client ID               |
-| `MAX_PAGES_PER_USER` | Variable | New-page quota; 1000 here, 100 when unset   |
+| Name                  | Kind     | Purpose                                     |
+| --------------------- | -------- | ------------------------------------------- |
+| `PAGES`               | R2       | Site and rendered page bodies               |
+| `DB`                  | D1       | Users, sessions, devices, pages, and grants |
+| `SITE_TOKEN`          | Secret   | Marketing and documentation deployment only |
+| `SHARE_LINK_KEY`      | Secret   | HMAC key share tokens are derived from      |
+| `ACCOUNT_MODE`        | Variable | `required` fails closed without D1          |
+| `ACCOUNT_URL`         | Variable | Trusted dashboard and account API origin    |
+| `PAGES_URL`           | Variable | Untrusted rendered-page origin              |
+| `ACCOUNT_OIDC_ISSUER` | Variable | Neutron Core issuer for human sign-in       |
+| `OIDC_ISSUER`         | Variable | AgentID issuer for agent publishing only    |
+| `OIDC_CLIENT_ID`      | Variable | Neutron Core public PKCE client ID          |
+| `MAX_PAGES_PER_USER`  | Variable | New-page quota; 1000 here, 100 when unset   |
 
 `PUBLISH_TOKEN` may remain bound during migration, but account mode ignores it for page writes.
 `SITE_TOKEN` remains independent and cannot address the page keyspace.
@@ -45,9 +46,11 @@ it is never sent to `PAGES_URL`. Removing an invite deletes that user's active c
 
 `users.id` is the key every table references and is never rewritten. `identities` maps each sign-in
 (provider, subject) to an account; migration `0007` links every pre-AgentID account to its Assay
-subject. An AgentID sign-in must carry an issuer-verified email and resolves in this order: an
-identity already linked to its subject; the account holding that email, if no AgentID subject has
-claimed it; a new account keyed by the subject. A linked sign-in never rewrites the stored email.
+subject. People must sign in with a verified email. The account issuer and subject identify a reader.
+A first sign-in can link to an existing verified account by email if no other subject from that
+issuer has claimed it. Otherwise a new reader gets a separate account. A linked account follows
+changes to the verified address unless another account already holds it. Reading private pages
+still requires page access. Registering an account grants no agent publishing rights.
 Accounts that cannot be matched are merged by an operator, never by the sign-in itself.
 
 A page with no `pages` row is denied, for reading and for publishing: content stored without a

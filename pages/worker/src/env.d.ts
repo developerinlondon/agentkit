@@ -36,6 +36,7 @@ export interface Env {
   PUBLISH_TOKEN?: string;
   SITE_TOKEN?: string;
   SHARE_LINK_KEY?: string;
+  ACCOUNT_OIDC_ISSUER?: string;
   OIDC_ISSUER?: string;
   OIDC_CLIENT_ID?: string;
   OIDC_FETCH?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;

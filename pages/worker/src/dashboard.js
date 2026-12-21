@@ -83,8 +83,7 @@ function pageCard(env, page, invites, dids) {
         aria-label="Give someone access to ${slug} by email">
       <button class="primary">Give access</button>
     </form>
-    <p class="note">Invited people open the page by signing in with AgentID. Someone without an
-      AgentID account cannot sign up yet; send them the share link instead.</p>
+    <p class="note">Invite the verified email the reader uses for Neutron Core. Readers need a Neutron Core account and permission to open this page.</p>
   </article>`;
 }
 

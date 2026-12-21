@@ -44,8 +44,20 @@ async function signIn(setup: Setup, userinfo: Userinfo, opts: { cookie?: string 
   return { login, response, userId: row?.user_id };
 }
 
-describe('AgentID sign-in keeps existing accounts', () => {
-  test('a verified AgentID email lands on the existing account and its pages', async () => {
+describe('Neutron Core sign-in keeps existing accounts', () => {
+  test('a matching subject from a different issuer does not inherit page ownership', async () => {
+    const setup = await accountEnv();
+    setup.database.sqlite.run(
+      "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('agentid', 'usr_overlap', 'user-a', 1)",
+    );
+    const result = await signIn(setup, { sub: 'usr_overlap', email: 'new@example.com', email_verified: true });
+
+    expect(result.userId).toBe('usr_overlap');
+    expect(setup.database.sqlite.query("SELECT email FROM users WHERE id = 'user-a'").get())
+      .toEqual({ email: 'owner@example.com' });
+  });
+
+  test('a verified Neutron Core email lands on the existing account and its pages', async () => {
     const setup = await accountEnv();
     expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
 
@@ -122,7 +134,7 @@ describe('AgentID sign-in keeps existing accounts', () => {
     expect(counts()).toEqual(before);
   });
 
-  test('an account another AgentID subject already claimed is not taken over by email', async () => {
+  test('an account another Neutron Core subject already claimed is not taken over by email', async () => {
     const setup = await accountEnv();
     await signIn(setup, { sub: 'usr_first', email: 'owner@example.com', email_verified: true });
     const second = await signIn(setup, { sub: 'usr_second', email: 'owner@example.com', email_verified: true });
@@ -131,7 +143,7 @@ describe('AgentID sign-in keeps existing accounts', () => {
     expect(second.userId).toBeUndefined();
   });
 
-  test('a new verified person gets a new account keyed by their AgentID subject', async () => {
+  test('a new verified person gets a new account keyed by their Neutron Core subject', async () => {
     const setup = await accountEnv();
     const result = await signIn(setup, { sub: 'usr_new', email: 'New@Example.com', email_verified: true });
 
@@ -179,24 +191,24 @@ describe('concurrent first sign-ins', () => {
       setup,
       'INSERT INTO identities',
       `INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
-       VALUES ('agentid', 'usr_winner', 'user-a', 'owner@example.com', 1, 1)`,
+       VALUES ('https://id.neutroncore.ai', 'usr_winner', 'user-a', 'owner@example.com', 1, 1)`,
     );
     const loser = await signIn(setup, { sub: 'usr_loser', email: 'owner@example.com', email_verified: true });
 
     expect(loser.response.status).toBe(409);
     expect(setup.database.sqlite.query(
-      "SELECT subject FROM identities WHERE user_id = 'user-a' AND provider = 'agentid'",
+      "SELECT subject FROM identities WHERE user_id = 'user-a' AND provider = 'https://id.neutroncore.ai'",
     ).all()).toEqual([{ subject: 'usr_winner' }]);
   });
 
-  test('the database itself refuses a second AgentID identity on one account', async () => {
+  test('the database itself refuses a second Neutron Core identity on one account', async () => {
     const setup = await accountEnv();
     setup.database.sqlite.run(
-      "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('agentid', 'usr_one', 'user-a', 1)",
+      "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('https://id.neutroncore.ai', 'usr_one', 'user-a', 1)",
     );
     expect(() =>
       setup.database.sqlite.run(
-        "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('agentid', 'usr_two', 'user-a', 1)",
+        "INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('https://id.neutroncore.ai', 'usr_two', 'user-a', 1)",
       )
     ).toThrow();
   });
@@ -245,7 +257,7 @@ describe('one invite predicate for grant and revoke', () => {
     expect(access.response.status).not.toBe(302);
   });
 
-  test('revoking an invite kills the pass of an AgentID-linked user in the same request', async () => {
+  test('revoking an invite kills the pass of a Neutron Core-linked user in the same request', async () => {
     const setup = await accountEnv();
     expect((await worker.fetch(publish('device-a'), setup.env)).status).toBe(200);
     await signIn(setup, { sub: 'usr_other', email: 'other@example.com', email_verified: true });

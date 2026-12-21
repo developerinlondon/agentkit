@@ -130,6 +130,7 @@ export async function accountEnv() {
       ACCOUNT_MODE: 'required',
       ACCOUNT_URL,
       PAGES_URL,
+      ACCOUNT_OIDC_ISSUER: 'https://id.neutroncore.ai',
       OIDC_ISSUER: 'https://auth.agentid.rs/auth',
       OIDC_CLIENT_ID: 'agentkit-pages',
       SESSION_SECRET: 'session-secret',
