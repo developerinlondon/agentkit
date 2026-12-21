@@ -47,7 +47,7 @@ describe('account and content origin isolation', () => {
     );
   });
 
-  test('AgentID redirects back to the account origin, never the content origin', async () => {
+  test('Neutron Core redirects back to the account origin, never the content origin', async () => {
     const setup = await accountEnv();
     const response = await worker.fetch(
       new Request(`${ACCOUNT_URL}/login?return_to=%2Fdashboard`),
@@ -809,7 +809,7 @@ describe('device authorization', () => {
   });
 });
 
-describe('AgentID OIDC sessions', () => {
+describe('Neutron Core OIDC sessions', () => {
   test('starting login removes expired OIDC states', async () => {
     const setup = await accountEnv();
     setup.database.sqlite.run(
@@ -821,6 +821,15 @@ describe('AgentID OIDC sessions', () => {
     expect(response.status).toBe(302);
     expect(setup.database.sqlite.query('SELECT COUNT(*) AS count FROM oauth_states WHERE expires_at <= ?')
       .get(Math.floor(Date.now() / 1000))).toEqual({ count: 0 });
+  });
+
+  test('a configured publishing issuer cannot stand in for the account issuer', async () => {
+    const setup = await accountEnv();
+    delete setup.env.ACCOUNT_OIDC_ISSUER;
+
+    const response = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
+
+    expect(response.status).toBe(503);
   });
 
   test('login fails closed when the OIDC client is not configured', async () => {
@@ -841,7 +850,7 @@ describe('AgentID OIDC sessions', () => {
 
     expect(response.status).toBe(302);
     const target = new URL(response.headers.get('location')!);
-    expect(`${target.origin}${target.pathname}`).toBe('https://auth.agentid.rs/auth/authorize');
+    expect(`${target.origin}${target.pathname}`).toBe('https://id.neutroncore.ai/authorize');
     expect(target.searchParams.get('response_type')).toBe('code');
     expect(target.searchParams.get('client_id')).toBe('agentkit-pages');
     expect(target.searchParams.get('redirect_uri')).toBe(`${ACCOUNT_URL}/auth/callback`);
@@ -901,8 +910,8 @@ describe('AgentID OIDC sessions', () => {
     expect(callback.status).toBe(302);
     expect(callback.headers.get('location')).toBe('/dashboard');
     expect(calls.map((call) => call.url)).toEqual([
-      'https://auth.agentid.rs/auth/token',
-      'https://auth.agentid.rs/auth/userinfo',
+      'https://id.neutroncore.ai/token',
+      'https://id.neutroncore.ai/userinfo',
     ]);
     const cookie = callback.headers.get('set-cookie')!;
     expect(cookie).toContain('agentkit_session=');
@@ -916,7 +925,7 @@ describe('AgentID OIDC sessions', () => {
       .toEqual({ count: 0 });
   });
 
-  test('callback rejects an unverified AgentID email', async () => {
+  test('callback rejects an unverified Neutron Core email', async () => {
     const setup = await accountEnv();
     const login = await worker.fetch(new Request(`${ACCOUNT_URL}/login`), setup.env);
     const state = new URL(login.headers.get('location')!).searchParams.get('state')!;

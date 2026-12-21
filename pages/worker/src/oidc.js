@@ -27,7 +27,7 @@ async function pkceChallenge(verifier) {
 
 /** @param {Env} env */
 function configured(env) {
-  return Boolean(env.DB && env.ACCOUNT_URL && env.OIDC_ISSUER && env.OIDC_CLIENT_ID);
+  return Boolean(env.DB && env.ACCOUNT_URL && env.ACCOUNT_OIDC_ISSUER && env.OIDC_CLIENT_ID);
 }
 
 /** @param {string} value @param {number} maxAge */
@@ -51,7 +51,7 @@ export async function startLogin(request, env) {
   await env.DB.prepare(
     "INSERT INTO oauth_states (state_hash, verifier, return_to, expires_at) VALUES (?, ?, ?, ?)",
   ).bind(await sha256(state), verifier, returnTo, now + STATE_TTL_SECONDS).run();
-  const target = new URL(`${env.OIDC_ISSUER}/authorize`);
+  const target = new URL(`${env.ACCOUNT_OIDC_ISSUER}/authorize`);
   target.searchParams.set("response_type", "code");
   target.searchParams.set("client_id", /** @type {string} */ (env.OIDC_CLIENT_ID));
   target.searchParams.set("redirect_uri", `${env.ACCOUNT_URL}/auth/callback`);
@@ -65,7 +65,7 @@ export async function startLogin(request, env) {
   });
 }
 
-// Public PKCE client: AgentID holds no secret for Pages.
+// Pages is a public PKCE client.
 /** @param {Env} env @param {string} code @param {string} verifier */
 async function exchangeCode(env, code, verifier) {
   const body = new URLSearchParams({
@@ -76,7 +76,7 @@ async function exchangeCode(env, code, verifier) {
     client_id: /** @type {string} */ (env.OIDC_CLIENT_ID),
   });
   const oidcFetch = env.OIDC_FETCH || fetch;
-  const response = await oidcFetch(`${env.OIDC_ISSUER}/token`, {
+  const response = await oidcFetch(`${env.ACCOUNT_OIDC_ISSUER}/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body,
@@ -84,7 +84,7 @@ async function exchangeCode(env, code, verifier) {
   if (!response.ok) return null;
   const tokens = await response.json();
   if (!tokens.access_token) return null;
-  const userinfo = await oidcFetch(`${env.OIDC_ISSUER}/userinfo`, {
+  const userinfo = await oidcFetch(`${env.ACCOUNT_OIDC_ISSUER}/userinfo`, {
     headers: { authorization: `Bearer ${tokens.access_token}` },
   });
   return userinfo.ok ? userinfo.json() : null;
@@ -99,7 +99,7 @@ export async function completeLogin(request, env) {
   if (!state || !code) return refuse("invalid callback\n", 400);
   if (cookieValue(request, STATE_COOKIE) !== state) return refuse("sign-in was started in another browser\n", 400);
   const iss = url.searchParams.get("iss");
-  if (iss && iss !== env.OIDC_ISSUER) return refuse("issuer mismatch\n", 400);
+  if (iss && iss !== env.ACCOUNT_OIDC_ISSUER) return refuse("issuer mismatch\n", 400);
   const saved = await env.DB.prepare(
     "DELETE FROM oauth_states WHERE state_hash = ? AND expires_at > ? RETURNING verifier, return_to",
   ).bind(await sha256(state), Math.floor(Date.now() / 1000)).first();
@@ -108,7 +108,7 @@ export async function completeLogin(request, env) {
   if (!userinfo?.sub || !userinfo.email || userinfo.email_verified !== true) {
     return refuse("a verified email is required\n", 403);
   }
-  const userId = await resolveSignIn(env, "agentid", userinfo);
+  const userId = await resolveSignIn(env, /** @type {string} */ (env.ACCOUNT_OIDC_ISSUER), userinfo);
   if (!userId) return refuse("this sign-in cannot be matched to an account; contact support\n", 409);
 
   const now = Math.floor(Date.now() / 1000);
