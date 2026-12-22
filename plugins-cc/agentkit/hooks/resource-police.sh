@@ -310,12 +310,12 @@ name_executable() {
 }
 
 # Sets UNQUOTED to the text without quotes. bash 3.2 takes quadratic time to
-# replace many matches, so long text goes through tr.
-unquote() {
+# replace many matches, so long text goes through awk.
+strip_quotes() {
 	UNQUOTED="$1"
 	[[ "$UNQUOTED" == *[\"\']* ]] || return 0
 	if ((${#UNQUOTED} > 512)); then
-		UNQUOTED=$(printf '%s' "$UNQUOTED" | tr -d "\"'")
+		UNQUOTED=$(printf '%s\n' "$UNQUOTED" | "$AWK_BIN" '{ gsub(/["\047]/, ""); print }')
 		return 0
 	fi
 	UNQUOTED="${UNQUOTED//\"/}"
@@ -336,7 +336,7 @@ parse_launch() {
 		while [[ "${TOKENS[$index]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
 			index=$((index + 1))
 		done
-		unquote "${TOKENS[$index]:-}"
+		strip_quotes "${TOKENS[$index]:-}"
 		name_executable "$UNQUOTED"
 		case "$EXECUTABLE" in
 		sudo | doas | pkexec | run0)
@@ -367,7 +367,7 @@ parse_launch() {
 		*) break ;;
 		esac
 	done
-	unquote "${TOKENS[$index]:-}"
+	strip_quotes "${TOKENS[$index]:-}"
 	name_executable "$UNQUOTED"
 	EXECUTABLE_TOKEN="$UNQUOTED"
 	ARGS=("${TOKENS[@]:$((index + 1))}")
@@ -508,7 +508,7 @@ heavy_class() {
 }
 
 is_heavy() {
-	local class known=1
+	local class known=1 LC_ALL=C
 	# Most segments name none of these, and heavy_class starts three processes.
 	shopt -s nocasematch
 	[[ "$EXECUTABLE" =~ $RE_HEAVY_EXECUTABLE ]] || known=0
@@ -531,7 +531,7 @@ shell_command_payload() {
 		else
 			continue
 		fi
-		unquote "$PAYLOAD"
+		strip_quotes "$PAYLOAD"
 		PAYLOAD="$UNQUOTED"
 		return 0
 	done
