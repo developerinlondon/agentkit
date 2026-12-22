@@ -47,6 +47,7 @@ export const TEST_SLICES = {
     'tests/hooks/editor-police.test.ts',
     'tests/hooks/issue-police.test.ts',
     'tests/hooks/pipefail-early-exit.test.ts',
+    'tests/hooks/police/batch-trap.test.ts',
     'tests/hooks/police/golden.test.ts',
     'tests/hooks/police/hook-input-parse.test.ts',
     'tests/hooks/police/processes.test.ts',
