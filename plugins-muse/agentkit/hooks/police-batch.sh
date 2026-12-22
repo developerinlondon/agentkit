@@ -84,7 +84,7 @@ for _akb_police in "$@"; do
 		_akb_code=$?
 		# A full disk creates a file and then drops what is written to it. The
 		# mark goes in last, so a file that ends in it is whole.
-		{ printf x >>"$_akb_scratch.out" && printf x >>"$_akb_scratch.err"; } 2>/dev/null
+		{ printf x >>"$_akb_scratch.out"; printf x >>"$_akb_scratch.err"; } 2>/dev/null
 		_akb_errs[_akb_count]=""
 		IFS= read -r -d '' _akb_text <"$_akb_scratch.err"
 		if [[ "$_akb_text" == *x ]]; then
