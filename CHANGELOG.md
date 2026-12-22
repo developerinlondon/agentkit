@@ -11,6 +11,8 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+## v0.9.11 — 2026-12-22
+
 - perf(hooks): **a harmless Bash call execs 30 programs across the eleven Bash police instead of
   88, and 4 through the new `police-batch.sh`** (Linux, counted with strace). The police read the payload with one `jq` instead of
   one per field, read stdin without `cat` where the pipe or socket allows, and skip a `grep`, `sed`
