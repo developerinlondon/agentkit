@@ -3,11 +3,14 @@ import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropFixture, type Fixture, makeFixture, repoRoot } from './harness.ts';
-import { bashes, runScript } from './run.ts';
+import { bashes, runScript, utf8Locale } from './run.ts';
 
 // A refusal must survive the machine around it: a full disk, an old jq, a
 // police that does not parse, a command padded to outlast the hook's timeout.
 const HOOKS = join(repoRoot, 'hooks', 'claude');
+const BASH_POLICE = new Set(
+  'git issue kubectl pkg pages resource selfmatch mr taste prose editor'.split(' ').map((name) => `${name}-police.sh`),
+);
 const REFUSAL = '{"decision":"block","reason":"STOP"}\n';
 
 let fixture: Fixture;
@@ -46,8 +49,17 @@ afterAll(() => {
 const payload = (command: string, cwd: string) =>
   JSON.stringify({ session_id: 's', cwd, tool_name: 'Bash', tool_input: { command } });
 
-function run(bash: string, args: string[], opts: { input?: string; path?: string; fullDisk?: boolean } = {}) {
-  const env = { PATH: `${opts.path ? `${opts.path}:` : ''}${process.env.PATH}`, HOME: toys, TMPDIR: toys };
+type RunOptions = { input?: string; path?: string; fullDisk?: boolean; config?: string };
+
+function run(bash: string, args: string[], opts: RunOptions = {}) {
+  const env = {
+    PATH: `${opts.path ? `${opts.path}:` : ''}${process.env.PATH}`,
+    HOME: toys,
+    TMPDIR: toys,
+    // bash's string operations are several times slower in a UTF-8 locale.
+    LC_ALL: utf8Locale(),
+    ...(opts.config ? { XDG_CONFIG_HOME: opts.config } : {}),
+  };
   // A file size limit of zero lets files be created and fails every write.
   const full = ['-c', 'trap "" XFSZ; ulimit -f 0; exec "$0" "$@"', bash, ...args];
   return runScript(bash, opts.fullDisk ? full : args, opts.input ?? '{}', fixture.featureRepo, env);
@@ -98,5 +110,24 @@ for (const bash of bashes()) {
       expect(r.stdout).toContain('"block"');
       expect(performance.now() - started).toBeLessThan(10_000);
     }, 120_000);
+
+    test('no long command outlasts the timeout, alone or in the batch', async () => {
+      const config = join(toys, 'config', 'agentkit');
+      mkdirSync(config, { recursive: true });
+      writeFileSync(join(config, 'config.yaml'), 'resource-police:\n  enabled: true\ndelegation-police:\n  enabled: true\n');
+      const police = readdirSync(HOOKS).filter((name) => name.endsWith('-police.sh') && BASH_POLICE.has(name));
+      expect(police).toHaveLength(BASH_POLICE.size);
+      const refused = 'git push --force origin feat';
+      for (const long of [`${refused}\n${'g'.repeat(200_000)}`, `${refused}\n${'g '.repeat(50_000)}`]) {
+        const input = payload(long, fixture.featureRepo);
+        for (const args of [...police.map((name) => [name]), ['police-batch.sh', ...police]]) {
+          const started = performance.now();
+          const r = await run(bash, [join(HOOKS, args[0]!), ...args.slice(1)], { input, config: join(toys, 'config') });
+          const seconds = (performance.now() - started) / 1000;
+          expect({ hook: args[0], inTime: seconds < 10 }).toEqual({ hook: args[0], inTime: true });
+          if (args[0] === 'git-police.sh' || args[0] === 'police-batch.sh') expect(r.stdout).toContain('"block"');
+        }
+      }
+    }, 300_000);
   });
 }

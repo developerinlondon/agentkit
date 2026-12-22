@@ -257,9 +257,10 @@ split_segments() {
       segment = ""
     }
     {
-      for (position = 1; position <= length($0); position++) {
-        character = substr($0, position, 1)
-        next_character = substr($0, position + 1, 1)
+      count = split($0, characters, "")
+      for (position = 1; position <= count; position++) {
+        character = characters[position]
+        next_character = position < count ? characters[position + 1] : ""
         if (escaped) {
           segment = segment character
           escaped = 0
@@ -298,6 +299,15 @@ split_segments() {
   '
 }
 
+# Sets EXECUTABLE to TOKEN's file name. bash takes quadratic time to strip a
+# prefix from a long word, and every name compared with it is short, so only
+# the end is looked at.
+name_executable() {
+	local tail="$1"
+	if ((${#tail} > 4096)); then tail="${tail:${#tail}-4096}"; fi
+	EXECUTABLE="${tail##*/}"
+}
+
 parse_launch() {
 	local segment="$1"
 	local token
@@ -312,9 +322,9 @@ parse_launch() {
 		token="${TOKENS[$index]:-}"
 		token="${token//\"/}"
 		token="${token//\'/}"
-		case "${token##*/}" in
+		name_executable "$token"
+		case "$EXECUTABLE" in
 		sudo | doas | pkexec | run0)
-			EXECUTABLE="${token##*/}"
 			ARGS=("${TOKENS[@]:$((index + 1))}")
 			return 0
 			;;
@@ -345,7 +355,7 @@ parse_launch() {
 	token="${TOKENS[$index]:-}"
 	token="${token//\"/}"
 	token="${token//\'/}"
-	EXECUTABLE="${token##*/}"
+	name_executable "$token"
 	EXECUTABLE_TOKEN="$token"
 	ARGS=("${TOKENS[@]:$((index + 1))}")
 }
