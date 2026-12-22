@@ -295,6 +295,26 @@ describe('platform-aware resource policy', () => {
     expect(runHook('docker build .', 'darwin')).toContain('cannot be contained by bounded-run');
   });
 
+  test('a long quoted payload is refused with no tools on PATH', () => {
+    const command = `bash -c 'docker run img "${'x'.repeat(600)}"'`;
+    const result = spawnSync('/bin/bash', [hook], {
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+      env: { PATH: '', HOME: scratch, XDG_CONFIG_HOME: bothEnabled },
+      encoding: 'utf8',
+    });
+    expect(result.stdout).toContain('delegated workload');
+  });
+
+  test('an uninstalled locale adds no warning per segment', () => {
+    const stderr = (command: string) =>
+      spawnSync('/bin/bash', [hook], {
+        input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+        env: { ...process.env, LC_ALL: 'xx_XX.UTF-8', XDG_CONFIG_HOME: bothEnabled },
+        encoding: 'utf8',
+      }).stderr;
+    expect(stderr('ls;'.repeat(50))).toBe(stderr('ls'));
+  });
+
   test('blocks delegation laundered through nested runners and no-op wrappers', () => {
     const command =
       'bounded-run --profile compile -- command nohup bounded-run --profile compile -- docker build .';

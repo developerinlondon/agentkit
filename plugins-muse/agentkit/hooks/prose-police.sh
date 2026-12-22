@@ -56,7 +56,7 @@ source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
 
 MODE=""
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 if [[ -n "$COMMAND" ]]; then
   MODE="bash"
 elif agentkit_is_file_write_tool; then
@@ -162,7 +162,7 @@ PROSE=""
 CONTEXT_LABEL=""
 
 if [[ "$MODE" == "file" ]]; then
-  FILE_PATH=$(agentkit_file_path)
+  if agentkit_input file_path; then FILE_PATH=$AGENTKIT_INPUT; else FILE_PATH=$(agentkit_file_path); fi
   [[ -z "$FILE_PATH" ]] && exit 0
 
   case "$FILE_PATH" in
@@ -182,11 +182,16 @@ if [[ "$MODE" == "file" ]]; then
 
   prosepolice_repo_off -C "${FILE_PATH%/*}" && exit 0
 
-  ADDED=$(agentkit_edit_text)
+  if agentkit_input edit_text; then ADDED=$AGENTKIT_INPUT; else ADDED=$(agentkit_edit_text); fi
   [[ -z "$ADDED" ]] && exit 0
   PROSE=$(printf '%s\n' "$ADDED" | strip_code_spans)
   CONTEXT_LABEL="added prose"
 else
+  # Without gh or glab there is no forge text, and the git call below asks
+  # nothing that could then change the outcome.
+  if agentkit_lacks "$COMMAND" 'gh[[:space:]]' 'glab[[:space:]]'; then
+    exit 0
+  fi
   prosepolice_repo_off && exit 0
   INLINE_TEXT=$(extract_inline_forge_text) || exit 0
   [[ -z "${INLINE_TEXT//[[:space:]]/}" ]] && exit 0

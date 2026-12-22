@@ -29,7 +29,7 @@ for dep in jq awk; do
 	exit 0
 done
 
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 [[ -z "$COMMAND" ]] && exit 0
 
 if [[ -n "${AGENTKIT_SKIP_HOOKS:-}" ]]; then
@@ -196,8 +196,8 @@ has_trailer() {
 	return 1
 }
 
-CWD="$(agentkit_workdir)"; CWD="${CWD:-$PWD}"; PREV_CWD="$CWD"
-SESSION=$(agentkit_session_id)
+if agentkit_input workdir; then CWD="$AGENTKIT_INPUT"; else CWD="$(agentkit_workdir)"; fi; CWD="${CWD:-$PWD}"; PREV_CWD="$CWD"
+if agentkit_input session_id; then SESSION=$AGENTKIT_INPUT; else SESSION=$(agentkit_session_id); fi
 EDITOR_BIN="${WIKI_EDITOR_BIN:-}"
 for candidate in "$HOME/.local/bin/wiki-editor" "${CLAUDE_PLUGIN_ROOT:-/nonexistent}/tools/wiki-editor" "$(command -v wiki-editor 2>/dev/null || true)"; do
 	[[ -n "$EDITOR_BIN" ]] && break

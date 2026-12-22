@@ -6,6 +6,9 @@ import { join } from 'node:path';
 
 const HOOK = join(import.meta.dir, '..', '..', 'hooks', 'claude', 'issue-police.sh');
 
+// The machine's own agentkit config must not decide what these tests expect.
+const HOST_FREE_ENV = { ...process.env, XDG_CONFIG_HOME: mkdtempSync(join(tmpdir(), 'agentkit-issuepolice-xdg-')) };
+
 const DISPOSITION = 'Disposition: owner-deferred — the owner said this waits';
 
 let root: string;
@@ -15,6 +18,7 @@ function runHook(command: string, cwd?: string): string {
     cwd: cwd ?? root,
     input: JSON.stringify({ tool_input: { command } }),
     encoding: 'utf-8',
+    env: HOST_FREE_ENV,
   });
   return res.stdout ?? '';
 }
@@ -63,6 +67,7 @@ describe('issue-police: every disposition the refusal offers actually works', ()
       cwd: tmpdir(),
       input: JSON.stringify({ tool_input: { command: 'gh issue create --title x' } }),
       encoding: 'utf-8',
+      env: HOST_FREE_ENV,
     });
     return res.stdout ?? '';
   }
@@ -151,6 +156,7 @@ describe('issue-police: harness compatibility', () => {
       cwd: root,
       input: JSON.stringify({ toolName: 'bash', toolInput: { command: 'gh issue create -t x' } }),
       encoding: 'utf-8',
+      env: HOST_FREE_ENV,
     });
     expect(res.stdout ?? '').toContain('"deny"');
   });
@@ -645,7 +651,7 @@ describe('issue-police: AGENTKIT_SKIP_HOOKS', () => {
       cwd: root,
       input: JSON.stringify({ tool_input: { command: undenied } }),
       encoding: 'utf-8',
-      env: { ...process.env, AGENTKIT_SKIP_HOOKS: value },
+      env: { ...HOST_FREE_ENV, AGENTKIT_SKIP_HOOKS: value },
     });
     return res.stdout ?? '';
   }

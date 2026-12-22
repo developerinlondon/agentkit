@@ -11,6 +11,8 @@ RE_CARGO_HEAVY='^(build|check|test|clippy)$'
 RE_DELEGATING='^(ansible|ansible-playbook|doas|mosh|pkexec|run0|ssh|sudo|systemd-run)$'
 RE_DOCKER_READONLY='^(diff|events|history|images|info|inspect|logs|port|ps|stats|top|version)$'
 RE_GO_HEAVY='^(build|test)$'
+# Both cases spelled out: nocasematch follows the locale, where a Turkish PIP is no pip.
+RE_HEAVY_EXECUTABLE='^([Bb][Uu][Nn]|[Bb][Uu][Nn][Xx]|[Cc][Aa][Rr][Gg][Oo]|[Gg][Oo]|[Mm][Oo][Oo][Nn]|[Nn][Pp][Mm]|[Nn][Pp][Xx]|[Pp][Ii][Pp]|[Pp][Ii][Pp]3|[Pp][Ll][Aa][Yy][Ww][Rr][Ii][Gg][Hh][Tt]|[Pp][Nn][Pp][Mm]|[Pp][Yy][Tt][Ee][Ss][Tt]|[Pp][Yy][Tt][Hh][Oo][Nn]|[Pp][Yy][Tt][Hh][Oo][Nn]3|[Tt][Ss][Cc]|[Uu][Vv]|[Yy][Aa][Rr][Nn])$'
 RE_KUBECTL_READONLY='^(api-resources|api-versions|auth|cluster-info|describe|explain|get|logs|top|version)$'
 RE_MACHINECTL_READONLY='^(list|show|status)$'
 RE_MOON_HEAVY='^(ci|check|run)$'
@@ -41,18 +43,18 @@ AGENTKIT_CONFIG="${XDG_CONFIG_HOME:-${HOME:-}/.config}/agentkit/config.yaml"
 # merely broken, it was silently OFF while appearing to be installed.
 pick_bin() {
 	local p
+	PICKED=""
 	for p in "$@"; do
-		[[ -x "$p" ]] && {
-			printf '%s' "$p"
+		if [[ -x "$p" ]]; then
+			PICKED="$p"
 			return 0
-		}
+		fi
 	done
-	return 1
 }
 
-AWK_BIN=$(pick_bin /usr/bin/awk /bin/awk) || AWK_BIN=""
-CAT_BIN=$(pick_bin /bin/cat /usr/bin/cat) || CAT_BIN=""
-JQ_BIN=$(pick_bin /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq) || JQ_BIN=""
+pick_bin /usr/bin/awk /bin/awk; AWK_BIN="$PICKED"
+pick_bin /bin/cat /usr/bin/cat; CAT_BIN="$PICKED"
+pick_bin /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq; JQ_BIN="$PICKED"
 readonly AWK_BIN CAT_BIN JQ_BIN
 
 # Missing tools mean this guard cannot run. Say so ONCE, loudly, and allow the
@@ -212,7 +214,7 @@ fi
 # the gate. BASH_SOURCE is absolute when the harness invokes the script by path.
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 [[ -z "$COMMAND" ]] && exit 0
 
 # User-approved escape hatch for sanctioned delegated workloads (e.g. an
@@ -221,7 +223,7 @@ COMMAND=$(agentkit_command)
 # inline assignments never reach the hook process, so honor them from the text
 # (same treatment as AGENTKIT_ALLOW_STALE_PUSH in git-police).
 DELEGATED_OK="${AGENTKIT_ALLOW_DELEGATED:-0}"
-if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DELEGATED=1([[:space:];&|]|$)' <<<"$COMMAND"; then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_DELEGATED=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DELEGATED=1([[:space:];&|]|$)' <<<"$COMMAND"; then
 	DELEGATED_OK=1
 fi
 
@@ -257,9 +259,10 @@ split_segments() {
       segment = ""
     }
     {
-      for (position = 1; position <= length($0); position++) {
-        character = substr($0, position, 1)
-        next_character = substr($0, position + 1, 1)
+      count = split($0, characters, "")
+      for (position = 1; position <= count; position++) {
+        character = characters[position]
+        next_character = position < count ? characters[position + 1] : ""
         if (escaped) {
           segment = segment character
           escaped = 0
@@ -298,23 +301,46 @@ split_segments() {
   '
 }
 
+# Sets EXECUTABLE to TOKEN's file name. bash takes quadratic time to strip a
+# prefix from a long word, and every name compared with it is short, so only
+# the end is looked at.
+name_executable() {
+	local tail="$1"
+	if ((${#tail} > 4096)); then tail="${tail:${#tail}-4096}"; fi
+	EXECUTABLE="${tail##*/}"
+}
+
+# Sets UNQUOTED to the text without quotes. bash 3.2 takes quadratic time to
+# replace many matches, so long text goes through awk.
+strip_quotes() {
+	UNQUOTED="$1"
+	[[ "$UNQUOTED" == *[\"\']* ]] || return 0
+	if ((${#UNQUOTED} > 512)); then
+		UNQUOTED=$(printf '%s\n' "$UNQUOTED" | "$AWK_BIN" '{ gsub(/["\047]/, ""); print }')
+		return 0
+	fi
+	UNQUOTED="${UNQUOTED//\"/}"
+	UNQUOTED="${UNQUOTED//\'/}"
+}
+
 parse_launch() {
 	local segment="$1"
-	local token
 	local index=0
 	local wrapper_depth=0
 	PARSE_UNDECIDABLE=0
-	read -r -a TOKENS <<<"$segment"
+	# Not `read <<<`: bash 3.2 writes a temp file for each, once per segment.
+	set -f
+	# shellcheck disable=SC2206 # splitting on whitespace is the point.
+	TOKENS=($segment)
+	set +f
 	while [[ -n "${TOKENS[$index]:-}" ]]; do
 		while [[ "${TOKENS[$index]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
 			index=$((index + 1))
 		done
-		token="${TOKENS[$index]:-}"
-		token="${token//\"/}"
-		token="${token//\'/}"
-		case "${token##*/}" in
+		strip_quotes "${TOKENS[$index]:-}"
+		name_executable "$UNQUOTED"
+		case "$EXECUTABLE" in
 		sudo | doas | pkexec | run0)
-			EXECUTABLE="${token##*/}"
 			ARGS=("${TOKENS[@]:$((index + 1))}")
 			return 0
 			;;
@@ -342,11 +368,9 @@ parse_launch() {
 		*) break ;;
 		esac
 	done
-	token="${TOKENS[$index]:-}"
-	token="${token//\"/}"
-	token="${token//\'/}"
-	EXECUTABLE="${token##*/}"
-	EXECUTABLE_TOKEN="$token"
+	strip_quotes "${TOKENS[$index]:-}"
+	name_executable "$UNQUOTED"
+	EXECUTABLE_TOKEN="$UNQUOTED"
 	ARGS=("${TOKENS[@]:$((index + 1))}")
 }
 
@@ -486,6 +510,8 @@ heavy_class() {
 
 is_heavy() {
 	local class
+	# Most segments name none of these, and heavy_class starts three processes.
+	[[ "$EXECUTABLE" =~ $RE_HEAVY_EXECUTABLE ]] || return 1
 	class=$(heavy_class) || return 1
 	class_bounded "$class"
 }
@@ -503,8 +529,8 @@ shell_command_payload() {
 		else
 			continue
 		fi
-		PAYLOAD="${PAYLOAD//\'/}"
-		PAYLOAD="${PAYLOAD//\"/}"
+		strip_quotes "$PAYLOAD"
+		PAYLOAD="$UNQUOTED"
 		return 0
 	done
 	return 1
@@ -621,7 +647,7 @@ analyze_command() {
 	done <<<"$segments"
 }
 
-declare EXECUTABLE EXECUTABLE_TOKEN PARSE_UNDECIDABLE PAYLOAD WRAPPED_COMMAND
+declare EXECUTABLE EXECUTABLE_TOKEN PARSE_UNDECIDABLE PAYLOAD UNQUOTED WRAPPED_COMMAND
 declare -a TOKENS ARGS
 analyze_command "$COMMAND" 0
 
