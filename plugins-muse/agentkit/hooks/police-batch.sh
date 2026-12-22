@@ -116,7 +116,7 @@ for _akb_police in "$@"; do
 	fi
 	# bash 3.2 gives a sourced file that does not parse 1, and a script 2. Only
 	# 2 blocks.
-	if ((_akb_code != 0 && _akb_code != 2)) && ! "$BASH" -n "$_akb_police" 2>/dev/null; then
+	if ((_akb_code != 0 && _akb_code != 2)) && ! "${BASH:-bash}" -n "$_akb_police" 2>/dev/null; then
 		_akb_code=2
 	fi
 	_akb_outs[_akb_count]="${_akb_text%x}"
