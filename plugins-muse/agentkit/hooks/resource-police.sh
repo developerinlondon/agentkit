@@ -11,7 +11,8 @@ RE_CARGO_HEAVY='^(build|check|test|clippy)$'
 RE_DELEGATING='^(ansible|ansible-playbook|doas|mosh|pkexec|run0|ssh|sudo|systemd-run)$'
 RE_DOCKER_READONLY='^(diff|events|history|images|info|inspect|logs|port|ps|stats|top|version)$'
 RE_GO_HEAVY='^(build|test)$'
-RE_HEAVY_EXECUTABLE='^(bun|bunx|cargo|go|moon|npm|npx|pip|pip3|playwright|pnpm|pytest|python|python3|tsc|uv|yarn)$'
+# Both cases spelled out: nocasematch follows the locale, where a Turkish PIP is no pip.
+RE_HEAVY_EXECUTABLE='^([Bb][Uu][Nn]|[Bb][Uu][Nn][Xx]|[Cc][Aa][Rr][Gg][Oo]|[Gg][Oo]|[Mm][Oo][Oo][Nn]|[Nn][Pp][Mm]|[Nn][Pp][Xx]|[Pp][Ii][Pp]|[Pp][Ii][Pp]3|[Pp][Ll][Aa][Yy][Ww][Rr][Ii][Gg][Hh][Tt]|[Pp][Nn][Pp][Mm]|[Pp][Yy][Tt][Ee][Ss][Tt]|[Pp][Yy][Tt][Hh][Oo][Nn]|[Pp][Yy][Tt][Hh][Oo][Nn]3|[Tt][Ss][Cc]|[Uu][Vv]|[Yy][Aa][Rr][Nn])$'
 RE_KUBECTL_READONLY='^(api-resources|api-versions|auth|cluster-info|describe|explain|get|logs|top|version)$'
 RE_MACHINECTL_READONLY='^(list|show|status)$'
 RE_MOON_HEAVY='^(ci|check|run)$'
@@ -508,12 +509,9 @@ heavy_class() {
 }
 
 is_heavy() {
-	local class known=1 LC_ALL=C
+	local class
 	# Most segments name none of these, and heavy_class starts three processes.
-	shopt -s nocasematch
-	[[ "$EXECUTABLE" =~ $RE_HEAVY_EXECUTABLE ]] || known=0
-	shopt -u nocasematch
-	((known)) || return 1
+	[[ "$EXECUTABLE" =~ $RE_HEAVY_EXECUTABLE ]] || return 1
 	class=$(heavy_class) || return 1
 	class_bounded "$class"
 }
