@@ -118,7 +118,8 @@ for (const bash of bashes()) {
       const police = readdirSync(HOOKS).filter((name) => name.endsWith('-police.sh') && BASH_POLICE.has(name));
       expect(police).toHaveLength(BASH_POLICE.size);
       const refused = 'git push --force origin feat';
-      for (const long of [`${refused}\n${'g'.repeat(200_000)}`, `${refused}\n${'g '.repeat(50_000)}`]) {
+      const fillers = ['g'.repeat(200_000), 'g '.repeat(50_000), '"'.repeat(7_000), 'a;'.repeat(12_000)];
+      for (const long of fillers.map((filler) => `${refused}\n${filler}`)) {
         const input = payload(long, fixture.featureRepo);
         for (const args of [...police.map((name) => [name]), ['police-batch.sh', ...police]]) {
           const started = performance.now();

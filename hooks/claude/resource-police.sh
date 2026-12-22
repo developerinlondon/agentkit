@@ -11,6 +11,7 @@ RE_CARGO_HEAVY='^(build|check|test|clippy)$'
 RE_DELEGATING='^(ansible|ansible-playbook|doas|mosh|pkexec|run0|ssh|sudo|systemd-run)$'
 RE_DOCKER_READONLY='^(diff|events|history|images|info|inspect|logs|port|ps|stats|top|version)$'
 RE_GO_HEAVY='^(build|test)$'
+RE_HEAVY_EXECUTABLE='^(bun|bunx|cargo|go|moon|npm|npx|pip|pip3|playwright|pnpm|pytest|python|python3|tsc|uv|yarn)$'
 RE_KUBECTL_READONLY='^(api-resources|api-versions|auth|cluster-info|describe|explain|get|logs|top|version)$'
 RE_MACHINECTL_READONLY='^(list|show|status)$'
 RE_MOON_HEAVY='^(ci|check|run)$'
@@ -308,21 +309,35 @@ name_executable() {
 	EXECUTABLE="${tail##*/}"
 }
 
+# Sets UNQUOTED to the text without quotes. bash 3.2 takes quadratic time to
+# replace many matches, so long text goes through tr.
+unquote() {
+	UNQUOTED="$1"
+	[[ "$UNQUOTED" == *[\"\']* ]] || return 0
+	if ((${#UNQUOTED} > 512)); then
+		UNQUOTED=$(printf '%s' "$UNQUOTED" | tr -d "\"'")
+		return 0
+	fi
+	UNQUOTED="${UNQUOTED//\"/}"
+	UNQUOTED="${UNQUOTED//\'/}"
+}
+
 parse_launch() {
 	local segment="$1"
-	local token
 	local index=0
 	local wrapper_depth=0
 	PARSE_UNDECIDABLE=0
-	read -r -a TOKENS <<<"$segment"
+	# Not `read <<<`: bash 3.2 writes a temp file for each, once per segment.
+	set -f
+	# shellcheck disable=SC2206 # splitting on whitespace is the point.
+	TOKENS=($segment)
+	set +f
 	while [[ -n "${TOKENS[$index]:-}" ]]; do
 		while [[ "${TOKENS[$index]:-}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
 			index=$((index + 1))
 		done
-		token="${TOKENS[$index]:-}"
-		token="${token//\"/}"
-		token="${token//\'/}"
-		name_executable "$token"
+		unquote "${TOKENS[$index]:-}"
+		name_executable "$UNQUOTED"
 		case "$EXECUTABLE" in
 		sudo | doas | pkexec | run0)
 			ARGS=("${TOKENS[@]:$((index + 1))}")
@@ -352,11 +367,9 @@ parse_launch() {
 		*) break ;;
 		esac
 	done
-	token="${TOKENS[$index]:-}"
-	token="${token//\"/}"
-	token="${token//\'/}"
-	name_executable "$token"
-	EXECUTABLE_TOKEN="$token"
+	unquote "${TOKENS[$index]:-}"
+	name_executable "$UNQUOTED"
+	EXECUTABLE_TOKEN="$UNQUOTED"
 	ARGS=("${TOKENS[@]:$((index + 1))}")
 }
 
@@ -495,7 +508,12 @@ heavy_class() {
 }
 
 is_heavy() {
-	local class
+	local class known=1
+	# Most segments name none of these, and heavy_class starts three processes.
+	shopt -s nocasematch
+	[[ "$EXECUTABLE" =~ $RE_HEAVY_EXECUTABLE ]] || known=0
+	shopt -u nocasematch
+	((known)) || return 1
 	class=$(heavy_class) || return 1
 	class_bounded "$class"
 }
@@ -513,8 +531,8 @@ shell_command_payload() {
 		else
 			continue
 		fi
-		PAYLOAD="${PAYLOAD//\'/}"
-		PAYLOAD="${PAYLOAD//\"/}"
+		unquote "$PAYLOAD"
+		PAYLOAD="$UNQUOTED"
 		return 0
 	done
 	return 1
@@ -631,7 +649,7 @@ analyze_command() {
 	done <<<"$segments"
 }
 
-declare EXECUTABLE EXECUTABLE_TOKEN PARSE_UNDECIDABLE PAYLOAD WRAPPED_COMMAND
+declare EXECUTABLE EXECUTABLE_TOKEN PARSE_UNDECIDABLE PAYLOAD UNQUOTED WRAPPED_COMMAND
 declare -a TOKENS ARGS
 analyze_command "$COMMAND" 0
 

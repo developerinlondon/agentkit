@@ -18,8 +18,9 @@ pin the diagrams module.
   golden test checks against the previous tree over a corpus of commands. `police-batch.sh` runs any
   set of police in one process for a harness that opts in, such as one under gVisor, where each
   process start costs about 10 ms. The plugin's `hooks.json` still wires each police separately.
-- fix(resource-police): **a very long command no longer outlasts the hook's timeout**, which let it
-  through unchecked. A 200 KB command took 35 s on macOS's bash and now takes 2 s.
+- fix(resource-police): **long commands no longer outlast the hook's timeout**, which let them through
+  unchecked. On macOS's bash a 200 KB word took 35 s and now takes 2 s, and 7,000 quotes took 30 s
+  and now take 0.1 s. A command of 12,000 segments took 12 s and now takes 2 s.
 - fix(git-police): **push-to-protected check ignores push-option values and later commands**, so opening a GitLab MR into `main` from a push or a chained `glab mr create` no longer blocks, and `-o` before the remote no longer hides `origin`.
 - feat(pages): **the operator's agents publish into the operator's existing account.** Migration
   0010 binds the operator's AgentID tenant to their pre-AgentID account (the one that owns the
