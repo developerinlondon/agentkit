@@ -41,18 +41,18 @@ AGENTKIT_CONFIG="${XDG_CONFIG_HOME:-${HOME:-}/.config}/agentkit/config.yaml"
 # merely broken, it was silently OFF while appearing to be installed.
 pick_bin() {
 	local p
+	PICKED=""
 	for p in "$@"; do
-		[[ -x "$p" ]] && {
-			printf '%s' "$p"
+		if [[ -x "$p" ]]; then
+			PICKED="$p"
 			return 0
-		}
+		fi
 	done
-	return 1
 }
 
-AWK_BIN=$(pick_bin /usr/bin/awk /bin/awk) || AWK_BIN=""
-CAT_BIN=$(pick_bin /bin/cat /usr/bin/cat) || CAT_BIN=""
-JQ_BIN=$(pick_bin /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq) || JQ_BIN=""
+pick_bin /usr/bin/awk /bin/awk; AWK_BIN="$PICKED"
+pick_bin /bin/cat /usr/bin/cat; CAT_BIN="$PICKED"
+pick_bin /usr/bin/jq /opt/homebrew/bin/jq /usr/local/bin/jq; JQ_BIN="$PICKED"
 readonly AWK_BIN CAT_BIN JQ_BIN
 
 # Missing tools mean this guard cannot run. Say so ONCE, loudly, and allow the
@@ -212,7 +212,7 @@ fi
 # the gate. BASH_SOURCE is absolute when the harness invokes the script by path.
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 [[ -z "$COMMAND" ]] && exit 0
 
 # User-approved escape hatch for sanctioned delegated workloads (e.g. an
@@ -221,7 +221,7 @@ COMMAND=$(agentkit_command)
 # inline assignments never reach the hook process, so honor them from the text
 # (same treatment as AGENTKIT_ALLOW_STALE_PUSH in git-police).
 DELEGATED_OK="${AGENTKIT_ALLOW_DELEGATED:-0}"
-if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DELEGATED=1([[:space:];&|]|$)' <<<"$COMMAND"; then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_DELEGATED=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DELEGATED=1([[:space:];&|]|$)' <<<"$COMMAND"; then
 	DELEGATED_OK=1
 fi
 

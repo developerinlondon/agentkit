@@ -11,12 +11,12 @@ set -euo pipefail
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
 
-[[ "$(agentkit_tool_family)" == "Bash" ]] || exit 0
+agentkit_input tool_family; [[ "$AGENTKIT_INPUT" == "Bash" ]] || exit 0
 
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 [[ -z "$COMMAND" ]] && exit 0
 
-WORKDIR=$(agentkit_workdir)
+if agentkit_input workdir; then WORKDIR=$AGENTKIT_INPUT; else WORKDIR=$(agentkit_workdir); fi
 [[ -n "$WORKDIR" ]] || WORKDIR="$PWD"
 
 deny() {

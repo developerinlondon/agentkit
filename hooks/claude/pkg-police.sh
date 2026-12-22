@@ -191,13 +191,13 @@ detect_invocation_inner() {
 # nocasematch is global state: set it around the matching only, and restore
 # whatever the caller had on every exit path.
 detect_invocation() {
-  local restore status=0
-  # `shopt -p` exits 1 when the option is unset, and a bare non-zero exit from
-  # this hook fails open.
-  restore=$(shopt -p nocasematch) || true
+  local was_set=0 status=0
+  # Restored by hand, as it was found: the caller's own setting must survive,
+  # and reading it back with `shopt -p` costs a subshell.
+  if shopt -q nocasematch; then was_set=1; fi
   shopt -s nocasematch
   detect_invocation_inner "$1" "$2" || status=$?
-  eval "$restore"
+  if ((was_set == 0)); then shopt -u nocasematch; fi
   return "$status"
 }
 
@@ -220,7 +220,7 @@ equivalent() {
 # the gate. BASH_SOURCE is absolute when the harness invokes the script by path.
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 
 [[ -z "$COMMAND" ]] && exit 0
 
@@ -229,7 +229,7 @@ COMMAND=$(agentkit_command)
 # inline assignments never reach the hook process, so honor them from the
 # text (same treatment as AGENTKIT_ALLOW_STALE_PUSH in git-police).
 PKG_OK="${AGENTKIT_ALLOW_PKG:-0}"
-if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_PKG=1([[:space:];&|]|$)' <<<"$COMMAND"; then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_PKG=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_PKG=1([[:space:];&|]|$)' <<<"$COMMAND"; then
   PKG_OK=1
 fi
 [[ "$PKG_OK" == "1" ]] && exit 0

@@ -25,9 +25,9 @@ for dep in jq awk; do
 done
 
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 [[ "$COMMAND" == *pgrep* || "$COMMAND" == *pkill* ]] || exit 0
-agentkit_hook_off selfmatch-police agentkit.selfmatchpolice.enabled "$(agentkit_workdir)" && exit 0
+if ! agentkit_input workdir; then AGENTKIT_INPUT="$(agentkit_workdir)"; fi; agentkit_hook_off selfmatch-police agentkit.selfmatchpolice.enabled "$AGENTKIT_INPUT" && exit 0
 # The tokenizer's own record markers; a command carrying one cannot be parsed.
 [[ "$COMMAND" != *[$'\001\002\003\004\005\006\007']* ]] || exit 0
 

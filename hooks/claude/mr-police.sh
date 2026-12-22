@@ -23,14 +23,14 @@ source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 # shellcheck source=lib/forge-config.sh
 source "${BASH_SOURCE[0]%/*}/lib/forge-config.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 [[ -z "$COMMAND" ]] && exit 0
 
 # Quoted strings are emptied before the trigger is matched, so an MR body that
 # quotes a creation command is not itself a creation.
-STRIPPED=$(echo "$COMMAND" |
+if agentkit_lacks "$COMMAND" '"' "'"; then STRIPPED="$COMMAND"; else STRIPPED=$(echo "$COMMAND" |
 	sed -E "s/\"([^\"\\\\]|\\\\.)*\"/\"\"/g" |
-	sed -E "s/'[^']*'/''/g")
+	sed -E "s/'[^']*'/''/g"); fi
 
 # The REST path creates exactly the same MR as the CLI does, so a unit that only
 # knows the CLI is a gate with a documented way around it.
@@ -47,7 +47,7 @@ is_cli_creation() {
 }
 
 # Only act on MR-creation commands; everything else passes through instantly.
-is_cli_creation || is_rest_creation || exit 0
+if agentkit_lacks "$STRIPPED" 'gh[[:space:]]' 'glab[[:space:]]' merge_request.create; then exit 0; fi; is_cli_creation || is_rest_creation || exit 0
 
 deny() {
 	agentkit_deny_json "$1"
@@ -143,7 +143,7 @@ repo_key() {
 	printf '%s' "$1" | sed -E 's#^(ssh://)?(git@|https?://)?[^/:@]+[:/]##; s#\.git$##'
 }
 REPO_KEY=$(repo_key "$REPO_ARG")
-SESSION_ID=$(agentkit_session_id)
+if agentkit_input session_id; then SESSION_ID=$AGENTKIT_INPUT; else SESSION_ID=$(agentkit_session_id); fi
 [[ "$SESSION_ID" == "unknown" ]] && SESSION_ID=""
 REGISTRY="${XDG_STATE_HOME:-$HOME/.local/state}/agentkit/mr-police/opened.jsonl"
 

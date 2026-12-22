@@ -47,7 +47,7 @@ command -v grep >/dev/null 2>&1 && command -v sed >/dev/null 2>&1 || exit 127
 # the gate. BASH_SOURCE is absolute when the harness invokes the script by path.
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 
 [[ -z "$COMMAND" ]] && exit 0
 
@@ -76,10 +76,18 @@ load_allowed_repos() {
 ALLOWED_REPOS=()
 load_allowed_repos
 
-STRIPPED=$(echo "$COMMAND" |
-	sed -E "s/<<-?[[:space:]]*['\"]?([A-Za-z_]+)['\"]?/\n\1_HEREDOC_START\n/g" |
-	sed -E "s/\"([^\"\\\\]|\\\\.)*\"/\"\"/g" |
-	sed -E "s/'[^']*'/''/g")
+# With no << the heredoc pass changes nothing, and the two quote passes act on
+# a line in turn whether one sed runs them or two.
+if agentkit_lacks "$COMMAND" '<<' '"' "'"; then
+	STRIPPED="$COMMAND"
+elif agentkit_lacks "$COMMAND" '<<'; then
+	STRIPPED=$(echo "$COMMAND" | sed -E -e "s/\"([^\"\\\\]|\\\\.)*\"/\"\"/g" -e "s/'[^']*'/''/g")
+else
+	STRIPPED=$(echo "$COMMAND" |
+		sed -E "s/<<-?[[:space:]]*['\"]?([A-Za-z_]+)['\"]?/\n\1_HEREDOC_START\n/g" |
+		sed -E "s/\"([^\"\\\\]|\\\\.)*\"/\"\"/g" |
+		sed -E "s/'[^']*'/''/g")
+fi
 
 # The repo a git command operates on: honor `git -C <path>` and a `cd <path>`
 # at the start or after a separator (; && |), falling back to the hook's cwd.
@@ -94,7 +102,50 @@ git_target_dir() {
 	fi
 	echo "$dir"
 }
-NAMED_DIR=$(git_target_dir "$STRIPPED")
+# git_target_dir's answer without its seds, where that is provable: text that
+# agentkit_lacks can vouch for, holding at most one candidate per line, so the
+# leading .* of each sed pattern has no choice of match to make.
+RE_TARGET_C='git[[:space:]]+-C[[:space:]]+([^[:space:]]+)'
+RE_TARGET_C_TWICE='git[[:space:]]+-C[[:space:]].*git[[:space:]]+-C[[:space:]]'
+RE_TARGET_CD='(^|[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+)'
+RE_TARGET_CD_TWICE='cd[[:space:]].*cd[[:space:]]'
+RE_ECHO_OPTION='^-[neE]+$'
+builtin_target_dir() {
+	local line dir=""
+	if ! agentkit_lacks "$1"; then
+		return 1
+	fi
+	if ! agentkit_lacks "$1" -C; then
+		while IFS= read -r line; do
+			if [[ "$line" =~ $RE_TARGET_C_TWICE ]]; then
+				return 1
+			fi
+			if [[ "$line" =~ $RE_TARGET_C ]]; then
+				dir="${BASH_REMATCH[1]}"
+				break
+			fi
+		done <<<"$1"
+	fi
+	if [[ -z "$dir" ]] && ! agentkit_lacks "$1" cd; then
+		while IFS= read -r line; do
+			if [[ "$line" =~ $RE_TARGET_CD_TWICE ]]; then
+				return 1
+			fi
+			if [[ "$line" =~ $RE_TARGET_CD ]]; then
+				dir="${BASH_REMATCH[2]}"
+				break
+			fi
+		done <<<"$1"
+	fi
+	if [[ "$dir" =~ $RE_ECHO_OPTION ]]; then
+		dir=""
+	fi
+	NAMED_DIR="$dir"
+	return 0
+}
+if ! builtin_target_dir "$STRIPPED"; then
+	NAMED_DIR=$(git_target_dir "$STRIPPED")
+fi
 # ${HOME:-}: bash 3.2 skips the EXIT trap when set -u aborts a top-level
 # assignment, so an unset HOME here would be a silent exit the harness allows.
 TARGET_DIR="${NAMED_DIR/#\~/${HOME:-}}"
@@ -184,7 +235,9 @@ commit_message_args() {
 #    other variable here trips `set -u` in the pipeline's subshell only: the
 #    echo dies, grep reads nothing, the test is false, and this one rule never
 #    fires while every other rule carries on — which is how it shipped twice.
-if grep -qiE "$GIT_COMMIT_RE" < <(printf '%s\n' "$STRIPPED") || grep -qiE "$GIT_ANNOTATE_RE" < <(printf '%s\n' "$STRIPPED") || grep -qiE "$FORGE_WRITE_RE" < <(printf '%s\n' "$STRIPPED"); then
+if { ! agentkit_lacks "$STRIPPED" commit && grep -qiE "$GIT_COMMIT_RE" < <(printf '%s\n' "$STRIPPED"); } ||
+	{ ! agentkit_lacks "$STRIPPED" tag notes && grep -qiE "$GIT_ANNOTATE_RE" < <(printf '%s\n' "$STRIPPED"); } ||
+	{ ! agentkit_lacks "$STRIPPED" 'gh[[:space:]]' 'glab[[:space:]]' && grep -qiE "$FORGE_WRITE_RE" < <(printf '%s\n' "$STRIPPED"); }; then
 	ATTRIBUTED=false
 	grep -qiE "$ATTRIBUTION_RE" < <(printf '%s\n' "${AGENTKIT_RAW_INPUT:-}") && ATTRIBUTED=true
 	while IFS= read -r MESSAGE_FILE; do
@@ -210,7 +263,7 @@ if grep -qiE "$GIT_COMMIT_RE" < <(printf '%s\n' "$STRIPPED") || grep -qiE "$GIT_
 fi
 
 # 1. Block --no-verify (skips pre-commit/commit-msg hooks)
-if grep -qiE '\bgit\b.*--no-verify\b' < <(printf '%s\n' "$STRIPPED"); then
+if ! agentkit_lacks "$STRIPPED" --no-verify && grep -qiE '\bgit\b.*--no-verify\b' < <(printf '%s\n' "$STRIPPED"); then
 	deny "BLOCKED: --no-verify is forbidden. Skipping pre-commit hooks bypasses quality gates (linting, tests, formatting). Fix the issue that's causing the hook to fail instead."
 fi
 
@@ -221,7 +274,7 @@ GIT_PUSH_RE='\bgit([[:space:]]+(-[A-Za-z][^[:space:]]*|--[A-Za-z][A-Za-z0-9-]*(=
 
 # 2. Block force push (--force, -f, --force-with-lease). Every variant rewrites
 #    remote history; sanctioned rewrites are pushed by the user directly.
-if grep -qiE "${GIT_PUSH_RE}"'.*(-f\b|--force\b|--force-with-lease\b)' < <(printf '%s\n' "$STRIPPED"); then
+if ! agentkit_lacks "$STRIPPED" push && grep -qiE "${GIT_PUSH_RE}"'.*(-f\b|--force\b|--force-with-lease\b)' < <(printf '%s\n' "$STRIPPED"); then
 	deny "BLOCKED: Force push is forbidden. Force pushing rewrites history and can destroy work. If a history rewrite is truly required, prepare the branch and ask the user to run the force push themselves."
 fi
 
@@ -258,19 +311,26 @@ push_remote() {
 			}
 	}'
 }
-PUSH_REMOTE=$(push_remote "$STRIPPED")
+PUSH_REMOTE=""
+if ! agentkit_lacks "$STRIPPED" push; then
+	PUSH_REMOTE=$(push_remote "$STRIPPED")
+fi
 
 # 3. Block pushing directly to protected branches (on origin / implicit upstream).
 #    Push-option values are masked and the command is split into one line per
 #    chained command, so a branch named only in `-o merge_request.target=main`
 #    or in a later command is not mistaken for the push target. A lone `&` is
 #    not a separator, which keeps `2>&1` in one piece.
-PUSH_LINES=$(printf '%s\n' "$STRIPPED" |
-	sed -E 's/(^|[[:space:]])(-o|--push-option)(=|[[:space:]]+)[^[:space:];&|()]+/\1\2 _/g' |
-	sed -E 's/(^|[[:space:]])-o[^[:space:];&|()=-][^[:space:];&|()]*/\1-o_/g' |
-	awk '{ gsub(/&&|[;|]/, "\n"); print }' |
-	grep -iE 'push' || true)
-while IFS= read -r push_line; do
+# Masking and splitting add no "push", so without one no line survives.
+PUSH_LINES=""
+if ! agentkit_lacks "$STRIPPED" push; then
+	PUSH_LINES=$(printf '%s\n' "$STRIPPED" |
+		sed -E 's/(^|[[:space:]])(-o|--push-option)(=|[[:space:]]+)[^[:space:];&|()]+/\1\2 _/g' |
+		sed -E 's/(^|[[:space:]])-o[^[:space:];&|()=-][^[:space:];&|()]*/\1-o_/g' |
+		awk '{ gsub(/&&|[;|]/, "\n"); print }' |
+		grep -iE 'push' || true)
+fi
+while [[ -n "$PUSH_LINES" ]] && IFS= read -r push_line; do
 	grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$push_line") || continue
 	line_remote=$(push_remote "$push_line")
 	if [[ -z "$line_remote" || "$line_remote" == "origin" ]]; then
@@ -288,10 +348,11 @@ done <<<"$PUSH_LINES"
 #    agent may be working in it, and checkout swaps the tree under them.
 SHARED_BRANCH_OK="${AGENTKIT_ALLOW_SHARED_BRANCH:-}"
 # Also honoured inline, since a prefix never reaches this hook's environment.
-if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_SHARED_BRANCH=1' < <(printf '%s\n' "$COMMAND"); then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_SHARED_BRANCH=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_SHARED_BRANCH=1' < <(printf '%s\n' "$COMMAND"); then
 	SHARED_BRANCH_OK=1
 fi
 if [[ "$SHARED_BRANCH_OK" != "1" ]] \
+	&& ! agentkit_lacks "$STRIPPED" checkout switch \
 	&& grep -qiE '\bgit([[:space:]]+-[A-Za-z][^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+(checkout[[:space:]]+(-b|-B)|switch[[:space:]]+(-c|-C))\b' < <(printf '%s\n' "$STRIPPED"); then
 	GIT_DIR_PATH=$(tgit rev-parse --git-dir 2>/dev/null || echo "")
 	COMMON_DIR_PATH=$(tgit rev-parse --git-common-dir 2>/dev/null || echo "")
@@ -310,6 +371,7 @@ Intentional (nobody else is in this clone): prefix with AGENTKIT_ALLOW_SHARED_BR
 fi
 #    branch name in command) — same origin scoping as rule 3.
 if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
+	&& ! agentkit_lacks "$STRIPPED" push \
 	&& grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$STRIPPED"); then
 	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
 	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
@@ -330,11 +392,12 @@ fi
 #     never reach the hook process, so honor them from the text (same
 #     treatment as AGENTKIT_ALLOW_BRANCH_STACKING in rule 7).
 STALE_PUSH_OK="${AGENTKIT_ALLOW_STALE_PUSH:-0}"
-if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_STALE_PUSH=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_STALE_PUSH=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_STALE_PUSH=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
 	STALE_PUSH_OK=1
 fi
 if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
 	&& [[ "$STALE_PUSH_OK" != "1" ]] \
+	&& ! agentkit_lacks "$STRIPPED" push \
 	&& grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$STRIPPED"); then
 	INTEGRATION_BRANCH=$(tgit config --get agentkit.integration-branch 2>/dev/null || true)
 	DEFAULT_BRANCH="$INTEGRATION_BRANCH"
@@ -359,7 +422,7 @@ if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
 fi
 
 # 6. Block direct commits to protected branches
-if grep -qiE "$GIT_COMMIT_RE" < <(printf '%s\n' "$STRIPPED"); then
+if ! agentkit_lacks "$STRIPPED" commit && grep -qiE "$GIT_COMMIT_RE" < <(printf '%s\n' "$STRIPPED"); then
 	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
 	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
 		if [[ "$CURRENT_BRANCH" == "$branch" ]]; then
@@ -379,11 +442,11 @@ fi
 # itself (`AGENTKIT_ALLOW_BRANCH_STACKING=1 git checkout -b …`) — inline
 # assignments never reach the hook process, so honor them from the text.
 STACKING_OK="${AGENTKIT_ALLOW_BRANCH_STACKING:-0}"
-if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_BRANCH_STACKING=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_BRANCH_STACKING=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_BRANCH_STACKING=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
 	STACKING_OK=1
 fi
 
-if grep -qiE '\bgit\b.*(checkout\s+-b|switch\s+-c)\b' < <(printf '%s\n' "$STRIPPED"); then
+if ! agentkit_lacks "$STRIPPED" checkout switch && grep -qiE '\bgit\b.*(checkout\s+-b|switch\s+-c)\b' < <(printf '%s\n' "$STRIPPED"); then
 	DEFAULT_BRANCH=$(tgit symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)
 	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
 	if [[ -n "$CURRENT_BRANCH" && "$STACKING_OK" != "1" ]]; then
@@ -409,7 +472,7 @@ if grep -qiE '\bgit\b.*(checkout\s+-b|switch\s+-c)\b' < <(printf '%s\n' "$STRIPP
 fi
 
 # 8. Stale branch protection — warn when creating a branch from a stale base
-if grep -qiE '\bgit\b.*(checkout\s+-b|switch\s+-c)\b' < <(printf '%s\n' "$STRIPPED"); then
+if ! agentkit_lacks "$STRIPPED" checkout switch && grep -qiE '\bgit\b.*(checkout\s+-b|switch\s+-c)\b' < <(printf '%s\n' "$STRIPPED"); then
 	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
 	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
 		if [[ "$CURRENT_BRANCH" == "$branch" ]]; then
@@ -433,7 +496,10 @@ fi
 #     a topology one (see lib/forge-branches.sh); a forge that cannot answer
 #     allows, because blocking on a network hiccup is worse than the sprawl.
 BRANCH_WIP_RAW="${AGENTKIT_BRANCH_WIP_MAX:-1}"
-INLINE_WIP_MAX=$(echo "$COMMAND" | grep -oE '(^|[[:space:];&|])AGENTKIT_BRANCH_WIP_MAX=[^[:space:];&|]+' | head -1 | sed -E 's/.*=//' || true)
+INLINE_WIP_MAX=""
+if ! agentkit_lacks "$COMMAND" AGENTKIT_BRANCH_WIP_MAX=; then
+	INLINE_WIP_MAX=$(echo "$COMMAND" | grep -oE '(^|[[:space:];&|])AGENTKIT_BRANCH_WIP_MAX=[^[:space:];&|]+' | head -1 | sed -E 's/.*=//' || true)
+fi
 [[ -n "$INLINE_WIP_MAX" ]] && BRANCH_WIP_RAW="$INLINE_WIP_MAX"
 
 # A typo must never read as `off`: a guard you can switch off by mistyping it
@@ -465,6 +531,7 @@ wip_branch_unattended() {
 
 WIP_LIB="${BASH_SOURCE[0]%/*}/lib/forge-branches.sh"
 if [[ "$BRANCH_WIP_MAX" =~ ^[1-9][0-9]*$ ]] && [[ -r "$WIP_LIB" ]] \
+	&& ! agentkit_lacks "$STRIPPED" checkout switch \
 	&& grep -qiE '\bgit\b.*(checkout\s+-b|switch\s+-c)\b' < <(printf '%s\n' "$STRIPPED"); then
 	# shellcheck source=lib/forge-branches.sh
 	source "$WIP_LIB"
@@ -531,7 +598,8 @@ fi
 #    without -b/-c) or pulling while already on it. Same prune + gone
 #    detection as rule 7; the command is always allowed through.
 GIT_PULL_RE='\bgit([[:space:]]+(-[A-Za-z][^[:space:]]*|--[A-Za-z][A-Za-z0-9-]*(=[^[:space:]]+)?)([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+pull\b'
-if grep -qiE '\bgit\b.*\b(checkout|switch|pull)\b' < <(printf '%s\n' "$STRIPPED") \
+if ! agentkit_lacks "$STRIPPED" checkout switch pull \
+	&& grep -qiE '\bgit\b.*\b(checkout|switch|pull)\b' < <(printf '%s\n' "$STRIPPED") \
 	&& ! grep -qiE '(checkout[[:space:]]+-b|switch[[:space:]]+-c)\b' < <(printf '%s\n' "$STRIPPED"); then
 	DEFAULT_BRANCH=$(tgit symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || true)
 	if [[ -z "$DEFAULT_BRANCH" ]]; then

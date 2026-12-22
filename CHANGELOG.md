@@ -11,6 +11,13 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- perf(hooks): **a harmless Bash call execs 30 programs across the eleven Bash police instead of
+  88, and 4 through the new `police-batch.sh`** (Linux, counted with strace). The police read the payload with one `jq` instead of
+  one per field, read stdin without `cat` where the pipe or socket allows, and skip a `grep`, `sed`
+  or `awk` when the text provably cannot match it. What every police says is unchanged, which a new
+  golden test checks against the previous tree over a corpus of commands. `police-batch.sh` runs any
+  set of police in one process for a harness that opts in, such as one under gVisor, where each
+  process start costs about 10 ms. The plugin's `hooks.json` still wires each police separately.
 - fix(git-police): **push-to-protected check ignores push-option values and later commands**, so opening a GitLab MR into `main` from a push or a chained `glab mr create` no longer blocks, and `-o` before the remote no longer hides `origin`.
 - feat(pages): **the operator's agents publish into the operator's existing account.** Migration
   0010 binds the operator's AgentID tenant to their pre-AgentID account (the one that owns the

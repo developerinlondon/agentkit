@@ -17,16 +17,16 @@ source "${BASH_SOURCE[0]%/*}/lib/forge-config.sh"
 # shellcheck source=lib/forge-cache.sh
 source "${BASH_SOURCE[0]%/*}/lib/forge-cache.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 
 [[ -z "$COMMAND" ]] && exit 0
 
 # Quoted strings are emptied before the trigger is matched, so a commit message
 # or an issue body that quotes the command is not itself a creation. The marker
 # search below runs against the original text, where the body still lives.
-STRIPPED=$(echo "$COMMAND" |
+if agentkit_lacks "$COMMAND" '"' "'"; then STRIPPED="$COMMAND"; else STRIPPED=$(echo "$COMMAND" |
 	sed -E "s/\"([^\"\\\\]|\\\\.)*\"/\"\"/g" |
-	sed -E "s/'[^']*'/''/g")
+	sed -E "s/'[^']*'/''/g"); fi
 
 # What matched decides what can be demanded of it: an epic filed over the API
 # carries its fields as -f pairs, so flag requires would false-block it, and
@@ -34,6 +34,9 @@ STRIPPED=$(echo "$COMMAND" |
 CREATION_KIND=""
 
 is_creation() {
+	if agentkit_lacks "$STRIPPED" 'gh[[:space:]]' 'glab[[:space:]]'; then
+		return 1
+	fi
 	grep -qiE '\b(gh|glab)[[:space:]]+issue[[:space:]]+create\b' <<<"$STRIPPED" && {
 		CREATION_KIND="issue"
 		return 0

@@ -20,9 +20,9 @@ _agentkit_jq() {
 
 agentkit_slurp_input() {
 	if [[ -n "${CAT_BIN:-}" ]]; then
-		AGENTKIT_RAW_INPUT=$("$CAT_BIN")
+		_agentkit_read_stdin "$CAT_BIN" || AGENTKIT_RAW_INPUT=$("$CAT_BIN")
 	else
-		AGENTKIT_RAW_INPUT=$(cat)
+		_agentkit_read_stdin cat || AGENTKIT_RAW_INPUT=$(cat)
 	fi
 }
 
@@ -31,26 +31,26 @@ agentkit_jq_raw() {
 }
 
 agentkit_tool_name() {
-	agentkit_jq_raw -r '.tool_name // .toolName // empty'
+	_agentkit_cached tool_name || agentkit_jq_raw -r '.tool_name // .toolName // empty'
 }
 
 agentkit_command() {
-	agentkit_jq_raw -r '.tool_input.command // .toolInput.command // empty'
+	_agentkit_cached command || agentkit_jq_raw -r '.tool_input.command // .toolInput.command // empty'
 }
 
 agentkit_workdir() {
-	agentkit_jq_raw -r '
+	_agentkit_cached workdir || agentkit_jq_raw -r '
     .tool_input.workdir // .tool_input.cwd //
     .toolInput.workdir // .toolInput.cwd //
     .cwd // empty'
 }
 
 agentkit_session_id() {
-	agentkit_jq_raw -r '.session_id // .sessionId // "unknown"'
+	_agentkit_cached session_id || agentkit_jq_raw -r '.session_id // .sessionId // "unknown"'
 }
 
 agentkit_file_path() {
-	agentkit_jq_raw -r '
+	_agentkit_cached file_path || agentkit_jq_raw -r '
     .tool_input.file_path // .tool_input.filePath // .tool_input.path //
     .tool_input.target_file // .tool_input.targetFile //
     .toolInput.file_path // .toolInput.filePath // .toolInput.path //
@@ -58,7 +58,7 @@ agentkit_file_path() {
 }
 
 agentkit_edit_text() {
-	agentkit_jq_raw -r '
+	_agentkit_cached edit_text || agentkit_jq_raw -r '
     .tool_input.new_string // .tool_input.content // .tool_input.replace // .tool_input.newString //
     .toolInput.new_string // .toolInput.content // .toolInput.newString // empty'
 }
@@ -139,4 +139,153 @@ agentkit_block_json() {
 	local reason="$1"
 	# shellcheck disable=SC2016 # jq program; dollar-prefixed names are jq variables.
 	_agentkit_jq -n --arg r "$reason" '{decision: "block", reason: $r}'
+}
+
+# One jq pass reads every field the accessors above serve, each with the
+# accessor's own expression, so the payload costs one jq whatever is asked of
+# it. A field that is not a single string free of NUL (jq -r would print it
+# differently, or bash would drop the NUL) is marked X and its accessor asks
+# jq itself. -s makes the pass all or nothing: a payload that is not exactly
+# one JSON document yields no output, and every accessor then asks jq itself,
+# failing the way it always did.
+_AGENTKIT_FIELDS='def one(f): [f] | if length == 0 then "E"
+	elif length == 1 and (.[0] | type) == "string" and (.[0] | explode | map(select(. == 0)) | length) == 0 then "S" + .[0]
+	else "X" end;
+if length != 1 then empty else .[0] | [one(.tool_name // .toolName // empty),
+	one(.tool_input.command // .toolInput.command // empty),
+	one(.tool_input.workdir // .tool_input.cwd // .toolInput.workdir // .toolInput.cwd // .cwd // empty),
+	one(.session_id // .sessionId // "unknown"),
+	one(.tool_input.file_path // .tool_input.filePath // .tool_input.path //
+		.tool_input.target_file // .tool_input.targetFile //
+		.toolInput.file_path // .toolInput.filePath // .toolInput.path //
+		.toolInput.target_file // .toolInput.targetFile // empty),
+	one(.tool_input.new_string // .tool_input.content // .tool_input.replace // .tool_input.newString //
+		.toolInput.new_string // .toolInput.content // .toolInput.newString // empty)
+] | map(. + "\u0000") | add end'
+
+# police-batch.sh reads and parses the payload once for every police it
+# sources; the marker is its pid, which an inherited variable cannot match.
+_agentkit_shared_input() {
+	[[ "${AGENTKIT_INPUT_SHARED:-}" == "$$" ]]
+}
+
+# $(</dev/stdin) is the bytes $(cat) would return, read without a process. A
+# regular file would reopen at offset 0, so only a pipe or a socket qualifies,
+# and a socket only where /dev/stdin opens one (macOS, not Linux): the probing
+# open reads nothing. Without a runnable cat the caller runs it, failing as ever.
+_agentkit_read_stdin() {
+	if _agentkit_shared_input; then
+		return 0
+	fi
+	if { [[ -p /dev/stdin ]] || { [[ -S /dev/stdin ]] && { : </dev/stdin; } 2>/dev/null; }; } &&
+		command -v "$1" >/dev/null 2>&1; then
+		AGENTKIT_RAW_INPUT=$(</dev/stdin)
+		return 0
+	fi
+	return 1
+}
+
+# Parses the payload once per process, when a field is first asked for: a hook
+# that exits before reading one starts no jq at all.
+_agentkit_parse_input() {
+	local tool command workdir session file edit
+	if [[ "${_agentkit_parse_tried:-}" == "$$ ${JQ_BIN:-}" ]]; then
+		return 0
+	fi
+	_agentkit_parse_tried="$$ ${JQ_BIN:-}"
+	AGENTKIT_INPUT_PARSED=""
+	{
+		IFS= read -r -d '' tool && IFS= read -r -d '' command && IFS= read -r -d '' workdir &&
+			IFS= read -r -d '' session && IFS= read -r -d '' file && IFS= read -r -d '' edit
+	} < <(
+		if [[ -n "${JQ_BIN:-}" ]]; then
+			exec "$JQ_BIN" -s -j "$_AGENTKIT_FIELDS" 2>/dev/null <<<"${AGENTKIT_RAW_INPUT:-}"
+		fi
+		exec jq -s -j "$_AGENTKIT_FIELDS" 2>/dev/null <<<"${AGENTKIT_RAW_INPUT:-}"
+	) || return 0
+	_agentkit_in_tool_name="$tool" _agentkit_in_command="$command" _agentkit_in_workdir="$workdir"
+	_agentkit_in_session_id="$session" _agentkit_in_file_path="$file" _agentkit_in_edit_text="$edit"
+	AGENTKIT_INPUT_PARSED="$$ ${JQ_BIN:-}"
+	return 0
+}
+
+# Prints what the jq accessor for field $1 would print, or fails when that
+# field must be asked of jq.
+_agentkit_cached() {
+	local value
+	_agentkit_parse_input
+	[[ "${AGENTKIT_INPUT_PARSED:-}" == "$$ ${JQ_BIN:-}" ]] || return 1
+	value="_agentkit_in_$1"
+	value="${!value}"
+	case "$value" in
+	S*) printf '%s\n' "${value#S}" ;;
+	E) ;;
+	*) return 1 ;;
+	esac
+	return 0
+}
+
+# agentkit_input FIELD sets AGENTKIT_INPUT to what $(agentkit_FIELD) would
+# hold, without the subshell, or fails and sets nothing when that field must be
+# asked of jq. The caller then runs the substitution itself, on its own line,
+# so a warning bash prints about it names the line it always did.
+agentkit_input() {
+	local value
+	if [[ "$1" == tool_family ]]; then
+		if ! agentkit_input tool_name; then
+			AGENTKIT_INPUT=$(agentkit_tool_family)
+		elif [[ -n "$AGENTKIT_INPUT" ]]; then
+			AGENTKIT_INPUT=$(agentkit_tool_family "$AGENTKIT_INPUT")
+		fi
+		return 0
+	fi
+	_agentkit_parse_input
+	[[ "${AGENTKIT_INPUT_PARSED:-}" == "$$ ${JQ_BIN:-}" ]] || return 1
+	value="_agentkit_in_$1"
+	value="${!value-}"
+	case "$value" in
+	S*)
+		value="${value#S}"
+		while [[ "$value" == *$'\n' ]]; do value="${value%$'\n'}"; done
+		AGENTKIT_INPUT="$value"
+		return 0
+		;;
+	E)
+		AGENTKIT_INPUT=""
+		return 0
+		;;
+	esac
+	return 1
+}
+
+# agentkit_lacks TEXT GLOB... succeeds only when TEXT matches none of the
+# GLOBs in any letter case, and grep, sed, awk and echo would all see TEXT as
+# it is: plain ASCII or the C locale (else the Kelvin sign is a k to grep -i,
+# and BSD sed refuses an encoding error), and nothing echo could expand (no
+# leading -e, no xpg_echo). A matcher whose every match holds a GLOB is moot.
+agentkit_lacks() {
+	local text="$1"$'\n' pattern hit=0 nocase=0
+	shift
+	if [[ "$text" == -* ]] || shopt -q xpg_echo; then
+		return 1
+	fi
+	case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in
+	'' | C | POSIX) ;;
+	*)
+		if [[ "$text" == *[![:ascii:]]* ]]; then
+			return 1
+		fi
+		;;
+	esac
+	if shopt -q nocasematch; then nocase=1; fi
+	shopt -s nocasematch
+	for pattern in "$@"; do
+		# shellcheck disable=SC2053 # the pattern is a glob on purpose.
+		if [[ "$text" == *$pattern* ]]; then
+			hit=1
+			break
+		fi
+	done
+	if ((nocase == 0)); then shopt -u nocasematch; fi
+	return "$hit"
 }

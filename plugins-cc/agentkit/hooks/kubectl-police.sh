@@ -10,7 +10,7 @@ set -euo pipefail
 # the gate. BASH_SOURCE is absolute when the harness invokes the script by path.
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 
 [[ -z "$COMMAND" ]] && exit 0
 
@@ -21,7 +21,7 @@ deny() {
 }
 
 # Check for kubectl create/apply on Kargo CRDs
-if grep -qiE '\bkubectl\b.*\b(create|apply)\b' <<<"$COMMAND"; then
+if ! agentkit_lacks "$COMMAND" kubectl && grep -qiE '\bkubectl\b.*\b(create|apply)\b' <<<"$COMMAND"; then
   KARGO_CRDS="promotion|promotions|stage|stages|freight|freights|warehouse|warehouses"
   if grep -qiE "\b(${KARGO_CRDS})\b" <<<"$COMMAND"; then
     # Extract which CRD was matched

@@ -7,7 +7,7 @@ set -euo pipefail
 # shellcheck source=lib/hook-input.sh
 source "${BASH_SOURCE[0]%/*}/lib/hook-input.sh"
 agentkit_slurp_input
-COMMAND=$(agentkit_command)
+if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit_command); fi
 
 [[ -z "$COMMAND" ]] && exit 0
 
@@ -19,7 +19,7 @@ deny() {
 # Writes must go through publish.ts: it lints figures, caps size, and commits
 # canonical history. A raw PUT with the bearer token skips all three. Reads
 # (GET/HEAD) stay allowed.
-if grep -qE '/api/pages' <<<"$COMMAND"; then
+if ! agentkit_lacks "$COMMAND" /api/pages && grep -qE '/api/pages' <<<"$COMMAND"; then
   API_WRITE=0
   if grep -qiE '\b(curl|wget)\b' <<<"$COMMAND" \
     && grep -qiE '((-X|--request|--method)[[:space:]=]*(PUT|POST|DELETE)|--upload-file|[[:space:]]-T[[:space:]]|--data|--json|--form|[[:space:]]-d[[:space:]])' <<<"$COMMAND"; then
@@ -37,7 +37,7 @@ fi
 
 # --allow-bare-svg skips the figure lint; that is a user decision, not an
 # agent convenience. Same override convention as AGENTKIT_ALLOW_PKG.
-if grep -qE -- '--allow-bare-svg' <<<"$COMMAND"; then
+if ! agentkit_lacks "$COMMAND" --allow-bare-svg && grep -qE -- '--allow-bare-svg' <<<"$COMMAND"; then
   BARE_OK="${AGENTKIT_ALLOW_BARE_SVG:-0}"
   if grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_BARE_SVG=1([[:space:];&|]|$)' <<<"$COMMAND"; then
     BARE_OK=1
