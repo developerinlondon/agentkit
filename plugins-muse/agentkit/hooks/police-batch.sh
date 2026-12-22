@@ -52,9 +52,14 @@ for _akb_try in 1 2 3 4 5; do
 done
 set +C
 
+# The scratch files are opened inside the subshell, not on the call: bash 5
+# runs a police's EXIT trap with the caller's descriptors when set -e kills it
+# inside a function whose call carries the redirect, and the trap's verdict
+# escapes. Without arguments the unit writes where its caller points it.
 # shellcheck disable=SC2317,SC2329 # called in the loop below
 _akb_unit() {
 	(
+		if (($#)); then exec >|"$1" 2>|"$2"; fi
 		unset -v _akb_dir _akb_scratch _akb_try _akb_name _akb_count _akb_outs _akb_errs _akb_codes _akb_text
 		unset -f _akb_cleanup _akb_unit
 		set --
@@ -88,7 +93,7 @@ for _akb_police in "$@"; do
 		_akb_count=$((_akb_count + 1))
 		continue
 	fi
-	_akb_unit >|"$_akb_scratch.out" 2>|"$_akb_scratch.err"
+	_akb_unit "$_akb_scratch.out" "$_akb_scratch.err"
 	_akb_codes[_akb_count]=$?
 	_akb_text=""
 	IFS= read -r -d '' _akb_text <"$_akb_scratch.out"
