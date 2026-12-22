@@ -88,11 +88,28 @@ async function sequence(job: Job, hooks: string): Promise<Result[]> {
   return out;
 }
 
-async function batch(job: Job, police = POLICE): Promise<Result> {
+async function batch(job: Job, police = POLICE, env: Record<string, string> = {}): Promise<Result> {
   const s = setting(job);
   const home = freshHome(fixture, s.configured);
-  const r = await runScript(job.bash, [join(NEW_HOOKS, BATCH), ...police], s.input, s.cwd, runEnv(job, home));
+  const r = await runScript(job.bash, [join(NEW_HOOKS, BATCH), ...police], s.input, s.cwd, {
+    ...runEnv(job, home),
+    ...env,
+  });
   return normalise(r, NEW_HOOKS, home);
+}
+
+// A host whose TMPDIR cannot be written must not turn a refusal into an allow.
+async function scratchless(): Promise<string[]> {
+  const jobs = CORPUS.map((c) => async () => {
+    const job: Job = { c, scenario: SCENARIOS[0]!, bash: BASHES[0]! };
+    const usual = await batch(job);
+    const without = await batch(job, POLICE, { TMPDIR: join(fixture.root, 'no-such-dir') });
+    if (usual.code === without.code && usual.stdout === without.stdout && blocks(usual) === blocks(without)) {
+      return null;
+    }
+    return `${label(job)}: with scratch ${show(usual)}; without ${show(without)}`;
+  });
+  return (await pool(jobs, Math.max(2, availableParallelism()))).filter((d): d is string => d !== null);
 }
 
 // With all eleven, git-police's own UNCHECKED advice is always there to
@@ -180,6 +197,7 @@ function batchVersusSeparate(o: Outcome, police = 'all'): string | null {
 
 let outcomes: Outcome[] = [];
 let subsetDiffs: string[] = [];
+let scratchlessDiffs: string[] = [];
 
 async function subsets(): Promise<string[]> {
   const jobs: (() => Promise<string | null>)[] = [];
@@ -219,6 +237,7 @@ beforeAll(async () => {
     Math.max(2, availableParallelism()),
   );
   subsetDiffs = await subsets();
+  scratchlessDiffs = await scratchless();
 }, 900_000);
 
 afterAll(() => {
@@ -244,6 +263,10 @@ describe('Bash police golden corpus', () => {
 
   test('police-batch.sh combines a pair of police by the same rule', () => {
     expect(subsetDiffs.slice(0, 15)).toEqual([]);
+  });
+
+  test('police-batch.sh decides the same when it cannot create a scratch file', () => {
+    expect(scratchlessDiffs.slice(0, 15)).toEqual([]);
   });
 
   test('the corpus makes every police both refuse and allow', () => {

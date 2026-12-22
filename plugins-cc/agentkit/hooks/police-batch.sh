@@ -51,11 +51,17 @@ for _akb_try in 1 2 3 4 5; do
 	fi
 done
 set +C
-if [[ -z "$_akb_scratch" ]]; then
-	_akb_msg="UNCHECKED: police-batch could not create a scratch file under ${TMPDIR:-/tmp}, so none of $* ran on this command."
-	printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$_akb_msg" "$_akb_msg"
-	exit 0
-fi
+
+# shellcheck disable=SC2317,SC2329 # called in the loop below
+_akb_unit() {
+	(
+		unset -v _akb_dir _akb_scratch _akb_try _akb_name _akb_count _akb_outs _akb_errs _akb_codes _akb_text
+		unset -f _akb_cleanup _akb_unit
+		set --
+		# shellcheck disable=SC1090 # the police is named by the caller.
+		source "$_akb_police"
+	)
+}
 
 _akb_count=0
 for _akb_police in "$@"; do
@@ -67,13 +73,22 @@ for _akb_police in "$@"; do
 		_akb_count=$((_akb_count + 1))
 		continue
 	fi
-	(
-		unset -v _akb_dir _akb_scratch _akb_try _akb_name _akb_msg _akb_count _akb_outs _akb_errs _akb_codes _akb_text
-		unset -f _akb_cleanup
-		set --
-		# shellcheck disable=SC1090 # the police is named by the caller.
-		source "$_akb_police"
-	) >|"$_akb_scratch.out" 2>|"$_akb_scratch.err"
+	if [[ -z "$_akb_scratch" ]]; then
+		# Without a scratch file the police still decide: stdout is captured in
+		# memory and stderr goes straight to the caller.
+		_akb_text=$(
+			_akb_unit
+			_akb_rc=$?
+			printf x
+			exit "$_akb_rc"
+		)
+		_akb_codes[_akb_count]=$?
+		_akb_outs[_akb_count]="${_akb_text%x}"
+		_akb_errs[_akb_count]=""
+		_akb_count=$((_akb_count + 1))
+		continue
+	fi
+	_akb_unit >|"$_akb_scratch.out" 2>|"$_akb_scratch.err"
 	_akb_codes[_akb_count]=$?
 	_akb_text=""
 	IFS= read -r -d '' _akb_text <"$_akb_scratch.out"

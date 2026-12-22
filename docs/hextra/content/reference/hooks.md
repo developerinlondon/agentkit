@@ -145,7 +145,10 @@ object: their `systemMessage` values joined with newlines, and their
 stdout to deliver, and otherwise the first non-zero one; as with a separate hook, a unit that exits
 neither 0 nor 2 has its stdout dropped.
 
-Three things differ from wiring the units separately. When one refuses, the advice of the others is
-dropped with it. The units run one after another rather than in parallel, so the harness's timeout
-for the batch must cover them all, and a unit that hangs holds the rest. And every unit runs under the
-bash that runs the batch, where separately each would find its own through its `#!` line.
+Four things differ from wiring the units separately. When one refuses, the advice and any later
+refusal of the others are dropped with it. The units run one after another rather than in parallel,
+so the harness's timeout for the batch must cover them all, and a unit that hangs holds the rest.
+Every unit runs under the bash that runs the batch, where separately each would find its own through
+its `#!` line. And when the batch cannot create a scratch file under `TMPDIR`, it still runs every
+unit and decides the same way, but each unit's stderr reaches the harness as it is written, so a
+second unit's stderr can appear beside the first refusal.
