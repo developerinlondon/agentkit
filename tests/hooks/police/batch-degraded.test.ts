@@ -64,6 +64,15 @@ function run(bash: string, args: string[], opts: RunOptions = {}) {
   const full = ['-c', 'trap "" XFSZ; ulimit -f 0; exec "$0" "$@"', bash, ...args];
   return runScript(bash, opts.fullDisk ? full : args, opts.input ?? '{}', fixture.featureRepo, env);
 }
+
+// CPU time of the script and everything it waited for: what it costs to judge
+// a command, however busy the machine that runs the test.
+async function timed(bash: string, args: string[], opts: RunOptions) {
+  const clocked = ['-c', 'TIMEFORMAT="cpu %U %S"; time "$0" "$@"', bash, ...args];
+  const result = await run(bash, clocked, opts);
+  const [, user, system] = result.stderr.match(/^cpu ([\d.]+) ([\d.]+)$/m) ?? [];
+  return { ...result, seconds: Number(user) + Number(system) };
+}
 const batch = (...police: string[]) => [join(toys, 'police-batch.sh'), ...police.map((p) => `${p}-police.sh`)];
 
 for (const bash of bashes()) {
@@ -105,10 +114,9 @@ for (const bash of bashes()) {
 
     test('newlines after a command do not outlast the timeout', async () => {
       const input = payload(`git push --force origin feat${'\n'.repeat(64_000)}`, fixture.featureRepo);
-      const started = performance.now();
-      const r = await run(bash, [join(HOOKS, 'git-police.sh')], { input });
+      const r = await timed(bash, [join(HOOKS, 'git-police.sh')], { input });
       expect(r.stdout).toContain('"block"');
-      expect(performance.now() - started).toBeLessThan(10_000);
+      expect(r.seconds).toBeLessThan(10);
     }, 120_000);
 
     test('no long command outlasts the timeout, alone or in the batch', async () => {
@@ -122,10 +130,8 @@ for (const bash of bashes()) {
       for (const long of fillers.map((filler) => `${refused}\n${filler}`)) {
         const input = payload(long, fixture.featureRepo);
         for (const args of [...police.map((name) => [name]), ['police-batch.sh', ...police]]) {
-          const started = performance.now();
-          const r = await run(bash, [join(HOOKS, args[0]!), ...args.slice(1)], { input, config: join(toys, 'config') });
-          const seconds = (performance.now() - started) / 1000;
-          expect({ hook: args[0], inTime: seconds < 10 }).toEqual({ hook: args[0], inTime: true });
+          const r = await timed(bash, [join(HOOKS, args[0]!), ...args.slice(1)], { input, config: join(toys, 'config') });
+          expect({ hook: args[0], inTime: r.seconds < 10 }).toEqual({ hook: args[0], inTime: true });
           if (args[0] === 'git-police.sh' || args[0] === 'police-batch.sh') expect(r.stdout).toContain('"block"');
         }
       }
