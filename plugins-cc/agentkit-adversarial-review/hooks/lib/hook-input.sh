@@ -245,9 +245,12 @@ agentkit_input() {
 	value="${!value-}"
 	case "$value" in
 	S*)
+		# $() drops every trailing newline. One is removed here; bash takes
+		# quadratic time over a long run of them, which could outlast the hook's
+		# timeout and so allow the command, so more than one is left to jq.
+		if [[ "$value" == *$'\n\n' ]]; then return 1; fi
 		value="${value#S}"
-		while [[ "$value" == *$'\n' ]]; do value="${value%$'\n'}"; done
-		AGENTKIT_INPUT="$value"
+		AGENTKIT_INPUT="${value%$'\n'}"
 		return 0
 		;;
 	E)

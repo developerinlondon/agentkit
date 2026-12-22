@@ -60,7 +60,7 @@ set +C
 _akb_unit() {
 	(
 		if (($#)); then exec >|"$1" 2>|"$2"; fi
-		unset -v _akb_dir _akb_scratch _akb_try _akb_name _akb_count _akb_outs _akb_errs _akb_codes _akb_text
+		unset -v _akb_dir _akb_scratch _akb_try _akb_name _akb_code _akb_count _akb_outs _akb_errs _akb_codes _akb_text
 		unset -f _akb_cleanup _akb_unit
 		set --
 		# shellcheck disable=SC1090 # the police is named by the caller.
@@ -78,29 +78,49 @@ for _akb_police in "$@"; do
 		_akb_count=$((_akb_count + 1))
 		continue
 	fi
+	_akb_text=""
+	if [[ -n "$_akb_scratch" ]]; then
+		_akb_unit "$_akb_scratch.out" "$_akb_scratch.err"
+		_akb_code=$?
+		# A full disk creates a file and then drops what is written to it. The
+		# mark goes in last, so a file that ends in it is whole.
+		{ printf x >>"$_akb_scratch.out" && printf x >>"$_akb_scratch.err"; } 2>/dev/null
+		_akb_errs[_akb_count]=""
+		IFS= read -r -d '' _akb_text <"$_akb_scratch.err"
+		if [[ "$_akb_text" == *x ]]; then
+			_akb_errs[_akb_count]="${_akb_text%x}"
+			_akb_text=""
+			IFS= read -r -d '' _akb_text <"$_akb_scratch.out"
+		else
+			_akb_text=""
+		fi
+		if [[ "$_akb_text" != *x ]]; then
+			# bash 3.2 keeps a mark it could not write and would put it in front
+			# of the next thing printed.
+			printf x >/dev/null
+			_akb_cleanup
+			_akb_scratch=""
+		fi
+	fi
 	if [[ -z "$_akb_scratch" ]]; then
 		# Without a scratch file the police still decide: stdout is captured in
 		# memory and stderr goes straight to the caller.
+		_akb_errs[_akb_count]=""
 		_akb_text=$(
 			_akb_unit
 			_akb_rc=$?
 			printf x
 			exit "$_akb_rc"
 		)
-		_akb_codes[_akb_count]=$?
-		_akb_outs[_akb_count]="${_akb_text%x}"
-		_akb_errs[_akb_count]=""
-		_akb_count=$((_akb_count + 1))
-		continue
+		_akb_code=$?
 	fi
-	_akb_unit "$_akb_scratch.out" "$_akb_scratch.err"
-	_akb_codes[_akb_count]=$?
-	_akb_text=""
-	IFS= read -r -d '' _akb_text <"$_akb_scratch.out"
-	_akb_outs[_akb_count]="$_akb_text"
-	_akb_text=""
-	IFS= read -r -d '' _akb_text <"$_akb_scratch.err"
-	_akb_errs[_akb_count]="$_akb_text"
+	# bash 3.2 gives a sourced file that does not parse 1, and a script 2. Only
+	# 2 blocks.
+	if ((_akb_code != 0 && _akb_code != 2)) && ! "$BASH" -n "$_akb_police" 2>/dev/null; then
+		_akb_code=2
+	fi
+	_akb_outs[_akb_count]="${_akb_text%x}"
+	_akb_codes[_akb_count]=$_akb_code
 	_akb_count=$((_akb_count + 1))
 done
 
@@ -120,7 +140,7 @@ for ((_akb_i = 0; _akb_i < _akb_count; _akb_i++)); do
 		_akb_found[${#_akb_found[@]}]=$_akb_i
 	fi
 	if ((_akb_code == 0)) && [[ -n "$_akb_out" ]]; then
-		_akb_json[${#_akb_json[@]}]=$_akb_out
+		_akb_json[${#_akb_json[@]}]=${_akb_out//$'\036'/}
 	fi
 done
 
@@ -149,9 +169,10 @@ if ((${#_akb_json[@]} == 1)); then
 	exit 0
 fi
 # Text that is not JSON is what Claude Code shows the user: systemMessage.
+# The separator is not NUL because jq 1.6 stops reading raw input there.
 # shellcheck disable=SC2016 # jq program; dollar-prefixed names are jq variables.
-printf '%s\0' "${_akb_json[@]}" | _agentkit_jq -Rs '
-	split("\u0000")[:-1]
+printf '%s\036' "${_akb_json[@]}" | _agentkit_jq -Rs '
+	split("\u001e")[:-1]
 	| map(. as $raw | try fromjson catch {systemMessage: $raw})
 	| map(if type == "object" then . else {} end)
 	| def joined(f): [.[] | f | select(type == "string")] | if length == 0 then null else join("\n") end;

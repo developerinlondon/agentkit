@@ -104,7 +104,9 @@ git_target_dir() {
 }
 # git_target_dir's answer without its seds, where that is provable: text that
 # agentkit_lacks can vouch for, holding at most one candidate per line, so the
-# leading .* of each sed pattern has no choice of match to make.
+# leading .* of each sed pattern has no choice of match to make. The text comes
+# through a pipe: a here-string needs a temp file, and a loop that could not
+# open one would read as "no directory named".
 RE_TARGET_C='git[[:space:]]+-C[[:space:]]+([^[:space:]]+)'
 RE_TARGET_C_TWICE='git[[:space:]]+-C[[:space:]].*git[[:space:]]+-C[[:space:]]'
 RE_TARGET_CD='(^|[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+)'
@@ -124,7 +126,7 @@ builtin_target_dir() {
 				dir="${BASH_REMATCH[1]}"
 				break
 			fi
-		done <<<"$1"
+		done < <(printf '%s\n' "$1" 2>/dev/null)
 	fi
 	if [[ -z "$dir" ]] && ! agentkit_lacks "$1" cd; then
 		while IFS= read -r line; do
@@ -135,7 +137,7 @@ builtin_target_dir() {
 				dir="${BASH_REMATCH[2]}"
 				break
 			fi
-		done <<<"$1"
+		done < <(printf '%s\n' "$1" 2>/dev/null)
 	fi
 	if [[ "$dir" =~ $RE_ECHO_OPTION ]]; then
 		dir=""
