@@ -14,7 +14,7 @@ readonly CGROUP_CONTROLLERS=/sys/fs/cgroup/cgroup.controllers
 readonly GUARD_CONF=/etc/agentkit/resource-guard.conf
 readonly VERIFY_CONTROL_OWNERSHIP=1
 readonly MAX_ENV_UNWRAP=4
-readonly MAX_SLOTS=4
+readonly MAX_SLOTS=6
 readonly AWK_BIN=/usr/bin/awk
 readonly BASH_BIN=/bin/bash
 readonly ENV_BIN=/usr/bin/env
@@ -33,7 +33,7 @@ Usage: bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...
 
 Run one resource-intensive command in a bounded systemd user service. The command
 is passed as argv without shell evaluation. At most SLOTS bounded-runs may run at
-once: 1 unless the host's resource-guard config sets SLOTS (up to 4).
+once: 1 unless the host's resource-guard config sets SLOTS (up to 6).
 USAGE
 }
 
