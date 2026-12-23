@@ -22,6 +22,11 @@ sets it. Slots are locks, not a queue, so a command that finds them all taken fa
 rather than piling load on the others. Every concurrent command shares the one `agent-work.slice`
 ceiling.
 
+A cargo build whose target folder is on tmpfs is refused: what it writes there stays in memory,
+charged to the slice after the job ends. The folder is read from the flags, the environment and
+`.cargo` config files. Config `include` entries and `-C` are not followed, and a build whose folder
+cannot be told runs.
+
 ```sh
 bounded-run --profile compile -- cargo build --release
 bounded-run -- bun test
