@@ -32,8 +32,10 @@ function writeExecutable(path: string, content: string): void {
 }
 
 function runnerEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
+  // What the caller has set for cargo would answer for the fixtures.
+  const { CARGO_HOME, CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR, ...inherited } = process.env;
   return {
-    ...process.env,
+    ...inherited,
     HOME: homeDir,
     PATH: `${binDir}:${process.env.PATH}`,
     XDG_CONFIG_HOME: join(homeDir, '.config'),
@@ -751,7 +753,7 @@ describeLinux('bounded-run Linux resource boundary', () => {
     ] as const) {
       rmSync(systemdLog, { force: true });
       const result = runRunner(['--profile', 'canary', '--', ...args], env);
-      expect(result.status, `${args.join(" ")}: ${result.stderr}`).toBe(69);
+      expect(result.status, `${args.join(" ")}: ${result.stderr}`).toBe(64);
       expect(result.stderr).toContain('is on tmpfs');
       expect(result.stderr).toContain('agent-work.slice holds 10.8 GiB of shared memory');
       expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
@@ -783,7 +785,7 @@ describeLinux('bounded-run Linux resource boundary', () => {
     const run = (args: string[] = ['build'], env: Record<string, string> = {}) =>
       runRunner(['--profile', 'canary', '--', cargo, ...args], env, procRoot, project);
 
-    expect(run().status).toBe(69);
+    expect(run().status).toBe(64);
     writeFileSync(homeConfig, `[build]\ntarget-dir = "${join(root, 'disk')}" # lab\n`);
     expect(run().status, 'the home config names a disk').toBe(0);
     writeFileSync(projectConfig, 'build.target-dir = "out"\n');
@@ -792,7 +794,7 @@ describeLinux('bounded-run Linux resource boundary', () => {
     expect(run(['build', '--config', `build.target-dir="${join(root, 'disk')}"`]).status).toBe(0);
     writeFileSync(projectConfig, `[build]\ntarget-dir = '${join(root, 'disk')}'\n`);
     expect(run().status).toBe(0);
-    expect(run(['build', `--config=build.target-dir="${join(root, 'ramdisk')}"`]).status).toBe(69);
+    expect(run(['build', `--config=build.target-dir="${join(root, 'ramdisk')}"`]).status).toBe(64);
     writeFileSync(projectConfig, 'build = { target-dir = "x" }\n');
     expect(run().status, 'a form not read lets the build run').toBe(0);
   });
@@ -807,7 +809,7 @@ describeLinux('bounded-run Linux resource boundary', () => {
 `,
     );
     const result = runRunner(['--profile', 'canary', '--', cargo, 'install', 'ripgrep']);
-    expect(result.status, result.stderr).toBe(69);
+    expect(result.status, result.stderr).toBe(64);
     expect(result.stderr).toContain('/tmp is on tmpfs');
   });
 
@@ -816,6 +818,63 @@ describeLinux('bounded-run Linux resource boundary', () => {
     expect(result.status).toBe(69);
     expect(result.stderr).toContain('memory pressure is elevated');
     expect(result.stderr).toContain('holds 10.8 GiB of shared memory');
+  });
+
+  test('judges a target link by where it leads', () => {
+    const cargo = join(binDir, 'cargo');
+    writeExecutable(cargo, '#!/usr/bin/env bash\n');
+    const project = join(root, 'ramdisk', 'project');
+    const member = join(project, 'member');
+    mkdirSync(member, { recursive: true });
+    writeFileSync(join(project, 'Cargo.toml'), '');
+    symlinkSync(join(root, 'disk-target'), join(project, 'target'));
+    for (const cwd of [project, member]) {
+      const result = runRunner(['--profile', 'canary', '--', cargo, 'build'], {}, procRoot, cwd);
+      expect(result.status, result.stderr).toBe(0);
+    }
+    const onDisk = join(root, 'on-disk');
+    mkdirSync(join(root, 'ramdisk', 'out'), { recursive: true });
+    mkdirSync(onDisk);
+    writeFileSync(join(onDisk, 'Cargo.toml'), '');
+    symlinkSync(join(root, 'ramdisk', 'out'), join(onDisk, 'target'));
+    const result = runRunner(['--profile', 'canary', '--', cargo, 'build'], {}, procRoot, onDisk);
+    expect(result.status, result.stderr).toBe(64);
+  });
+
+  test('takes what cargo would see and build for paths, env and config forms', () => {
+    const cargo = join(binDir, 'cargo');
+    writeExecutable(cargo, '#!/usr/bin/env bash\n');
+    const project = join(root, 'ramdisk', 'project');
+    const disk = join(root, 'disk');
+    mkdirSync(join(project, '.cargo'), { recursive: true });
+    mkdirSync(join(disk, 'crate'), { recursive: true });
+    const run = (args: string[], env: Record<string, string> = {}, cwd = project) =>
+      runRunner(['--profile', 'canary', '--', ...args], env, procRoot, cwd);
+    const allowed = (args: string[], env: Record<string, string> = {}, cwd = project) => {
+      const result = run(args, env, cwd);
+      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0);
+    };
+
+    allowed([cargo, 'install', '--path', join(disk, 'crate')]);
+    allowed([cargo, 'install', '--list']);
+    allowed([cargo, 'build', '--help']);
+    allowed(['/usr/bin/env', `TMPDIR=${disk}`, cargo, 'install', 'ripgrep']);
+    allowed(['/usr/bin/env', '-i', cargo, 'build'], { CARGO_TARGET_DIR: project }, disk);
+    const config = join(project, '.cargo', 'config.toml');
+    for (const text of [
+      `[ build ]\ntarget-dir = "${disk}"\n`,
+      `[build]\n"target-dir" = "${disk}"\n`,
+      'include = ["more.toml"]\n',
+      '["build"]\ntarget-dir = "x"\n',
+      '[build]\ntarget-dir = [1]\n',
+    ]) {
+      writeFileSync(config, text);
+      allowed([cargo, 'build']);
+    }
+    writeFileSync(config, '# target-dir is not set here\n');
+    expect(run([cargo, 'build']).status).toBe(64);
+    chmodSync(config, 0o000);
+    if (process.getuid?.() !== 0) allowed([cargo, 'build']);
   });
 
   test('accepts the highest slot count', () => {
