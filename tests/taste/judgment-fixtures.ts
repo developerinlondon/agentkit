@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Budget } from '../../skills/taste/scripts/rules/budget.ts';
+import { type Budget, judgmentBudget } from '../../skills/taste/scripts/rules/budget.ts';
 import { JUDGMENT } from '../../skills/taste/scripts/rules/judgment.ts';
 import type { KindRequest, MatchOutcome } from '../../skills/taste/scripts/rules/kinds.ts';
 
@@ -140,7 +140,9 @@ export function evaluate(fields: Record<string, string>, options: Options = {}) 
     },
     match: refuseToMatch as KindRequest['match'],
     body: options.body ?? POLICY,
-    budget: options.budget,
+    // These tests judge the rule, not the clock: a loaded runner outlived the product's
+    // allowance and turned a verdict into UNCHECKED.
+    budget: options.budget ?? judgmentBudget(600_000),
   };
   return JUDGMENT.evaluate({ question: QUESTION, ...fields }, request);
 }
