@@ -53,6 +53,27 @@ tool_kit() {
 	return 0
 }
 
+# Copies beside the destination and renames: a shell that is running the old file
+# keeps reading it, where writing in place would feed it the new bytes.
+replace_file() {
+	local src="$1" dest="$2" link steps=0
+	while [[ -L "$dest" ]]; do
+		if ((++steps > 40)); then
+			echo "replace_file: too many levels of symbolic links: $2" >&2
+			return 1
+		fi
+		link="$(readlink "$dest")"
+		[[ "$link" == /* ]] || link="$(dirname "$dest")/$link"
+		dest="$link"
+	done
+	local tmp="$dest.agentkit-new.$$"
+	rm -f "$tmp"
+	if ! { cp -p "$src" "$tmp" && mv -f "$tmp" "$dest"; }; then
+		rm -f "$tmp"
+		return 1
+	fi
+}
+
 install_tools() {
 	local tools_dir="$1"
 	mkdir -p "$tools_dir"
@@ -91,7 +112,7 @@ install_tools() {
 			echo "[tools] Installing: $name"
 		fi
 
-		cp "$tool_file" "$tools_dir/$name"
+		replace_file "$tool_file" "$tools_dir/$name"
 		chmod +x "$tools_dir/$name"
 	done
 
