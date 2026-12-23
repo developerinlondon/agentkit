@@ -1195,7 +1195,7 @@ install_claude_hooks() {
 
 		# Drop a stale symlink before writing the real script into canon.
 		[[ -L "$install_dir/$name" ]] && rm -f "$install_dir/$name"
-		cp "$hook_file" "$install_dir/$name"
+		replace_file "$hook_file" "$install_dir/$name"
 		chmod +x "$install_dir/$name"
 	done
 
@@ -1217,12 +1217,13 @@ install_claude_hooks() {
 			cp -a "$hooks_dir/lib/." "$install_dir/lib/"
 			rm -rf "${hooks_dir:?}/lib"
 		fi
-		# rm by name first: a read-only or self-symlinked leftover aborts cp under set -e.
-		local lib_file
+		# A self-symlinked leftover would be followed; drop it first.
+		local lib_file lib_dest
 		for lib_file in "$REPO_DIR"/hooks/claude/lib/*; do
-			rm -f "$install_dir/lib/$(basename "$lib_file")"
+			lib_dest="$install_dir/lib/$(basename "$lib_file")"
+			[[ -L "$lib_dest" ]] && rm -f "$lib_dest"
+			replace_file "$lib_file" "$lib_dest"
 		done
-		cp -a "$REPO_DIR"/hooks/claude/lib/. "$install_dir/lib/"
 		echo "[claude] Installed hook lib/ helpers"
 	fi
 
@@ -1406,21 +1407,21 @@ install_codex_review_hooks() {
 			echo "[codex] ERROR: missing review hook: $source" >&2
 			return 1
 		fi
-		cp "$source" "$hooks_dir/$hook_name"
+		replace_file "$source" "$hooks_dir/$hook_name"
 		chmod +x "$hooks_dir/$hook_name"
 	done
 	if [[ ! -f "$REPO_DIR/hooks/claude/lib/hook-input.sh" ]]; then
 		echo "[codex] ERROR: missing review hook input helper." >&2
 		return 1
 	fi
-	cp "$REPO_DIR/hooks/claude/lib/hook-input.sh" "$hooks_dir/lib/hook-input.sh"
+	replace_file "$REPO_DIR/hooks/claude/lib/hook-input.sh" "$hooks_dir/lib/hook-input.sh"
 	for tool_name in review-gate review-profile; do
 		source="$REPO_DIR/tools/$tool_name"
 		if [[ ! -f "$source" ]]; then
 			echo "[codex] ERROR: missing review tool: $tool_name" >&2
 			return 1
 		fi
-		cp "$source" "$tools_dir/$tool_name"
+		replace_file "$source" "$tools_dir/$tool_name"
 		chmod +x "$tools_dir/$tool_name"
 	done
 
