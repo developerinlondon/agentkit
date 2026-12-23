@@ -19,6 +19,8 @@ readonly AWK_BIN=/usr/bin/awk
 readonly BASH_BIN=/bin/bash
 readonly ENV_BIN=/usr/bin/env
 readonly FLOCK_BIN=/usr/bin/flock
+readonly FS_STAT_BIN=/usr/bin/stat
+readonly CGROUP_ROOT=/sys/fs/cgroup
 readonly GETCONF_BIN=/usr/bin/getconf
 readonly ID_BIN=/usr/bin/id
 readonly REALPATH_BIN=/usr/bin/realpath
@@ -251,6 +253,70 @@ verify_aggregate_slice() {
 		|| die "$SLICE TasksMax must be $EXPECTED_TASKS_MAX (found ${tasks_max:-unset})"
 }
 
+# Files on tmpfs are memory, and stay charged to the slice after the job that
+# wrote them has ended. Prints nothing when the figure cannot be read.
+slice_shmem_note() {
+	local group bytes
+	group="$(property_value "$("$SYSTEMCTL_BIN" --user show "$SLICE" --property=ControlGroup 2>/dev/null)" ControlGroup)" || return 0
+	[[ -n "$group" && -r "$CGROUP_ROOT$group/memory.stat" ]] || return 0
+	# shellcheck disable=SC2016  # awk field variable, not shell expansion.
+	bytes="$("$AWK_BIN" '$1 == "shmem" {print $2; exit}' "$CGROUP_ROOT$group/memory.stat")"
+	[[ "$bytes" =~ ^[0-9]+$ ]] || return 0
+	"$AWK_BIN" -v bytes="$bytes" -v slice="$SLICE" \
+		'BEGIN { printf "; %s holds %.1f GiB of shared memory (files on tmpfs)", slice, bytes / 1073741824 }'
+}
+
+# Where the cargo command will write, when it is one that builds.
+cargo_target_dir() {
+	local argument target="" manifest="" subcommand="" previous="" assignment
+	[[ "${COMMAND[CHILD_INDEX]##*/}" == cargo ]] || return 0
+	for argument in "${COMMAND[@]:CHILD_INDEX+1}"; do
+		[[ "$argument" != -- ]] || break
+		case "$previous" in
+		--target-dir) target="$argument" ;;
+		--manifest-path) manifest="$argument" ;;
+		esac
+		case "$argument" in
+		--target-dir=*) target="${argument#*=}" ;;
+		--manifest-path=*) manifest="${argument#*=}" ;;
+		-* | +*) ;;
+		*) [[ -n "$subcommand" || "$previous" == --* ]] || subcommand="$argument" ;;
+		esac
+		previous="$argument"
+	done
+	case "$subcommand" in
+	b | bench | build | c | check | clippy | d | doc | fix | install | miri | nextest | r | run | rustc | rustdoc | t | test | zigbuild) ;;
+	*) return 0 ;;
+	esac
+	if [[ -z "$target" ]]; then
+		target="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-}}"
+		for assignment in "${COMMAND[@]:0:CHILD_INDEX}"; do
+			case "$assignment" in
+			CARGO_TARGET_DIR=* | CARGO_BUILD_TARGET_DIR=*) target="${assignment#*=}" ;;
+			esac
+		done
+	fi
+	# Unset, it is `target` in the workspace, on the same filesystem as the manifest.
+	if [[ -z "$target" ]]; then
+		target="$PWD"
+		[[ -z "$manifest" ]] || target="$(dirname -- "$manifest")"
+	fi
+	[[ "$target" == /* ]] || target="$PWD/$target"
+	printf '%s\n' "$target"
+}
+
+refuse_cargo_target_on_tmpfs() {
+	local target existing
+	target="$(cargo_target_dir)"
+	[[ -n "$target" ]] || return 0
+	existing="$target"
+	while [[ ! -e "$existing" && "$existing" == */?* ]]; do
+		existing="${existing%/*}"
+	done
+	[[ "$("$FS_STAT_BIN" -f -c %T -- "$existing" 2>/dev/null)" != tmpfs ]] \
+		|| die "cargo target folder $target is on tmpfs: what a build writes there stays in memory and charged to $SLICE after the job ends. Set CARGO_TARGET_DIR to a folder on disk$(slice_shmem_note)"
+}
+
 verify_host_headroom() {
 	local available_kib total_kib required_kib load_one cpu_count max_load pressure_some pressure_full
 	[[ -r "$PROC_ROOT/meminfo" && -r "$PROC_ROOT/loadavg" \
@@ -264,7 +330,7 @@ verify_host_headroom() {
 		|| die 'host total or available memory could not be read'
 	required_kib=$((MEMORY_MAX_KIB + total_kib / 4))
 	if ((available_kib < required_kib)); then
-		die "insufficient memory for $PROFILE profile plus 25% host reserve"
+		die "insufficient memory for $PROFILE profile plus 25% host reserve$(slice_shmem_note)"
 	fi
 
 	read -r load_one _ <"$PROC_ROOT/loadavg"
@@ -281,7 +347,7 @@ verify_host_headroom() {
 	[[ -n "$pressure_some" && -n "$pressure_full" ]] || die 'host memory pressure could not be read'
 	"$AWK_BIN" -v some="$pressure_some" -v full="$pressure_full" \
 		'BEGIN { exit !(some <= 10 && full <= 2) }' \
-		|| die "memory pressure is elevated (some=$pressure_some, full=$pressure_full)"
+		|| die "memory pressure is elevated (some=$pressure_some, full=$pressure_full)$(slice_shmem_note)"
 }
 
 build_clean_environment() {
@@ -499,6 +565,7 @@ inspect_command_arguments
 prepare_user_bus
 load_guard_expectations
 verify_aggregate_slice
+refuse_cargo_target_on_tmpfs
 verify_host_headroom
 build_clean_environment
 run_bounded

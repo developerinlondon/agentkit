@@ -68,6 +68,8 @@ function writeProcFixture(options: { availableKiB?: number; some?: number; full?
 function writeTestRunner(fixture = procRoot): void {
   const source = readFileSync(productionRunner, 'utf-8')
     .replace('readonly PROC_ROOT=/proc', `readonly PROC_ROOT=${fixture}`)
+    .replace('readonly CGROUP_ROOT=/sys/fs/cgroup', `readonly CGROUP_ROOT=${join(root, 'cgroup')}`)
+    .replace('readonly FS_STAT_BIN=/usr/bin/stat', `readonly FS_STAT_BIN=${join(binDir, 'fsstat')}`)
     .replace('readonly USER_RUNTIME_ROOT=/run/user', `readonly USER_RUNTIME_ROOT=${runtimeRoot}`)
     .replace('readonly VERIFY_CONTROL_OWNERSHIP=1', 'readonly VERIFY_CONTROL_OWNERSHIP=0')
     .replace(
@@ -121,12 +123,23 @@ MemoryMax=\${SHIM_SLICE_MEMORY_MAX}
 MemorySwapMax=\${SHIM_SLICE_MEMORY_SWAP_MAX:-0}
 CPUQuotaPerSecUSec=\${SHIM_SLICE_CPU_QUOTA}
 TasksMax=\${SHIM_SLICE_TASKS_MAX}
+ControlGroup=/agent-work.slice
 EOF
   exit "\${SHIM_SLICE_STATUS:-0}"
 fi
 exit 1
 `,
   );
+
+  // A folder is on tmpfs when its name says so: the test root itself may be.
+  writeExecutable(
+    join(binDir, 'fsstat'),
+    `#!/usr/bin/env bash
+[[ "\${!#}" == *ramdisk* ]] && echo tmpfs || echo ext2/ext3
+`,
+  );
+  mkdirSync(join(root, 'cgroup', 'agent-work.slice'), { recursive: true });
+  writeFileSync(join(root, 'cgroup', 'agent-work.slice', 'memory.stat'), 'anon 1\nshmem 11596411699\n');
 
   writeExecutable(
     join(binDir, 'systemd-run'),
@@ -721,6 +734,48 @@ describeLinux('bounded-run Linux resource boundary', () => {
       expect(result.stderr).toContain('SLOTS');
       expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
     }
+  });
+
+  test('refuses a cargo build whose target folder is on tmpfs', () => {
+    const cargo = join(binDir, 'cargo');
+    writeExecutable(cargo, '#!/usr/bin/env bash\n');
+    const ramdisk = join(root, 'ramdisk');
+    mkdirSync(ramdisk);
+    for (const [args, env] of [
+      [[cargo, 'build'], { CARGO_TARGET_DIR: join(ramdisk, 'target') }],
+      [[cargo, '+nightly', 'test'], { CARGO_BUILD_TARGET_DIR: ramdisk }],
+      [[cargo, '--color', 'never', 'clippy', '--target-dir', ramdisk], {}],
+      [[cargo, 'check', `--manifest-path=${join(ramdisk, 'Cargo.toml')}`], {}],
+      [['/usr/bin/env', `CARGO_TARGET_DIR=${ramdisk}`, cargo, 'build'], {}],
+    ] as const) {
+      rmSync(systemdLog, { force: true });
+      const result = runRunner(['--profile', 'canary', '--', ...args], env);
+      expect(result.status, `${args.join(" ")}: ${result.stderr}`).toBe(69);
+      expect(result.stderr).toContain('is on tmpfs');
+      expect(result.stderr).toContain('agent-work.slice holds 10.8 GiB of shared memory');
+      expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
+    }
+  });
+
+  test('runs cargo on disk, and commands that write no build on tmpfs', () => {
+    const cargo = join(binDir, 'cargo');
+    writeExecutable(cargo, '#!/usr/bin/env bash\n');
+    const ramdisk = join(root, 'ramdisk');
+    for (const [args, env] of [
+      [[cargo, 'build'], { CARGO_TARGET_DIR: join(root, 'disk') }],
+      [[cargo, 'fmt', '--all'], { CARGO_TARGET_DIR: ramdisk }],
+      [[cargo, 'test', '--', '--target-dir', ramdisk], {}],
+    ] as const) {
+      const result = runRunner(['--profile', 'canary', '--', ...args], env);
+      expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0);
+    }
+  });
+
+  test('names the shared memory the slice holds when memory is short', () => {
+    const result = runRunner(['--profile', 'canary', '--', '/bin/true'], {}, writeProcFixture({ full: 9 }));
+    expect(result.status).toBe(69);
+    expect(result.stderr).toContain('memory pressure is elevated');
+    expect(result.stderr).toContain('holds 10.8 GiB of shared memory');
   });
 
   test('accepts the highest slot count', () => {
