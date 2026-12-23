@@ -71,12 +71,15 @@ jobs:
             # toolchain install. This takes it out of rotation without a code
             # change, and without deregistering it.
             echo 'self-hosted macOS disabled by repository variable'
-          elif online=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
-              --jq '[.runners[] | select(.status=="online" and .busy==false)
-                     | select((["self-hosted","macOS","ARM64"] - [.labels[].name]) | length == 0)] | length') \
-            && [ "${online:-0}" -gt 0 ]; then
+          elif counts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+              --jq '[.runners[] | select(.status=="online" and .busy==false) | [.labels[].name]
+                     | select((["self-hosted","macOS","ARM64"] - .) | length == 0)]
+                    | "\(length) \(map(select(index("deepmini"))) | length)"') \
+            && read -r online preferred <<<"$counts" && [ "${online:-0}" -gt 0 ]; then
             mac='["self-hosted","macOS","ARM64"]'
-            echo "self-hosted macOS available ($online idle)"
+            # deepmini is the preferred Mac; the others take a job only when it has no idle runner.
+            [ "${preferred:-0}" -gt 0 ] && mac='["self-hosted","macOS","ARM64","deepmini"]'
+            echo "self-hosted macOS available ($online idle, ${preferred:-0} preferred): $mac"
           else
             echo 'no idle self-hosted macOS runner: falling back to hosted'
           fi
