@@ -1,13 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import {
   chmodSync,
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -437,6 +442,42 @@ describe('config-driven Codex enforcement policies', () => {
       expectMissing(join(policies, 'pkg-police.rules'));
     } finally {
       rmSync(fixture.root, { force: true, recursive: true });
+    }
+  });
+});
+
+describe('replacing an installed executable', () => {
+  test('a script that is being read keeps its old content', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agentkit-replace-'));
+    try {
+      const source = join(root, 'new');
+      const dest = join(root, 'tool');
+      const linked = join(root, 'link-to-tool');
+      writeFixtureFile(source, 'new content\n', true);
+      writeFixtureFile(dest, 'old content\n', true);
+      symlinkSync('tool', linked);
+      const reader = openSync(dest, 'r');
+      const result = spawnSync(
+        'bash',
+        ['-euc', `source "$1"; replace_file "$2" "$3"`, 'bash', join(repoRoot, 'lib', 'install-platform.sh'), source, linked],
+        { encoding: 'utf-8' },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(readFileSync(reader, 'utf-8')).toBe('old content\n');
+      closeSync(reader);
+      expect(readFileSync(dest, 'utf-8')).toBe('new content\n');
+      expect(lstatSync(linked).isSymbolicLink()).toBe(true);
+      expect(statSync(dest).mode & 0o111).not.toBe(0);
+      expect(readdirSync(root).sort()).toEqual(['link-to-tool', 'new', 'tool']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('the installer copies no tool or hook over the old file', () => {
+    const inPlace = /^\s*cp\s.*\$(tools_dir|hooks_dir|install_dir)\/\$/m;
+    for (const script of ['install.sh', 'lib/install-platform.sh']) {
+      expect(readFileSync(join(repoRoot, script), 'utf-8')).not.toMatch(inPlace);
     }
   });
 });
