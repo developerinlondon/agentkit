@@ -117,8 +117,19 @@ const slug = explicitSlug
   ?? createHmac("sha256", await slugKey()).update(name!).digest("hex").slice(0, 20);
 const pageLabel = name ?? slug;
 
-const git = (...args: string[]) =>
-  Bun.spawnSync(["git", "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
+// A git or a server that never answers must end the publish with its name, not stall it.
+const STEP_TIMEOUT_MS = Number(process.env.AGENTKIT_PAGES_STEP_TIMEOUT_MS) || 60_000;
+const httpLimit = () => AbortSignal.timeout(STEP_TIMEOUT_MS);
+function git(...args: string[]) {
+  const run = Bun.spawnSync(["git", "-C", repo, ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: STEP_TIMEOUT_MS,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  if (run.signalCode) fail(`git ${args[0]} in ${repo} did not end within ${STEP_TIMEOUT_MS} ms`);
+  return run;
+}
 const repoAvailable = () => existsSync(join(repo, ".git"));
 
 function commitScoped(message: string, paths: string[]) {
@@ -167,6 +178,7 @@ async function flipShare(enabled: boolean): Promise<string | null> {
       fetch(`${endpoint}/api/pages/${slug}/share`, {
         method: "POST",
         redirect: "manual",
+      signal: httpLimit(),
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: JSON.stringify({ enabled }),
       }));
@@ -205,6 +217,7 @@ if (isDelete) {
       fetch(`${endpoint}/api/pages/${slug}`, {
         method: "DELETE",
         redirect: "manual",
+      signal: httpLimit(),
         headers: { authorization: `Bearer ${token}` },
       }));
   } catch (error) {
@@ -306,6 +319,7 @@ try {
     fetch(`${endpoint}/api/pages/${slug}`, {
       method: "PUT",
       redirect: "manual",
+      signal: httpLimit(),
       headers: {
         authorization: `Bearer ${token}`,
         'x-page-title': encodeURIComponent(title),

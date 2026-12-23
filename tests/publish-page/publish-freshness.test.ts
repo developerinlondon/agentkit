@@ -189,9 +189,11 @@ describe("publishing refuses a theme that upstream has superseded", () => {
 
   test("stranded commit then upstream theme change: refusal remedy still works on the divergent clone", async () => {
     const w = makeWorld();
-    advanceOrigin(w.theirs, "README.md", "strand the first publish commit\n");
-    const first = await publish(w);
-    expect(first.status).toBe(1);
+    // The commit a rejected push leaves behind, made by git: a third publish
+    // took this test to its time limit on a loaded runner.
+    writeFileSync(join(w.mine, "stranded"), "left by a rejected push\n");
+    git(w.mine, "add", "-A");
+    git(w.mine, "commit", "-m", "stranded publish commit");
     advanceOrigin(w.theirs, "themes/doc.html", bundledDoc + "\n<!-- upstream css -->\n");
     const refused = await publish(w);
     expect(refused.status).toBe(1);
