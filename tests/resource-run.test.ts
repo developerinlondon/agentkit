@@ -712,8 +712,8 @@ describeLinux('bounded-run Linux resource boundary', () => {
     expect(result.stderr).not.toContain('slots are busy');
   });
 
-  test('fails closed on a SLOTS value outside 1 to 4', () => {
-    for (const value of ['0', '5', '10', '02', 'two', '', '-1', '2 ']) {
+  test('fails closed on a SLOTS value outside 1 to 6', () => {
+    for (const value of ['0', '7', '10', '02', 'two', '', '-1', '2 ']) {
       writeFileSync(join(root, 'resource-guard.conf'), `SLOTS=${value}\n`);
       rmSync(systemdLog, { force: true });
       const result = runRunner(['--profile', 'canary', '--', '/bin/true']);
@@ -721,6 +721,12 @@ describeLinux('bounded-run Linux resource boundary', () => {
       expect(result.stderr).toContain('SLOTS');
       expect(() => readFileSync(systemdLog, 'utf-8')).toThrow();
     }
+  });
+
+  test('accepts the highest slot count', () => {
+    writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=6\n');
+    const result = runRunner(['--profile', 'canary', '--', '/bin/true']);
+    expect(result.status, result.stderr).toBe(0);
   });
 
   test('takes the slot lock inside the transient service command', () => {

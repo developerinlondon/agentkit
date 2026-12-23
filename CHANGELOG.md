@@ -11,6 +11,8 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **`bounded-run` accepts up to 6 slots.** The limit for `SLOTS` in the resource-guard config was 4.
+
 ## v0.9.11 — 2026-12-22
 
 - perf(hooks): **a harmless Bash call execs 30 programs across the eleven Bash police instead of
