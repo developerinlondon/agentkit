@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lintTasteDirectory, onKeyErrors, ruleFields } from '../../skills/taste/scripts/lint.ts';
 import { resolveTastes } from '../../skills/taste/scripts/resolve.ts';
+import { judgmentBudget } from '../../skills/taste/scripts/rules/budget.ts';
 import { JUDGMENT } from '../../skills/taste/scripts/rules/judgment.ts';
 import type { KindRequest } from '../../skills/taste/scripts/rules/kinds.ts';
 import {
@@ -606,6 +607,15 @@ describe('the repository judged is the one the command targets', () => {
 
     expect(outcome.verdict).toBe('fires');
     expect(stub.sent[0]?.body.state.message).toBe('wrapped');
+  });
+
+  test('a command whose judgment budget is spent is left unchecked and nothing is asked', async () => {
+    const stub = provider({ noul: 0.99 });
+    const outcome = await evaluate({}, { url: stub.url, budget: judgmentBudget(0) });
+
+    expect(outcome.verdict).toBe('unchecked');
+    expect(outcome.verdict === 'unchecked' ? outcome.detail : '').toContain('budget');
+    expect(stub.sent).toHaveLength(0);
   });
 
   test('a program that is not a launcher still hides what it runs', async () => {
