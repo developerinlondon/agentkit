@@ -37,6 +37,7 @@
     "pages-live-check.test.ts",
     "pages-orphans.test.ts",
     "pages-police.test.ts",
+    "publish-limits.test.ts",
     "publish-freshness.test.ts",
     "share-links.test.ts",
     "theme-chrome.test.ts",
