@@ -52,6 +52,7 @@ export const TEST_SLICES = {
     'tests/hooks/police/batch-trap.test.ts',
     'tests/hooks/police/golden.test.ts',
     'tests/hooks/police/hook-input-parse.test.ts',
+    'tests/hooks/police/hook-input-reopen.test.ts',
     'tests/hooks/police/processes.test.ts',
     'tests/hooks/prose-police.test.ts',
     'tests/hooks/selfmatch-police.test.ts',

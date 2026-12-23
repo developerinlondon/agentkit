@@ -173,14 +173,21 @@ _agentkit_shared_input() {
 # regular file would reopen at offset 0, so only a pipe or a socket qualifies,
 # and a socket only where /dev/stdin opens one (macOS, not Linux): the probing
 # open reads nothing. Without a runnable cat the caller runs it, failing as ever.
+# The open can still fail after the probe (macOS: an empty socket whose writer
+# closed in between); then the caller reads descriptor 0, which it holds.
+# A closed descriptor 0 is an empty payload: cat inside $() would hang on it.
+# Probed onto 3: the 2> redirect itself takes a closed 0, so <&0 alone succeeds.
 _agentkit_read_stdin() {
 	if _agentkit_shared_input; then
 		return 0
 	fi
+	if ! { : 3<&0; } 2>/dev/null; then
+		AGENTKIT_RAW_INPUT=""
+		return 0
+	fi
 	if { [[ -p /dev/stdin ]] || { [[ -S /dev/stdin ]] && { : </dev/stdin; } 2>/dev/null; }; } &&
 		command -v "$1" >/dev/null 2>&1; then
-		AGENTKIT_RAW_INPUT=$(</dev/stdin)
-		return 0
+		{ AGENTKIT_RAW_INPUT=$(</dev/stdin); } 2>/dev/null && return 0
 	fi
 	return 1
 }
