@@ -85,10 +85,11 @@ function runRunner(
   args: string[],
   overrides: Record<string, string> = {},
   fixture = procRoot,
+  cwd = root,
 ) {
   writeTestRunner(fixture);
   return spawnSync(runner, args, {
-    cwd: root,
+    cwd,
     encoding: 'utf-8',
     env: runnerEnv(overrides),
   });
@@ -769,6 +770,45 @@ describeLinux('bounded-run Linux resource boundary', () => {
       const result = runRunner(['--profile', 'canary', '--', ...args], env);
       expect(result.status, `${args.join(' ')}: ${result.stderr}`).toBe(0);
     }
+  });
+
+  test('reads the target folder from the config files, as cargo does', () => {
+    const cargo = join(binDir, 'cargo');
+    writeExecutable(cargo, '#!/usr/bin/env bash\n');
+    const project = join(root, 'ramdisk', 'project');
+    mkdirSync(join(project, '.cargo'), { recursive: true });
+    mkdirSync(join(homeDir, '.cargo'), { recursive: true });
+    const homeConfig = join(homeDir, '.cargo', 'config.toml');
+    const projectConfig = join(project, '.cargo', 'config.toml');
+    const run = (args: string[] = ['build'], env: Record<string, string> = {}) =>
+      runRunner(['--profile', 'canary', '--', cargo, ...args], env, procRoot, project);
+
+    expect(run().status).toBe(69);
+    writeFileSync(homeConfig, `[build]\ntarget-dir = "${join(root, 'disk')}" # lab\n`);
+    expect(run().status, 'the home config names a disk').toBe(0);
+    writeFileSync(projectConfig, 'build.target-dir = "out"\n');
+    expect(run().stderr, 'relative to the folder holding .cargo').toContain(`${project}/out is on tmpfs`);
+    expect(run(['build'], { CARGO_TARGET_DIR: join(root, 'disk') }).status, 'env beats config').toBe(0);
+    expect(run(['build', '--config', `build.target-dir="${join(root, 'disk')}"`]).status).toBe(0);
+    writeFileSync(projectConfig, `[build]\ntarget-dir = '${join(root, 'disk')}'\n`);
+    expect(run().status).toBe(0);
+    expect(run(['build', `--config=build.target-dir="${join(root, 'ramdisk')}"`]).status).toBe(69);
+    writeFileSync(projectConfig, 'build = { target-dir = "x" }\n');
+    expect(run().status, 'a form not read lets the build run').toBe(0);
+  });
+
+  test('takes the temporary directory for an install without a target folder', () => {
+    const cargo = join(binDir, 'cargo');
+    writeExecutable(cargo, '#!/usr/bin/env bash\n');
+    writeExecutable(
+      join(binDir, 'fsstat'),
+      `#!/usr/bin/env bash
+[[ "\${!#}" == /tmp ]] && echo tmpfs || echo ext2/ext3
+`,
+    );
+    const result = runRunner(['--profile', 'canary', '--', cargo, 'install', 'ripgrep']);
+    expect(result.status, result.stderr).toBe(69);
+    expect(result.stderr).toContain('/tmp is on tmpfs');
   });
 
   test('names the shared memory the slice holds when memory is short', () => {

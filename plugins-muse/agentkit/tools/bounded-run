@@ -266,21 +266,94 @@ slice_shmem_note() {
 		'BEGIN { printf "; %s holds %.1f GiB of shared memory (files on tmpfs)", slice, bytes / 1073741824 }'
 }
 
-# Where the cargo command will write, when it is one that builds.
+# `build.target-dir` as one config file sets it: the value, `?` when it is set in
+# a form not read here, nothing when the file does not set it.
+config_target_dir() {
+	local line section="" value
+	local quoted='(\"([^\"\\]*)\"|'\''([^'\'']*)'\'')[[:space:]]*(#.*)?$'
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		if [[ "$line" =~ ^[[:space:]]*\[ ]]; then
+			section="$line"
+			continue
+		fi
+		if [[ "$section" =~ ^[[:space:]]*\[build\][[:space:]]*(#.*)?$ && "$line" =~ ^[[:space:]]*target-dir[[:space:]]*=[[:space:]]*(.*)$ ]] \
+			|| [[ -z "$section" && "$line" =~ ^[[:space:]]*build\.target-dir[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+			value="${BASH_REMATCH[1]}"
+			[[ "$value" =~ ^$quoted ]] || { printf '?\n'; return 0; }
+			printf '%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+			return 0
+		fi
+		[[ ! "$line" =~ ^[[:space:]]*build[[:space:]]*=.*target-dir ]] || { printf '?\n'; return 0; }
+	done <"$1"
+}
+
+# The folder a config file's relative paths start from is the one holding `.cargo`.
+absolute_from() {
+	local value="$1" base="$2"
+	[[ "$value" == /* || "$value" == '?' ]] || value="$base/$value"
+	printf '%s\n' "$value"
+}
+
+# As Cargo looks: `.cargo` in the working directory and above, then CARGO_HOME.
+configured_target_dir() {
+	local folder="$PWD" home="$1" file value
+	while :; do
+		for file in "$folder/.cargo/config" "$folder/.cargo/config.toml"; do
+			[[ -f "$file" && -r "$file" ]] || continue
+			value="$(config_target_dir "$file")"
+			[[ -z "$value" ]] || { absolute_from "$value" "${folder:-/}"; return 0; }
+			break
+		done
+		[[ -n "$folder" ]] || break
+		folder="${folder%/*}"
+	done
+	for file in "$home/config" "$home/config.toml"; do
+		[[ -f "$file" && -r "$file" ]] || continue
+		value="$(config_target_dir "$file")"
+		[[ -z "$value" ]] || absolute_from "$value" "${home%/*}"
+		return 0
+	done
+}
+
+# Where the cargo command will write, when it is one that builds; nothing when it
+# cannot be told. Cargo's order: --target-dir, CARGO_TARGET_DIR, --config,
+# CARGO_BUILD_TARGET_DIR, the config files. Read here rather than asked of
+# `cargo metadata`, which needs a manifest and may first fetch a toolchain.
 cargo_target_dir() {
-	local argument target="" manifest="" subcommand="" previous="" assignment
+	local argument flag="" given="" manifest="" subcommand="" previous="" assignment value
+	local env_target="${CARGO_TARGET_DIR:-}" env_build="${CARGO_BUILD_TARGET_DIR:-}"
+	local cargo_home="${CARGO_HOME:-${HOME:-}/.cargo}"
 	[[ "${COMMAND[CHILD_INDEX]##*/}" == cargo ]] || return 0
+	for assignment in "${COMMAND[@]:0:CHILD_INDEX}"; do
+		case "$assignment" in
+		CARGO_TARGET_DIR=*) env_target="${assignment#*=}" ;;
+		CARGO_BUILD_TARGET_DIR=*) env_build="${assignment#*=}" ;;
+		CARGO_HOME=*) cargo_home="${assignment#*=}" ;;
+		esac
+	done
 	for argument in "${COMMAND[@]:CHILD_INDEX+1}"; do
 		[[ "$argument" != -- ]] || break
 		case "$previous" in
-		--target-dir) target="$argument" ;;
+		--target-dir) flag="$argument" ;;
 		--manifest-path) manifest="$argument" ;;
+		--config) argument="--config=$argument" ;;
 		esac
 		case "$argument" in
-		--target-dir=*) target="${argument#*=}" ;;
+		--target-dir=*) flag="${argument#*=}" ;;
 		--manifest-path=*) manifest="${argument#*=}" ;;
+		--config=*)
+			value="${argument#*=}"
+			if [[ "$value" =~ ^[[:space:]]*build\.target-dir[[:space:]]*=[[:space:]]*[\"\']?([^\"\']*)[\"\']?[[:space:]]*$ ]]; then
+				given="${BASH_REMATCH[1]}"
+			elif [[ -f "$value" ]]; then
+				value="$(config_target_dir "$value")"
+				[[ -z "$value" ]] || given="$value"
+			elif [[ "$value" == *target-dir* ]]; then
+				given='?'
+			fi
+			;;
 		-* | +*) ;;
-		*) [[ -n "$subcommand" || "$previous" == --* ]] || subcommand="$argument" ;;
+		*) [[ -n "$subcommand" || "$previous" == --color || "$previous" == -Z ]] || subcommand="$argument" ;;
 		esac
 		previous="$argument"
 	done
@@ -288,27 +361,29 @@ cargo_target_dir() {
 	b | bench | build | c | check | clippy | d | doc | fix | install | miri | nextest | r | run | rustc | rustdoc | t | test | zigbuild) ;;
 	*) return 0 ;;
 	esac
-	if [[ -z "$target" ]]; then
-		target="${CARGO_TARGET_DIR:-${CARGO_BUILD_TARGET_DIR:-}}"
-		for assignment in "${COMMAND[@]:0:CHILD_INDEX}"; do
-			case "$assignment" in
-			CARGO_TARGET_DIR=* | CARGO_BUILD_TARGET_DIR=*) target="${assignment#*=}" ;;
-			esac
-		done
+	value="${flag:-${env_target:-${given:-$env_build}}}"
+	if [[ -n "$value" ]]; then
+		absolute_from "$value" "$PWD"
+		return 0
 	fi
-	# Unset, it is `target` in the workspace, on the same filesystem as the manifest.
-	if [[ -z "$target" ]]; then
-		target="$PWD"
-		[[ -z "$manifest" ]] || target="$(dirname -- "$manifest")"
+	value="$(configured_target_dir "$cargo_home")"
+	if [[ -z "$value" ]]; then
+		# `install` builds in the temporary directory, which the unit does not move.
+		if [[ "$subcommand" == install ]]; then
+			value=/tmp
+		elif [[ -n "$manifest" ]]; then
+			value="$(absolute_from "$(dirname -- "$manifest")" "$PWD")"
+		else
+			value="$PWD"
+		fi
 	fi
-	[[ "$target" == /* ]] || target="$PWD/$target"
-	printf '%s\n' "$target"
+	printf '%s\n' "$value"
 }
 
 refuse_cargo_target_on_tmpfs() {
 	local target existing
 	target="$(cargo_target_dir)"
-	[[ -n "$target" ]] || return 0
+	[[ -n "$target" && "$target" != '?' && "$target" != *'{'* ]] || return 0
 	existing="$target"
 	while [[ ! -e "$existing" && "$existing" == */?* ]]; do
 		existing="${existing%/*}"
