@@ -11,6 +11,11 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **`bounded-run` refuses a cargo build whose target folder is on tmpfs**, and its memory refusals
+  name the shared memory the work slice holds. Files on tmpfs stay charged to the slice.
+  The folder is found as Cargo finds it, config files included; when it cannot be told the
+  build runs.
+
 - **`bounded-run` accepts up to 6 slots.** The limit for `SLOTS` in the resource-guard config was 4.
 
 ## v0.9.11 — 2026-12-22

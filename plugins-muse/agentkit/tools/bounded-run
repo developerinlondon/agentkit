@@ -19,6 +19,8 @@ readonly AWK_BIN=/usr/bin/awk
 readonly BASH_BIN=/bin/bash
 readonly ENV_BIN=/usr/bin/env
 readonly FLOCK_BIN=/usr/bin/flock
+readonly FS_STAT_BIN=/usr/bin/stat
+readonly CGROUP_ROOT=/sys/fs/cgroup
 readonly GETCONF_BIN=/usr/bin/getconf
 readonly ID_BIN=/usr/bin/id
 readonly REALPATH_BIN=/usr/bin/realpath
@@ -251,6 +253,178 @@ verify_aggregate_slice() {
 		|| die "$SLICE TasksMax must be $EXPECTED_TASKS_MAX (found ${tasks_max:-unset})"
 }
 
+# Files on tmpfs are memory, and stay charged to the slice after the job that
+# wrote them has ended. Prints nothing when the figure cannot be read.
+slice_shmem_note() {
+	local group bytes
+	group="$(property_value "$("$SYSTEMCTL_BIN" --user show "$SLICE" --property=ControlGroup 2>/dev/null)" ControlGroup)" || return 0
+	[[ -n "$group" && -r "$CGROUP_ROOT$group/memory.stat" ]] || return 0
+	# shellcheck disable=SC2016  # awk field variable, not shell expansion.
+	bytes="$("$AWK_BIN" '$1 == "shmem" {print $2; exit}' "$CGROUP_ROOT$group/memory.stat")"
+	[[ "$bytes" =~ ^[0-9]+$ ]] || return 0
+	"$AWK_BIN" -v bytes="$bytes" -v slice="$SLICE" \
+		'BEGIN { printf "; %s holds %.1f GiB of shared memory (files on tmpfs)", slice, bytes / 1073741824 }'
+}
+
+# `build.target-dir` as one config file sets it: the value, `?` when the file may
+# set it in a way not read here, nothing when it does not.
+config_target_dir() {
+	local line section="" value unsure=""
+	local key='["'\'']?target-dir["'\'']?[[:space:]]*=[[:space:]]*(.*)$'
+	local quoted='("([^"\\]*)"|'\''([^'\'']*)'\'')[[:space:]]*(#.*)?$'
+	[[ -r "$1" ]] || { printf '?\n'; return 0; }
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		[[ ! "$line" =~ ^[[:space:]]*# ]] || continue
+		if [[ "$line" =~ ^[[:space:]]*\[ ]]; then
+			section="$line"
+		elif [[ "$section" =~ ^[[:space:]]*\[[[:space:]]*build[[:space:]]*\][[:space:]]*(#.*)?$ && "$line" =~ ^[[:space:]]*$key ]] \
+			|| [[ -z "$section" && "$line" =~ ^[[:space:]]*build[[:space:]]*\.[[:space:]]*$key ]]; then
+			value="${BASH_REMATCH[1]}"
+			[[ "$value" =~ ^$quoted ]] || { printf '?\n'; return 0; }
+			printf '%s\n' "${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+			return 0
+		elif [[ "$line" == *target-dir* || "$line" =~ ^[[:space:]]*include[[:space:]]*= ]]; then
+			unsure='?'
+		fi
+	done <"$1"
+	[[ -z "$unsure" ]] || printf '%s\n' "$unsure"
+}
+
+# The folder a config file's relative paths start from is the one holding `.cargo`.
+absolute_from() {
+	local value="$1" base="$2"
+	[[ "$value" == /* || "$value" == '?' ]] || value="$base/$value"
+	printf '%s\n' "$value"
+}
+
+# As Cargo looks: `.cargo` in the working directory and above, then CARGO_HOME.
+configured_target_dir() {
+	local folder="$PWD" home="$1" file value
+	while :; do
+		for file in "$folder/.cargo/config" "$folder/.cargo/config.toml"; do
+			[[ -f "$file" ]] || continue
+			value="$(config_target_dir "$file")"
+			[[ -z "$value" ]] || { absolute_from "$value" "${folder:-/}"; return 0; }
+			break
+		done
+		[[ -n "$folder" ]] || break
+		folder="${folder%/*}"
+	done
+	for file in "$home/config" "$home/config.toml"; do
+		[[ -f "$file" ]] || continue
+		value="$(config_target_dir "$file")"
+		[[ -z "$value" ]] || absolute_from "$value" "${home%/*}"
+		return 0
+	done
+}
+
+# `target` of the project at or above a folder: an existing one of a folder with a
+# manifest, as a workspace member uses its root's, else the folder's own.
+project_target_dir() {
+	local start="$1" folder="$1"
+	while [[ "$folder" == */?* ]]; do
+		if [[ -f "$folder/Cargo.toml" && ( -e "$folder/target" || -L "$folder/target" ) ]]; then
+			printf '%s\n' "$folder/target"
+			return 0
+		fi
+		folder="${folder%/*}"
+	done
+	printf '%s\n' "$start/target"
+}
+
+# Where the cargo command will write, when it is one that builds; nothing when it
+# cannot be told. Cargo's order: --target-dir, CARGO_TARGET_DIR, --config,
+# CARGO_BUILD_TARGET_DIR, the config files. Read here rather than asked of
+# `cargo metadata`, which needs a manifest and may first fetch a toolchain.
+cargo_target_dir() {
+	local argument flag="" given="" manifest="" path="" subcommand="" previous="" assignment value
+	local env_target="${CARGO_TARGET_DIR:-}" env_build="${CARGO_BUILD_TARGET_DIR:-}"
+	local cargo_home="${CARGO_HOME:-${HOME:-}/.cargo}" temporary=/tmp
+	[[ "${COMMAND[CHILD_INDEX]##*/}" == cargo ]] || return 0
+	for assignment in "${COMMAND[@]:0:CHILD_INDEX}"; do
+		# What `env` starts without, cargo never sees.
+		if [[ "$assignment" == --ignore-environment || "$assignment" =~ ^-[v0]*i[iv0]*$ ]]; then
+			env_target="" env_build="" cargo_home="${HOME:-}/.cargo"
+		fi
+		case "$assignment" in
+		CARGO_TARGET_DIR=*) env_target="${assignment#*=}" ;;
+		CARGO_BUILD_TARGET_DIR=*) env_build="${assignment#*=}" ;;
+		CARGO_HOME=*) cargo_home="${assignment#*=}" ;;
+		TMPDIR=*) temporary="${assignment#*=}" ;;
+		esac
+	done
+	for argument in "${COMMAND[@]:CHILD_INDEX+1}"; do
+		[[ "$argument" != -- ]] || break
+		case "$previous" in
+		--target-dir) flag="$argument" ;;
+		--manifest-path) manifest="$argument" ;;
+		--path) path="$argument" ;;
+		--config) argument="--config=$argument" ;;
+		esac
+		case "$argument" in
+		-h | --help | --list | -V | --version) return 0 ;;
+		-C*) return 0 ;;
+		--target-dir=*) flag="${argument#*=}" ;;
+		--manifest-path=*) manifest="${argument#*=}" ;;
+		--path=*) path="${argument#*=}" ;;
+		--config=*)
+			value="${argument#*=}"
+			if [[ "$value" =~ ^[[:space:]]*build\.target-dir[[:space:]]*=[[:space:]]*[\"\']?([^\"\']*)[\"\']?[[:space:]]*$ ]]; then
+				given="${BASH_REMATCH[1]}"
+			elif [[ -f "$value" ]]; then
+				# What a relative folder in such a file starts from is not read here.
+				value="$(config_target_dir "$value")"
+				[[ -z "$value" ]] || { [[ "$value" == /* ]] && given="$value" || given='?'; }
+			elif [[ "$value" == *target-dir* ]]; then
+				given='?'
+			fi
+			;;
+		-* | +*) ;;
+		*) [[ -n "$subcommand" || "$previous" == --color || "$previous" == -Z || "$previous" == --config ]] || subcommand="$argument" ;;
+		esac
+		previous="$argument"
+	done
+	case "$subcommand" in
+	b | bench | build | c | check | clippy | d | doc | fix | install | miri | nextest | r | run | rustc | rustdoc | t | test | zigbuild) ;;
+	*) return 0 ;;
+	esac
+	value="${flag:-${env_target:-${given:-$env_build}}}"
+	if [[ -n "$value" ]]; then
+		absolute_from "$value" "$PWD"
+		return 0
+	fi
+	value="$(configured_target_dir "$cargo_home")"
+	if [[ -z "$value" ]]; then
+		if [[ -n "$path" ]]; then
+			value="$(project_target_dir "$(absolute_from "$path" "$PWD")")"
+		elif [[ "$subcommand" == install ]]; then
+			# Built in the temporary directory; only `env` can move it, the unit does not.
+			value="$(absolute_from "$temporary" "$PWD")"
+		elif [[ "$manifest" == */* ]]; then
+			value="$(project_target_dir "$(absolute_from "${manifest%/*}" "$PWD")")"
+		else
+			value="$(project_target_dir "$PWD")"
+		fi
+	fi
+	printf '%s\n' "$value"
+}
+
+refuse_cargo_target_on_tmpfs() {
+	local target existing
+	target="$(cargo_target_dir)"
+	[[ -n "$target" && "$target" != '?' && "$target" != *'{'* ]] || return 0
+	# A link is judged by where it leads, also before that folder exists.
+	existing="$("$REALPATH_BIN" -m -- "$target" 2>/dev/null)" || return 0
+	while [[ ! -e "$existing" && "$existing" == */?* ]]; do
+		existing="${existing%/*}"
+	done
+	case "$("$FS_STAT_BIN" -f -c %T -- "$existing" 2>/dev/null)" in
+	tmpfs | ramfs)
+		die "cargo target folder $target is on tmpfs: what a build writes there stays in memory and charged to $SLICE after the job ends. Set CARGO_TARGET_DIR to a folder on disk$(slice_shmem_note)" "$EX_USAGE"
+		;;
+	esac
+}
+
 verify_host_headroom() {
 	local available_kib total_kib required_kib load_one cpu_count max_load pressure_some pressure_full
 	[[ -r "$PROC_ROOT/meminfo" && -r "$PROC_ROOT/loadavg" \
@@ -264,7 +438,7 @@ verify_host_headroom() {
 		|| die 'host total or available memory could not be read'
 	required_kib=$((MEMORY_MAX_KIB + total_kib / 4))
 	if ((available_kib < required_kib)); then
-		die "insufficient memory for $PROFILE profile plus 25% host reserve"
+		die "insufficient memory for $PROFILE profile plus 25% host reserve$(slice_shmem_note)"
 	fi
 
 	read -r load_one _ <"$PROC_ROOT/loadavg"
@@ -281,7 +455,7 @@ verify_host_headroom() {
 	[[ -n "$pressure_some" && -n "$pressure_full" ]] || die 'host memory pressure could not be read'
 	"$AWK_BIN" -v some="$pressure_some" -v full="$pressure_full" \
 		'BEGIN { exit !(some <= 10 && full <= 2) }' \
-		|| die "memory pressure is elevated (some=$pressure_some, full=$pressure_full)"
+		|| die "memory pressure is elevated (some=$pressure_some, full=$pressure_full)$(slice_shmem_note)"
 }
 
 build_clean_environment() {
@@ -499,6 +673,7 @@ inspect_command_arguments
 prepare_user_bus
 load_guard_expectations
 verify_aggregate_slice
+refuse_cargo_target_on_tmpfs
 verify_host_headroom
 build_clean_environment
 run_bounded
