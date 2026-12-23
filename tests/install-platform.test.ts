@@ -474,6 +474,26 @@ describe('replacing an installed executable', () => {
     }
   });
 
+  test('a link to itself is an error and leaves nothing behind', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agentkit-replace-'));
+    try {
+      const source = join(root, 'new');
+      const loop = join(root, 'loop');
+      writeFixtureFile(source, 'new content\n', true);
+      symlinkSync('loop', loop);
+      const result = spawnSync(
+        'bash',
+        ['-euc', `source "$1"; replace_file "$2" "$3"`, 'bash', join(repoRoot, 'lib', 'install-platform.sh'), source, loop],
+        { encoding: 'utf-8', timeout: 1000 },
+      );
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain('too many levels of symbolic links');
+      expect(readdirSync(root).sort()).toEqual(['loop', 'new']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('the installer copies no tool or hook over the old file', () => {
     const inPlace = /^\s*cp\s.*\$(tools_dir|hooks_dir|install_dir)\/\$/m;
     for (const script of ['install.sh', 'lib/install-platform.sh']) {

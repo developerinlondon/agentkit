@@ -56,8 +56,12 @@ tool_kit() {
 # Copies beside the destination and renames: a shell that is running the old file
 # keeps reading it, where writing in place would feed it the new bytes.
 replace_file() {
-	local src="$1" dest="$2" link
+	local src="$1" dest="$2" link steps=0
 	while [[ -L "$dest" ]]; do
+		if ((++steps > 40)); then
+			echo "replace_file: too many levels of symbolic links: $2" >&2
+			return 1
+		fi
 		link="$(readlink "$dest")"
 		[[ "$link" == /* ]] || link="$(dirname "$dest")/$link"
 		dest="$link"
