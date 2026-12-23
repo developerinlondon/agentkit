@@ -176,11 +176,12 @@ _agentkit_shared_input() {
 # The open can still fail after the probe (macOS: an empty socket whose writer
 # closed in between); then the caller reads descriptor 0, which it holds.
 # A closed descriptor 0 is an empty payload: cat inside $() would hang on it.
+# Probed onto 3: the 2> redirect itself takes a closed 0, so <&0 alone succeeds.
 _agentkit_read_stdin() {
 	if _agentkit_shared_input; then
 		return 0
 	fi
-	if [[ ! -e /dev/stdin ]]; then
+	if ! { : 3<&0; } 2>/dev/null; then
 		AGENTKIT_RAW_INPUT=""
 		return 0
 	fi
