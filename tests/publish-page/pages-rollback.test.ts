@@ -9,7 +9,14 @@ afterEach(() => {
 });
 
 type Setup = Awaited<ReturnType<typeof accountEnv>> & { times: Map<string, number>; clock: () => number };
-type Hooks = { beforeUpdate?: () => unknown; lose?: string; refuseStore?: boolean; types?: string[] };
+type Hooks = {
+  beforeUpdate?: () => unknown;
+  lose?: string;
+  refuseStore?: boolean;
+  refuseDelete?: boolean;
+  undated?: boolean;
+  types?: string[];
+};
 const quiet = () => {};
 
 // R2 stamps every write; the stand-in counts them instead.
@@ -41,11 +48,12 @@ function cloudflare(s: Setup, hooks: Hooks = {}): Fetcher {
     if (path.includes('/objects?prefix=')) {
       const prefix = new URL(`https://r2.test${path}`).searchParams.get('prefix')!;
       const result = [...s.pages.writes.keys()].filter((key) => key.startsWith(prefix))
-        .map((key) => ({ key, last_modified: new Date(s.times.get(key)!).toISOString() }));
+        .map((key) => ({ key, last_modified: hooks.undated ? undefined : new Date(s.times.get(key)!).toISOString() }));
       return Response.json({ success: true, result, result_info: { is_truncated: false } });
     }
     const key = decodeURIComponent(path.split('/objects/')[1]!);
     if (init.method === 'DELETE') {
+      if (hooks.refuseDelete) return Response.json({ success: false }, { status: 500 });
       s.pages.writes.delete(key);
       return Response.json({ success: true });
     }
@@ -184,3 +192,48 @@ for (const [name, hooks] of [
     expect(s.pages.writes.has('pages/one/index.html')).toBe(false);
   });
 }
+
+test('a dry run says whether publishing is paused', async () => {
+  for (const [pause, said] of [[false, 'publishing is open'], [true, 'publishing is paused']] as const) {
+    const s = await published(pause);
+    const lines: string[] = [];
+    await prepareRollback(cloudflare(s), { confirm: false, log: (line) => lines.push(line) });
+    expect(lines).toEqual([said]);
+  }
+});
+
+test('the newer-content message says when carrying forward is right, and what to do otherwise', async () => {
+  const s = await published();
+  oldWorkerUpdate(s, 'one', 'updated');
+  const lines: string[] = [];
+  await prepareRollback(cloudflare(s), { confirm: true, log: (line) => lines.push(line) });
+  expect(lines[0]).toContain('If an older Worker has been live since, run --carry-forward');
+  expect(lines[0]).toContain('delete pages/one/index.html and run again');
+});
+
+test('an object of unknown age at the old key counts as newer', async () => {
+  const s = await published();
+  oldWorkerUpdate(s, 'one', 'of unknown age');
+  expect(await run(s, { undated: true })).toMatchObject({ failed: ['one'] });
+  expect(s.pages.writes.get('pages/one/index.html')?.body).toBe('of unknown age');
+});
+
+test('carrying forward leaves a page that was published while it ran', async () => {
+  const s = await published();
+  oldWorkerUpdate(s, 'one', 'older Worker words');
+  const report = await carryForward(
+    cloudflare(s, { beforeUpdate: () => s.database.sqlite.run("UPDATE pages SET content_key = 'pages/one/v/new.html'") }),
+    { confirm: true, log: quiet },
+  );
+  expect(report).toEqual({ newer: ['one'], carried: [] });
+  expect(keys(s)[0]!.content_key).toBe('pages/one/v/new.html');
+});
+
+test('a leftover copy that cannot be removed stops the run with an error', async () => {
+  const s = await published();
+  const hooks = {
+    refuseDelete: true,
+    beforeUpdate: () => s.database.sqlite.run("DELETE FROM pages WHERE slug = 'one'"),
+  };
+  await expect(run(s, hooks)).rejects.toThrow('HTTP 500');
+});

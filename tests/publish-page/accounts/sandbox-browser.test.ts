@@ -455,6 +455,21 @@ parent.postMessage("ran", "*");</script>`, false);
       }), 120_000);
   }
 
+  test('an immediate stop still keeps later listeners from running', () =>
+    inBrowser('an immediate stop', async (session) => {
+      addPage('immediate', 'user-a', '<a id="a" href="/next">a</a>', true);
+      setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'immediate'");
+      await open(session, `${pages}/immediate?embed=1`, 'document.getElementById("a")');
+      expect(await evaluate(session, `(() => {
+        const a = document.getElementById('a');
+        let later = false;
+        a.addEventListener('click', (e) => e.stopImmediatePropagation());
+        a.addEventListener('click', () => { later = true; });
+        a.click();
+        return String(later);
+      })()`)).toBe('false');
+    }), 120_000);
+
   test('a cancelled click leaves the link as it was, for the router to see again', () =>
     inBrowser('a cancelled click', async (session) => {
       addPage('cancelled', 'user-a', '<a id="a" href="/next">a</a>', true);

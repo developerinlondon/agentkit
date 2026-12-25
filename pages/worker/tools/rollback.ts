@@ -45,9 +45,11 @@ export async function setPaused(api: Fetcher, paused: boolean) {
   );
 }
 
+const isPaused = async (api: Fetcher) =>
+  (await query(api, "SELECT value FROM settings WHERE name = ?", [PAUSED])).results.length > 0;
+
 async function requirePause(api: Fetcher) {
-  const { results } = await query(api, "SELECT value FROM settings WHERE name = ?", [PAUSED]);
-  if (results.length === 0) throw new Error("publishing is not paused; run with --pause first");
+  if (!(await isPaused(api))) throw new Error("publishing is not paused; run with --pause first");
 }
 
 /** True when the old key was written after the keyed object, or either age is unknown. */
@@ -72,7 +74,8 @@ async function moveBack(api: Fetcher, row: Row): Promise<string | null> {
   const bytes = await object.arrayBuffer();
   // An equal copy is what a run that stopped early leaves.
   if (await oldKeyIsNewer(api, row) && !(await sameBytes(api, slug, bytes))) {
-    return "the old key holds newer content; run --carry-forward";
+    return "the old key holds newer content. If an older Worker has been live since, run --carry-forward; "
+      + `otherwise it is a leftover copy: delete ${oldKey(slug)} and run again`;
   }
   const stored = await api(objectPath(oldKey(slug)), {
     method: "PUT",
@@ -98,6 +101,7 @@ async function overtaken(api: Fetcher, slug: string) {
 
 export async function prepareRollback(api: Fetcher, { confirm, log = console.error }: Options): Promise<Report> {
   if (confirm) await requirePause(api);
+  if (!confirm) log(`publishing is ${await isPaused(api) ? "paused" : "open"}`);
   const rows = await keyed(api);
   const report: Report = { pending: rows.map((row) => row.slug), copied: [], failed: [], remaining: rows.length };
   if (!confirm) return report;
