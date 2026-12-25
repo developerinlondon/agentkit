@@ -94,7 +94,7 @@ const MAX_RESERVED_SLUGS = 1000;
 
 /** @param {Env} env @param {string} slug @param {Holder} holder @returns {Promise<Row | null>} */
 export async function heldRow(env, slug, holder) {
-  return env.DB.prepare(`SELECT content_key, page_id FROM pages WHERE slug = ? AND ${HELD}`)
+  return env.DB.prepare(`SELECT content_key FROM pages WHERE slug = ? AND ${HELD}`)
     .bind(slug, ...heldBy(holder)).first();
 }
 

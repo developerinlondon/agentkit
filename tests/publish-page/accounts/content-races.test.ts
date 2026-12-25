@@ -210,6 +210,25 @@ describe('a page recreated by the same holder is a new page', () => {
     expect(content(s, 'p')).toBe('second');
   });
 
+  test('recreated between the last read and the swap is still refused', async () => {
+    const s = await setup();
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let recreated = false;
+    s.env.DB.prepare = (sql: string) => {
+      if (!recreated && sql.startsWith('UPDATE pages SET content_key')) {
+        recreated = true;
+        s.database.sqlite.run('DELETE FROM pages');
+        s.database.sqlite.run(
+          "INSERT INTO pages (slug, owner_id, created_at, updated_at, page_id) VALUES ('p', 'user-a', 1, 1, 'successor')",
+        );
+      }
+      return prepare(sql);
+    };
+    expect((await put(s, 'for the first page')).status).toBe(409);
+    expect(rows(s, 'SELECT content_key FROM pages')).toEqual([{ content_key: null }]);
+    expect(objects(s, 'p')).toEqual([]);
+  });
+
   test('a share change during a publish does not fail it', async () => {
     const s = await setup();
     await put(s, 'first');

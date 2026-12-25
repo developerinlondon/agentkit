@@ -363,7 +363,11 @@ document.getElementById("a").addEventListener("click", function (event) {
 });
 parent.postMessage("ran", "*");</script>`;
 
+  // Stops first and only then looks at the target, all in one handler.
+  const LATE_ROUTER = ROUTER.replace('var link = event.target.closest("a");', 'event.stopPropagation();\n  var link = event.target.closest("a");');
+
   for (const [name, html, opens] of [
+    ['a router that stops propagation before reading the target keeps routing', LATE_ROUTER, false],
     ['a router that leaves new-tab links to the browser keeps routing', ROUTER, false],
     ['a page that stops propagation and cancels stays', STOPPER(true), false],
     ['a page that only stops propagation still gets a new tab', STOPPER(false), true],

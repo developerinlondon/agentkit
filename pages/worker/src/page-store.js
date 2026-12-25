@@ -52,8 +52,8 @@ export async function storePage(env, slug, body, { existing, holder, claim }) {
   await putHtml(env, key, body);
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const row = await heldRow(env, slug, holder);
-    // Deleted and created again since the claim: not the page this was for.
-    if (!row || row.page_id !== claimed.pageId) break;
+    if (!row) break;
+    // The id refuses a page deleted and created again since the claim.
     const swapped = await env.DB.prepare("UPDATE pages SET content_key = ? WHERE slug = ? AND content_key IS ? AND page_id IS ?")
       .bind(key, slug, row.content_key, claimed.pageId).run();
     if (swapped.meta.changes === 1) {
