@@ -77,6 +77,10 @@ export async function claimPage(env, slug, userId, title, agent = null) {
   ).bind(title || null, now, slug, userId, agent?.did ?? null, agent?.did ?? null).run();
   return updated.meta.changes === 1 ? "claimed" : "forbidden";
 }
+// Reservations cost no page quota, so they have a cap of their own. Past it a
+// deleted slug is free again.
+const MAX_RESERVED_SLUGS = 1000;
+
 // The reservation and the delete are one transaction, under one condition.
 /** @param {Env} env @param {string} slug @param {Holder} holder */
 export async function deletePageRecord(env, slug, holder) {
@@ -84,8 +88,9 @@ export async function deletePageRecord(env, slug, holder) {
     env.DB.prepare(
       `INSERT INTO released_slugs (slug, owner_id)
        SELECT slug, owner_id FROM pages WHERE slug = ? AND ${HELD}
+         AND (SELECT COUNT(*) FROM released_slugs held WHERE held.owner_id = pages.owner_id) < ?
        ON CONFLICT(slug) DO UPDATE SET owner_id = excluded.owner_id`,
-    ).bind(slug, ...heldBy(holder)),
+    ).bind(slug, ...heldBy(holder), MAX_RESERVED_SLUGS),
     env.DB.prepare(`DELETE FROM pages WHERE slug = ? AND ${HELD}`).bind(slug, ...heldBy(holder)),
   ]);
 }

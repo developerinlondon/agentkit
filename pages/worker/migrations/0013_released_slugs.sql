@@ -5,3 +5,4 @@ CREATE TABLE IF NOT EXISTS released_slugs (
   slug TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS released_slugs_owner ON released_slugs(owner_id);

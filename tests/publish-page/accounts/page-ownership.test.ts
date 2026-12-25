@@ -287,6 +287,42 @@ describe('a failure part way leaves nothing stuck', () => {
   });
 });
 
+describe('an account reserves at most 1000 slugs', () => {
+  async function deletedWith(held: number) {
+    const s = await setup();
+    const insert = s.database.sqlite.query('INSERT INTO released_slugs (slug, owner_id) VALUES (?, ?)');
+    for (let index = 0; index < held; index += 1) insert.run(`held-${index}`, 'user-a');
+    await ownPage(s);
+    expect((await api(s, 'DELETE', 'p')).status).toBe(200);
+    expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
+    return s;
+  }
+  const taken = async (s: Setup) => (await worker.fetch(publish('device-b', 'theirs', 'p'), s.env)).status;
+
+  test('the thousandth is still reserved', async () => {
+    expect(await taken(await deletedWith(999))).toBe(403);
+  });
+
+  test('past that the page is deleted and its slug is free again', async () => {
+    expect(await taken(await deletedWith(1000))).toBe(200);
+  });
+
+  test('another account at the cap does not use up this one', async () => {
+    const s = await setup();
+    const insert = s.database.sqlite.query('INSERT INTO released_slugs (slug, owner_id) VALUES (?, ?)');
+    for (let index = 0; index < 1000; index += 1) insert.run(`held-${index}`, 'user-b');
+    await ownPage(s);
+    await api(s, 'DELETE', 'p');
+    expect(await taken(s)).toBe(403);
+  });
+
+  test('the count is read through the owner index', async () => {
+    const s = await setup();
+    const plan = rows(s, 'EXPLAIN QUERY PLAN SELECT COUNT(*) FROM released_slugs WHERE owner_id = ?', 'user-a');
+    expect(JSON.stringify(plan)).toContain('released_slugs_owner');
+  });
+});
+
 describe('turning a link off', () => {
   test('is recorded as unshare, and stays possible when agents may no longer share', async () => {
     const s = await setup();
