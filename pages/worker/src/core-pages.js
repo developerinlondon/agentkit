@@ -1,8 +1,8 @@
-import { consumeDeviceWrite } from "./accounts.js";
+import { consumeDeviceWrite, sha256 } from "./accounts.js";
 import { audit, auditRefusal } from "./agent-authority.js";
 import { ensureOrgAccount, orgAccount } from "./core-account.js";
 import { MAX_HTML_BYTES } from "./core-args.js";
-import { done, fitText, jsonBytes, MAX_PAYLOAD_BYTES, refusal } from "./core-reply.js";
+import { done, fitText, jsonBytes, refusal, roomIn } from "./core-reply.js";
 import { coreDidPrefix } from "./core-token.js";
 import { removePage, storePage } from "./page-store.js";
 import { claimPage, pageRecord } from "./pages-acl.js";
@@ -142,36 +142,73 @@ function claimRefusal(env, caller, account, slug, claim) {
   return refuseAudited(env, caller, account, slug, "publish", claim, error, message);
 }
 
+/** @param {Env} env @param {Caller} caller @param {Row} row */
+function listEntry(env, caller, row) {
+  return {
+    slug: row.slug,
+    title: row.title,
+    url: pageUrl(env, row.slug),
+    shared: shareState(env, row) !== "off",
+    publisher_did: row.publisher_did,
+    mine: row.publisher_did === caller.did,
+    updated_at: row.updated_at,
+  };
+}
+
+/** @param {Row[]} pages @param {number | null} next */
+function listReply(pages, next) {
+  return done(
+    { pages, has_more: next !== null, next_offset: next },
+    next === null ? "ok" : `more pages: call list_pages with offset ${next}`,
+  );
+}
+
 /** @param {Env} env @param {Caller} caller @param {Row} args */
 export async function listPages(env, caller, args) {
   const account = await orgAccount(env, caller.org);
-  if (!account) return done({ pages: [], has_more: false });
+  if (!account) return listReply([], null);
   const limit = args.limit ?? DEFAULT_LIST_LIMIT;
+  const offset = args.offset ?? 0;
   const prefix = coreDidPrefix(caller.org);
   // substr rather than LIKE: organisation ids contain "_", a LIKE wildcard.
   const rows = (await env.DB.prepare(
     `SELECT slug, title, publisher_did, share_enabled, share_token_hash, share_generation, updated_at
        FROM pages WHERE owner_id = ? AND substr(publisher_did, 1, ?) = ?
-      ORDER BY updated_at DESC, slug LIMIT ?`,
-  ).bind(account.id, prefix.length, prefix, limit + 1).all()).results;
+      ORDER BY updated_at DESC, slug LIMIT ? OFFSET ?`,
+  ).bind(account.id, prefix.length, prefix, limit + 1, offset).all()).results;
   /** @type {Row[]} */
   const pages = [];
-  let bytes = 0;
+  let room = roomIn(listReply([], Number.MAX_SAFE_INTEGER));
   for (const row of rows.slice(0, limit)) {
-    const entry = {
-      slug: row.slug,
-      title: row.title,
-      url: pageUrl(env, row.slug),
-      shared: shareState(env, row) !== "off",
-      publisher_did: row.publisher_did,
-      mine: row.publisher_did === caller.did,
-      updated_at: row.updated_at,
-    };
-    bytes += jsonBytes(entry) + 1;
-    if (bytes > MAX_PAYLOAD_BYTES) break;
+    const entry = listEntry(env, caller, row);
+    room -= jsonBytes(entry) + 1;
+    if (room < 0) break;
     pages.push(entry);
   }
-  return done({ pages, has_more: rows.length > pages.length });
+  return listReply(pages, rows.length > pages.length ? offset + pages.length : null);
+}
+
+// Offsets count Unicode characters, so no chunk can start or end inside one.
+/** @param {string} text @param {number} offset */
+function fromCharacter(text, offset) {
+  let index = 0;
+  let total = 0;
+  let start = text.length;
+  for (const character of text) {
+    if (total === offset) start = index;
+    index += character.length;
+    total += 1;
+  }
+  return { rest: text.slice(start), total };
+}
+
+/** @param {Row} fields */
+function chunkReply(fields) {
+  const next = fields.next_offset;
+  return done(
+    { ...fields, truncated: next !== null },
+    next === null ? "ok" : `more: call read_page with offset ${next}`,
+  );
 }
 
 /** @param {Env} env @param {Caller} caller @param {Row} args */
@@ -182,9 +219,15 @@ export async function readPage(env, caller, args) {
   const object = await env.PAGES.get(pageKey(args.slug));
   if (!object) return refusal("not_found", "that page has no content; publish it again");
   const full = await new Response(object.body).text();
-  const head = { slug: args.slug, title: page.title, url: pageUrl(env, args.slug) };
-  const html = fitText(full, MAX_PAYLOAD_BYTES - jsonBytes(head));
-  return done({ ...head, html, truncated: html.length < full.length });
+  const offset = args.offset ?? 0;
+  const { rest, total } = fromCharacter(full, offset);
+  if (offset > total) return refusal("bad_arguments", `offset is past the end; total is ${total}`);
+  const head = {
+    slug: args.slug, title: page.title, url: pageUrl(env, args.slug), version: await sha256(full), offset, total,
+  };
+  const html = fitText(rest, roomIn(chunkReply({ ...head, html: "", next_offset: total })));
+  const next = html.length < rest.length ? offset + [...html].length : null;
+  return chunkReply({ ...head, html, next_offset: next });
 }
 
 /** @param {Env} env @param {Caller} caller @param {Row} args */

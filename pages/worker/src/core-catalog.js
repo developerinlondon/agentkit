@@ -21,16 +21,22 @@ export const TOOLS = [
     description: "List your organisation's agent-published pages, newest first. mine marks the ones you can change.",
     inputSchema: {
       type: "object",
-      properties: { limit: { type: "integer", minimum: 1, maximum: 100 } },
+      properties: {
+        limit: { type: "integer", minimum: 1, maximum: 100 },
+        offset: { type: "integer", minimum: 0, description: "Pages to skip: pass next_offset from the last reply." },
+      },
       additionalProperties: false,
     },
   },
   {
     name: "read_page",
-    description: "Read the HTML of one of your organisation's pages. Long pages are cut, with truncated true.",
+    description: "Read the HTML of one of your organisation's pages. A long page comes in chunks: call again with offset = next_offset until it is null, then concatenate. offset and total count Unicode characters. A changed version means the page changed: start again.",
     inputSchema: {
       type: "object",
-      properties: { slug: SLUG_PROPERTY },
+      properties: {
+        slug: SLUG_PROPERTY,
+        offset: { type: "integer", minimum: 0, description: "Characters to skip; default 0." },
+      },
       required: ["slug"],
       additionalProperties: false,
     },

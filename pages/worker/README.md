@@ -102,9 +102,10 @@ An agent reads every page its organisation's agents published, and changes, shar
 only its own. Nothing else in a linked account is visible through the endpoint. The agent page
 quota, the per-agent and per-account write limits and `page_audit` (`via = 'neutroncore'`) apply.
 
-Core reads at most 64 KiB of a reply, so `read_page` cuts long pages (`truncated: true`) and
-`list_pages` may return fewer pages than asked (`has_more: true`). A page published this way is at
-most 1 MB.
+Core reads at most 64 KiB of a reply, so both reading tools page their answers. `read_page` takes
+`offset` and returns `total`, `next_offset` (null at the end) and `version`, a hash of the whole
+page; offsets count Unicode characters. `list_pages` takes `offset` and returns `next_offset`,
+which can come before `limit` is reached. A page published this way is at most 1 MB.
 
 ## Deployment
 

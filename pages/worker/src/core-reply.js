@@ -1,8 +1,9 @@
 /** @typedef {import("./env").Row} Row */
 
-// Core reads at most 64 KiB of a reply and fails the call beyond that; this
-// leaves room for the envelope and the fields beside the large one.
-export const MAX_PAYLOAD_BYTES = 56 * 1024;
+// Core reads at most 64 KiB of a reply and fails the call beyond that.
+const MAX_REPLY_BYTES = 60 * 1024;
+// The JSON-RPC wrapper around a result, with the longest id a token may carry.
+const ENVELOPE_BYTES = 256;
 
 const encoder = new TextEncoder();
 
@@ -23,6 +24,14 @@ export function fitText(text, maxBytes) {
     else high = middle - 1;
   }
   return text.slice(0, low);
+}
+
+/**
+ * What is left for one large value once the rest of its reply is serialised.
+ * @param {ReturnType<typeof done>} frame the reply with that value left empty
+ */
+export function roomIn(frame) {
+  return MAX_REPLY_BYTES - ENVELOPE_BYTES - jsonBytes(frame);
 }
 
 /** @param {Row} content @param {string} [text] */

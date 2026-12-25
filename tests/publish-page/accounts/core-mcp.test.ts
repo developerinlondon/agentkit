@@ -3,7 +3,7 @@ import worker from '../../../pages/worker/src/worker.js';
 import { ensureOrgAccount } from '../../../pages/worker/src/core-account.js';
 import { fitText } from '../../../pages/worker/src/core-reply.js';
 import { resolveSignIn } from '../../../pages/worker/src/identities.js';
-import { ACCOUNT_URL, PAGES_URL, accountPost, publish, signedIn } from '../account-harness.ts';
+import { ACCOUNT_URL, PAGES_URL, accountPost, digest, publish, signedIn } from '../account-harness.ts';
 import {
   AGENT,
   MATE,
@@ -147,6 +147,8 @@ describe('arguments', () => {
     ['limit zero', 'list_pages', { limit: 0 }],
     ['limit too big', 'list_pages', { limit: 101 }],
     ['limit fractional', 'list_pages', { limit: 1.5 }],
+    ['negative offset', 'read_page', { slug: 'a', offset: -1 }],
+    ['fractional offset', 'list_pages', { offset: 0.5 }],
     ['enabled missing', 'share_page', { slug: 'a' }],
     ['slug missing', 'read_page', {}],
     ['arguments an array', 'delete_page', ['a']],
@@ -181,12 +183,15 @@ describe('reading and listing', () => {
     s.database.sqlite.run("UPDATE pages SET updated_at = 10 WHERE slug = 'mine'");
     s.database.sqlite.run("UPDATE pages SET updated_at = 20 WHERE slug = 'theirs'");
     const listed = await tool(s, 'list_pages');
-    expect(listed.has_more).toBe(false);
+    expect(listed).toMatchObject({ has_more: false, next_offset: null });
     expect(listed.pages).toEqual([
       { slug: 'theirs', title: null, url: `${PAGES_URL}/theirs`, shared: false, publisher_did: MATE, mine: false, updated_at: 20 },
       { slug: 'mine', title: 'Mine', url: `${PAGES_URL}/mine`, shared: false, publisher_did: AGENT, mine: true, updated_at: 10 },
     ]);
-    expect(await tool(s, 'list_pages', { limit: 1 })).toMatchObject({ has_more: true, pages: [{ slug: 'theirs' }] });
+    expect(await tool(s, 'list_pages', { limit: 1 }))
+      .toMatchObject({ has_more: true, next_offset: 1, pages: [{ slug: 'theirs' }] });
+    expect(await tool(s, 'list_pages', { limit: 1, offset: 1 }))
+      .toMatchObject({ has_more: false, next_offset: null, pages: [{ slug: 'mine' }] });
     expect(await tool(s, 'read_page', { slug: 'theirs' })).toMatchObject({ ok: true, html: '<p>theirs</p>', truncated: false });
   });
 
@@ -205,21 +210,57 @@ describe('reading and listing', () => {
     expect(s.pages.writes.get('pages/mine/index.html')?.body).toBe(HTML);
   });
 
-  for (const [name, filler] of [['plain', 'a'], ['escaped', '"\n\u0001'], ['astral', '\u{1F600}']] as const) {
-    test(`a long ${name} page is cut so the whole reply stays under what Core reads`, async () => {
+  async function reply(s: Setup, name: string, args: unknown) {
+    const request = await coreRequest({ params: { name, arguments: args } });
+    const text = await (await worker.fetch(request, s.env)).text();
+    expect(Buffer.byteLength(text)).toBeLessThan(64 * 1024);
+    const { result } = JSON.parse(text);
+    return { bytes: Buffer.byteLength(text), note: result.content[0].text as string, ...result.structuredContent };
+  }
+
+  for (const [name, unit] of [
+    ['mixed', '<p class="a">é 界 \u{1F600} "quoted"\\\n\t</p>'],
+    ['astral', '\u{1F600}'],
+    ['control', '\u0001"'],
+  ] as const) {
+    test(`a 1 MB ${name} page reassembles exactly from chunks`, async () => {
       const s = await setup();
-      const html = filler.repeat(120_000);
-      await tool(s, 'publish_page', { html, slug: 'long', title: '"'.repeat(200) });
-      const request = await coreRequest({ params: { name: 'read_page', arguments: { slug: 'long' } } });
-      const text = await (await worker.fetch(request, s.env)).text();
-      expect(Buffer.byteLength(text)).toBeLessThan(64 * 1024);
-      const result = JSON.parse(text).result.structuredContent;
-      expect(result.truncated).toBe(true);
-      expect(html.startsWith(result.html)).toBe(true);
-      expect(Buffer.byteLength(JSON.stringify(result.html))).toBeGreaterThan(50 * 1024);
-      expect(result.html.isWellFormed()).toBe(true);
+      const html = unit.repeat(Math.floor(1024 * 1024 / Buffer.byteLength(unit)));
+      expect((await tool(s, 'publish_page', { html, slug: 'long', title: '"'.repeat(200) })).ok).toBe(true);
+      const chunks: string[] = [];
+      const versions = new Set<string>();
+      let offset: number | null = 0;
+      while (offset !== null) {
+        const part: Result = await reply(s, 'read_page', { slug: 'long', offset });
+        expect(part).toMatchObject({ ok: true, offset, total: [...html].length });
+        expect(part.html.isWellFormed()).toBe(true);
+        expect(part.truncated).toBe(part.next_offset !== null);
+        if (part.next_offset !== null) {
+          expect(part.next_offset).toBe(offset + [...part.html].length);
+          expect(part.note).toContain(`offset ${part.next_offset}`);
+          expect(part.bytes).toBeGreaterThan(58 * 1024);
+          expect(part.bytes).toBeLessThanOrEqual(60 * 1024);
+        }
+        chunks.push(part.html);
+        versions.add(part.version);
+        offset = part.next_offset;
+        expect(chunks.length).toBeLessThan(200);
+      }
+      expect(chunks.join('')).toBe(html);
+      expect([...versions]).toEqual([await digest(html)]);
     });
   }
+
+  test('the version changes when the page does, and an offset past the end is refused', async () => {
+    const s = await setup();
+    await tool(s, 'publish_page', { html: 'a\u{1F600}c', slug: 'small' });
+    const first = await tool(s, 'read_page', { slug: 'small', offset: 2 });
+    expect(first).toMatchObject({ html: 'c', total: 3, next_offset: null });
+    expect(await tool(s, 'read_page', { slug: 'small', offset: 3 })).toMatchObject({ html: '', next_offset: null });
+    expect(await tool(s, 'read_page', { slug: 'small', offset: 4 })).toMatchObject({ ok: false, error: 'bad_arguments' });
+    await tool(s, 'publish_page', { html: 'changed', slug: 'small' });
+    expect((await tool(s, 'read_page', { slug: 'small' })).version).not.toBe(first.version);
+  });
 
   test('a cut never splits a surrogate pair, wherever the budget falls', () => {
     const text = 'a\u{1F600}\u{1F600}\u{1F600}';
@@ -232,16 +273,24 @@ describe('reading and listing', () => {
     expect(fitText(text, 100)).toBe(text);
   });
 
-  test('a long list is cut the same way and says so', async () => {
+  test('a list too long for one reply says so and the rest can be fetched', async () => {
     const s = await setup();
     linkOrg(s, ORG);
-    for (let index = 0; index < 100; index += 1) addPage(s, `p${index}`, AGENT, '界'.repeat(200));
-    const request = await coreRequest({ params: { name: 'list_pages', arguments: { limit: 100 } } });
-    const text = await (await worker.fetch(request, s.env)).text();
-    expect(Buffer.byteLength(text)).toBeLessThan(64 * 1024);
-    const result = JSON.parse(text).result.structuredContent;
-    expect(result.has_more).toBe(true);
-    expect(result.pages.length).toBeGreaterThan(40);
+    for (let index = 0; index < 200; index += 1) addPage(s, `p${index}`, AGENT, '界'.repeat(200));
+    const seen: string[] = [];
+    let offset: number | null = 0;
+    let replies = 0;
+    while (offset !== null) {
+      const part: Result = await reply(s, 'list_pages', { limit: 100, offset });
+      replies += 1;
+      expect(part.has_more).toBe(part.next_offset !== null);
+      if (part.next_offset !== null) expect(part.note).toContain(`offset ${part.next_offset}`);
+      seen.push(...part.pages.map((page: Result) => page.slug));
+      offset = part.next_offset;
+    }
+    expect(replies).toBeGreaterThan(2);
+    expect(seen.length).toBe(200);
+    expect(new Set(seen).size).toBe(200);
   });
 });
 
@@ -403,7 +452,7 @@ describe('limits are readable refusals', () => {
 describe('the organisation account', () => {
   test('only a publish creates it', async () => {
     const s = await setup();
-    expect(await tool(s, 'list_pages')).toEqual({ ok: true, pages: [], has_more: false });
+    expect(await tool(s, 'list_pages')).toEqual({ ok: true, pages: [], has_more: false, next_offset: null });
     for (const [name, args] of [
       ['read_page', { slug: 'x' }],
       ['share_page', { slug: 'x', enabled: true }],

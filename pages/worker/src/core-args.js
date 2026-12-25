@@ -22,6 +22,8 @@ const CHECKS = {
     Number.isInteger(value) && Number(value) >= 1 && Number(value) <= 100
       ? null
       : "limit must be a whole number from 1 to 100",
+  offset: (value) =>
+    Number.isSafeInteger(value) && Number(value) >= 0 ? null : "offset must be a whole number, 0 or more",
 };
 
 /**
