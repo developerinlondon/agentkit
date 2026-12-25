@@ -3,14 +3,14 @@ const SLUG_PROPERTY = { type: "string", description: "Page slug, as returned by 
 export const TOOLS = [
   {
     name: "publish_page",
-    description: "Publish a full self-contained HTML page and get its URL. The page cannot load external scripts, styles, fonts or images or make network calls: inline everything, images as data: URIs. Private unless share is true.",
+    description: "Publish a full self-contained HTML page and get its URL. The page cannot load external scripts, styles, fonts or images or make network calls: inline everything, images as data: URIs. A new page is private unless share is true. On an update, share false turns the link off first and leave share out to keep the current setting. Hand out share_url when there is one, not url.",
     inputSchema: {
       type: "object",
       properties: {
         html: { type: "string", description: "Complete HTML document, up to 1 MB." },
         title: { type: "string", description: "Up to 200 characters." },
         slug: { type: "string", description: "Omit for a new page with a random address. Give your own page's slug to update it in place." },
-        share: { type: "boolean", description: "true turns on the share link: anyone with it can view." },
+        share: { type: "boolean", description: "true: anyone with share_url can view. false: the link is off. Omitted: unchanged." },
       },
       required: ["html"],
       additionalProperties: false,
@@ -18,7 +18,7 @@ export const TOOLS = [
   },
   {
     name: "list_pages",
-    description: "List your organisation's agent-published pages, newest first. mine marks the ones you can change.",
+    description: "List your organisation's agent-published pages, newest first. mine marks the ones you can change. To give someone a page, use its share_url.",
     inputSchema: {
       type: "object",
       properties: {
@@ -43,7 +43,7 @@ export const TOOLS = [
   },
   {
     name: "share_page",
-    description: "Turn the share link of a page you published on or off.",
+    description: "Turn the share link of a page you published on or off. Hand out the share_url it returns.",
     inputSchema: {
       type: "object",
       properties: { slug: SLUG_PROPERTY, enabled: { type: "boolean" } },

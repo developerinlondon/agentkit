@@ -97,6 +97,16 @@ async function turnShareOn(env, caller, account, slug) {
   }
 }
 
+// Before new content goes in, so it is never readable through the old link.
+/** @param {Env} env @param {Caller} caller @param {Row} account @param {Row} page */
+async function turnShareOff(env, caller, account, page) {
+  const holder = { ownerId: account.id, publisher: caller.did };
+  const result = await setShareLink(env, page.slug, "off", holder);
+  if (result.error) return refusal("share_failed", "could not turn sharing off, so nothing was published; try again");
+  if (shareState(env, page) !== "off") await record(env, caller, account, page.slug, "unshare");
+  return null;
+}
+
 /** @param {Env} env @param {string} slug */
 async function shareFields(env, slug) {
   const page = await pageRecord(env, slug);
@@ -119,6 +129,10 @@ export async function publishPage(env, caller, args) {
   const account = known ?? await ensureOrgAccount(env, caller.org);
   const perAccount = await limited(env, account.id, "account_agent_write_limits");
   if (perAccount) return perAccount;
+  if (existing && args.share === false) {
+    const held = await turnShareOff(env, caller, account, existing);
+    if (held) return held;
+  }
   const title = args.title?.trim() || existing?.title;
   const stored = await storePage(env, pageKey(slug), body, {
     existing,
@@ -144,12 +158,13 @@ function claimRefusal(env, caller, account, slug, claim) {
 }
 
 /** @param {Env} env @param {Caller} caller @param {Row} row */
-function listEntry(env, caller, row) {
+async function listEntry(env, caller, row) {
   return {
     slug: row.slug,
     title: row.title,
     url: pageUrl(env, row.slug),
     shared: shareState(env, row) !== "off",
+    share_url: await shareUrl(env, row),
     publisher_did: row.publisher_did,
     mine: row.publisher_did === caller.did,
     updated_at: row.updated_at,
@@ -181,7 +196,7 @@ export async function listPages(env, caller, args) {
   const pages = [];
   let room = roomIn(listReply([], Number.MAX_SAFE_INTEGER));
   for (const row of rows.slice(0, limit)) {
-    const entry = listEntry(env, caller, row);
+    const entry = await listEntry(env, caller, row);
     room -= jsonBytes(entry) + 1;
     if (room < 0) break;
     pages.push(entry);

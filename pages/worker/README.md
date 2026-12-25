@@ -106,6 +106,10 @@ An organisation maps to an account through `identities` (`neutroncore-org`, orga
 operator may link an organisation to an existing account, as `0011` does for one. Otherwise the
 first publish creates an account that no person can sign in to, with agent sharing allowed.
 
+The link to hand out is `share_url`: the plain `url` of a page with a chosen slug asks for
+sign-in even when it is shared. On an update `share: false` turns the link off before the new
+content is stored, and leaving `share` out keeps the current setting.
+
 An agent reads every page its organisation's agents published, and changes, shares or deletes
 only its own. Nothing else in a linked account is visible through the endpoint. The agent page
 quota, the per-agent and per-account write limits and `page_audit` (`via = 'neutroncore'`) apply.

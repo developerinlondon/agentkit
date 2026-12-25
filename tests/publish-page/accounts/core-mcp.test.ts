@@ -185,8 +185,8 @@ describe('reading and listing', () => {
     const listed = await tool(s, 'list_pages');
     expect(listed).toMatchObject({ has_more: false, next_offset: null });
     expect(listed.pages).toEqual([
-      { slug: 'theirs', title: null, url: `${PAGES_URL}/theirs`, shared: false, publisher_did: MATE, mine: false, updated_at: 20 },
-      { slug: 'mine', title: 'Mine', url: `${PAGES_URL}/mine`, shared: false, publisher_did: AGENT, mine: true, updated_at: 10 },
+      { slug: 'theirs', title: null, url: `${PAGES_URL}/theirs`, shared: false, share_url: null, publisher_did: MATE, mine: false, updated_at: 20 },
+      { slug: 'mine', title: 'Mine', url: `${PAGES_URL}/mine`, shared: false, share_url: null, publisher_did: AGENT, mine: true, updated_at: 10 },
     ]);
     expect(await tool(s, 'list_pages', { limit: 1 }))
       .toMatchObject({ has_more: true, next_offset: 1, pages: [{ slug: 'theirs' }] });
@@ -291,6 +291,78 @@ describe('reading and listing', () => {
     expect(replies).toBeGreaterThan(2);
     expect(seen.length).toBe(200);
     expect(new Set(seen).size).toBe(200);
+  });
+});
+
+describe('the link to hand out', () => {
+  test('share_url opens a shared page with a chosen slug, wherever it is reported', async () => {
+    const s = await setup();
+    const published = await tool(s, 'publish_page', { html: HTML, slug: 'q4-report', share: true });
+    await tool(s, 'publish_page', { html: HTML, slug: 'quiet' });
+    const listed = (await tool(s, 'list_pages')).pages as Result[];
+    const entry = listed.find((page) => page.slug === 'q4-report')!;
+    expect(entry.share_url).toBe(published.share_url);
+    expect((await tool(s, 'share_page', { slug: 'q4-report', enabled: true })).share_url).toBe(published.share_url);
+    expect((await view(s, entry.share_url)).status).toBe(200);
+    expect((await view(s, entry.url)).status).toBe(302);
+    expect(listed.find((page) => page.slug === 'quiet')!.share_url).toBeNull();
+  });
+
+  test('the tool list tells an agent which link that is', async () => {
+    const s = await setup();
+    const response = await worker.fetch(await coreRequest({ method: 'tools/list' }), s.env);
+    const described = (await response.json() as Result).result.tools as Result[];
+    const text = (name: string) => described.find((entry) => entry.name === name)!.description as string;
+    for (const name of ['publish_page', 'list_pages', 'share_page']) expect(text(name)).toContain('share_url');
+    expect(text('publish_page')).toContain('leave share out to keep');
+  });
+});
+
+describe('publishing with share false', () => {
+  async function shared(s: Setup) {
+    return tool(s, 'publish_page', { html: 'public words', slug: 'note', share: true });
+  }
+
+  test('the link is off before the new content is stored', async () => {
+    const s = await setup();
+    const { share_url } = await shared(s);
+    const put = s.pages.put;
+    let enabledAtStore: unknown;
+    s.pages.put = async (key, body) => {
+      enabledAtStore = rows(s, 'SELECT share_enabled AS on_ FROM pages')[0]!.on_;
+      return put(key, body);
+    };
+    const result = await tool(s, 'publish_page', { html: 'private words', slug: 'note', share: false });
+    expect(enabledAtStore).toBe(0);
+    expect(result).toMatchObject({ ok: true, shared: false, share_url: null });
+    expect((await view(s, share_url)).status).toBe(302);
+    expect(rows(s, 'SELECT action FROM page_audit ORDER BY rowid').map((row) => row.action))
+      .toEqual(['publish', 'share', 'unshare', 'publish']);
+  });
+
+  test('a link that cannot be turned off stops the publish', async () => {
+    const s = await setup();
+    await shared(s);
+    s.database.sqlite.run(
+      `CREATE TRIGGER stuck BEFORE UPDATE OF share_enabled ON pages BEGIN SELECT RAISE(IGNORE); END`,
+    );
+    const result = await tool(s, 'publish_page', { html: 'private words', slug: 'note', share: false });
+    expect(result).toMatchObject({ ok: false, error: 'share_failed' });
+    expect(s.pages.writes.get('pages/note/index.html')?.body).toBe('public words');
+  });
+
+  test('leaving share out keeps the link, and an owner who bars agent sharing can still be obeyed', async () => {
+    const s = await setup();
+    const { share_url } = await shared(s);
+    expect(await tool(s, 'publish_page', { html: 'more', slug: 'note' })).toMatchObject({ shared: true, share_url });
+    s.database.sqlite.run('UPDATE users SET agents_may_share = 0 WHERE id = ?', [ORG_USER]);
+    expect(await tool(s, 'publish_page', { html: 'less', slug: 'note', share: false })).toMatchObject({ shared: false });
+  });
+
+  test('a new page with share false records no unshare', async () => {
+    const s = await setup();
+    await tool(s, 'publish_page', { html: HTML, share: false });
+    expect(rows(s, 'SELECT action FROM page_audit')).toEqual([{ action: 'publish' }]);
   });
 });
 
