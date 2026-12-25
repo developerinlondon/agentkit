@@ -359,10 +359,11 @@ describe('publishing with share false', () => {
     expect(await tool(s, 'publish_page', { html: 'less', slug: 'note', share: false })).toMatchObject({ shared: false });
   });
 
-  test('a new page with share false records no unshare', async () => {
+  test('share false records no unshare when there was no link', async () => {
     const s = await setup();
-    await tool(s, 'publish_page', { html: HTML, share: false });
-    expect(rows(s, 'SELECT action FROM page_audit')).toEqual([{ action: 'publish' }]);
+    const { slug } = await tool(s, 'publish_page', { html: HTML, share: false });
+    await tool(s, 'publish_page', { html: HTML, slug, share: false });
+    expect(rows(s, 'SELECT action FROM page_audit')).toEqual([{ action: 'publish' }, { action: 'publish' }]);
   });
 });
 
