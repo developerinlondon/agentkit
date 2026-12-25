@@ -3,7 +3,7 @@ import worker from '../../../pages/worker/src/worker.js';
 import { ensureOrgAccount } from '../../../pages/worker/src/core-account.js';
 import { fitText } from '../../../pages/worker/src/core-reply.js';
 import { resolveSignIn } from '../../../pages/worker/src/identities.js';
-import { ACCOUNT_URL, PAGES_URL, accountPost, digest, publish, signedIn } from '../account-harness.ts';
+import { ACCOUNT_URL, PAGES_URL, accountPost, digest, pageAccessUrl, publish, signedIn } from '../account-harness.ts';
 import {
   AGENT,
   MATE,
@@ -548,5 +548,23 @@ describe('the dashboard of a linked account', () => {
     const s = await published();
     expect((await worker.fetch(publish('device-a', '<h1>edited</h1>', 'from-core'), s.env)).status).toBe(200);
     expect(await tool(s, 'read_page', { slug: 'from-core' })).toMatchObject({ html: '<h1>edited</h1>' });
+  });
+});
+
+describe('pages run in an origin of their own', () => {
+  const SANDBOX = 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads';
+  const csp = async (s: Setup, url: string) => (await view(s, url)).headers.get('content-security-policy') ?? '';
+
+  test('the page and the embedded view are sandboxed, the owner shell is not', async () => {
+    const s = await setup();
+    linkOrg(s, ORG);
+    s.database.sqlite.run("UPDATE users SET agents_may_share = 1 WHERE id = 'user-a'");
+    const { url, slug } = await tool(s, 'publish_page', { html: HTML, share: true });
+    expect(await csp(s, url)).toContain(`; ${SANDBOX}`);
+    expect(await csp(s, `${url}?embed=1`)).toContain(`; ${SANDBOX}`);
+    const access = await pageAccessUrl(s, slug);
+    const shell = await view(s, access.location!);
+    expect(await shell.text()).toContain('aks-bar');
+    expect(shell.headers.get('content-security-policy')).not.toContain('sandbox allow');
   });
 });

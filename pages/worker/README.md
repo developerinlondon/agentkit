@@ -55,6 +55,11 @@ changes to the verified address unless another account already holds it. Reading
 still requires page access. Registering an account grants no agent publishing rights.
 Accounts that cannot be matched are merged by an operator, never by the sign-in itself.
 
+Every page lives on one origin, so the Worker serves published HTML with a CSP `sandbox` and
+each document gets an opaque origin of its own. A page's script therefore has no `localStorage`,
+`sessionStorage`, cookies, IndexedDB or service worker (they throw `SecurityError`), and cannot
+reach another page, window or frame on the host. Inline scripts, downloads and new tabs work.
+
 A page with no `pages` row is denied, for reading and for publishing: content stored without a
 row has no known owner, so no account may claim it. Every page published before accounts existed
 has a row in its owner's account; the three examples linked from the public Pages index are rows
