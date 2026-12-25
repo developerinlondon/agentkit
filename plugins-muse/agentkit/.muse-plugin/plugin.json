@@ -13,126 +13,6 @@
     "commands": [],
     "hooks": [
       {
-        "id": "git-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/git-police.sh"
-        ],
-        "timeoutMs": 20000,
-        "statusMessage": "git-police: checking safety rules..."
-      },
-      {
-        "id": "issue-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/issue-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "issue-police: checking issue disposition..."
-      },
-      {
-        "id": "kubectl-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/kubectl-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "kubectl-police: checking Kargo safety..."
-      },
-      {
-        "id": "pkg-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/pkg-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "pkg-police: checking the project's package manager..."
-      },
-      {
-        "id": "pages-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/pages-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "pages-police: guarding page publishes..."
-      },
-      {
-        "id": "resource-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/resource-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "resource-police: requiring bounded execution..."
-      },
-      {
-        "id": "selfmatch-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/selfmatch-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "selfmatch-police: checking pgrep -f patterns..."
-      },
-      {
-        "id": "mr-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/mr-police.sh"
-        ],
-        "timeoutMs": 15000,
-        "statusMessage": "mr-police: checking for unmerged MRs..."
-      },
-      {
-        "id": "taste-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/taste-police.sh"
-        ],
-        "timeoutMs": 15000,
-        "statusMessage": "taste-police: applying your blocking tastes..."
-      },
-      {
-        "id": "prose-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/prose-police.sh"
-        ],
-        "timeoutMs": 15000,
-        "statusMessage": "prose-police: checking inline forge text..."
-      },
-      {
-        "id": "editor-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/editor-police.sh"
-        ],
-        "timeoutMs": 10000,
-        "statusMessage": "editor-police: checking who is editing..."
-      },
-      {
-        "id": "plan-police",
-        "event": "PreToolUse",
-        "command": [
-          "bash",
-          "hooks/launchers/plan-police.sh"
-        ],
-        "timeoutMs": 15000,
-        "statusMessage": "plan-police: checking the plan's gaps..."
-      },
-      {
         "id": "format-police",
         "event": "PostToolUse",
         "command": [
@@ -218,6 +98,28 @@
           "hooks/launchers/update-notice.sh"
         ],
         "timeoutMs": 8000
+      },
+      {
+        "id": "police-batch",
+        "event": "PreToolUse",
+        "timeoutMs": 150000,
+        "command": [
+          "bash",
+          "hooks/launchers/police-batch.sh",
+          "git-police.sh",
+          "issue-police.sh",
+          "kubectl-police.sh",
+          "pkg-police.sh",
+          "pages-police.sh",
+          "resource-police.sh",
+          "selfmatch-police.sh",
+          "mr-police.sh",
+          "taste-police.sh",
+          "prose-police.sh",
+          "editor-police.sh",
+          "plan-police.sh"
+        ],
+        "statusMessage": "Checking tool permissions..."
       }
     ],
     "mcpServers": [],
