@@ -71,3 +71,55 @@ test('does nothing when the operator account does not exist', () => {
   expect(state(sqlite).identities).toEqual([]);
   expect(state(sqlite).audit).toEqual([]);
 });
+
+const CORE = 'https://id.neutroncore.ai';
+const SECOND = 'usr_DlNxmT8vuWKexr2eeAOLsw';
+
+function coreSignIn(extra = '', first = operatorAndOther) {
+  const sqlite = migrated(`${first}
+    INSERT INTO users (id, email, display_name, created_at) VALUES ('${SECOND}', 'second@example.com', 'Op', 2);
+    INSERT INTO sessions (token_hash, user_id, expires_at, created_at)
+      VALUES ('second', '${SECOND}', 9, 2), ('other', 'usr_someone', 9, 2);
+  `);
+  sqlite.run(`INSERT INTO identities (provider, subject, user_id, email, email_verified, linked_at)
+    VALUES ('${CORE}', '${SECOND}', '${SECOND}', 'second@example.com', 1, 2); ${extra}`);
+  const run = () => sqlite.run(readFileSync(new URL(files.find((name) => name.startsWith('0012_'))!, migrationsUrl), 'utf8'));
+  run();
+  return { sqlite, run };
+}
+
+const coreState = (sqlite: Database) => ({
+  owner: sqlite.query(`SELECT user_id FROM identities WHERE provider = '${CORE}' AND subject = '${SECOND}'`).get(),
+  audit: sqlite.query(`SELECT user_id, how FROM identity_audit WHERE provider = '${CORE}'`).all(),
+  sessions: sqlite.query('SELECT token_hash, user_id FROM sessions ORDER BY token_hash').all(),
+});
+
+const unmoved = {
+  owner: { user_id: SECOND },
+  audit: [],
+  sessions: [{ token_hash: 'other', user_id: 'usr_someone' }, { token_hash: 'second', user_id: SECOND }],
+};
+
+test("moves the operator's Neutron Core sign-in and session to the account that owns their pages", () => {
+  const { sqlite, run } = coreSignIn();
+  const moved = {
+    owner: { user_id: OPERATOR },
+    audit: [{ user_id: OPERATOR, how: 'operator_link' }],
+    sessions: [{ token_hash: 'other', user_id: 'usr_someone' }, { token_hash: 'second', user_id: OPERATOR }],
+  };
+  expect(coreState(sqlite)).toEqual(moved);
+  run();
+  expect(coreState(sqlite)).toEqual(moved);
+});
+
+test.each([
+  ['the second account owns a page', `INSERT INTO pages (slug, owner_id, created_at, updated_at) VALUES ('theirs', '${SECOND}', 1, 1);`],
+  ['the existing account already has a Neutron Core sign-in', `INSERT INTO identities (provider, subject, user_id, linked_at) VALUES ('${CORE}', 'usr_first', '${OPERATOR}', 1);`],
+])('leaves the sign-in where it is when %s', (_reason, extra) => {
+  expect(coreState(coreSignIn(extra).sqlite)).toEqual(unmoved);
+});
+
+test('leaves the sign-in where it is when the existing account is absent', () => {
+  const someone = `INSERT INTO users (id, email, display_name, created_at) VALUES ('usr_someone', 'someone@example.com', 'S', 1);`;
+  expect(coreState(coreSignIn('', someone).sqlite)).toEqual(unmoved);
+});
