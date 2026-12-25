@@ -3,6 +3,7 @@ import { deletePageRecord, heldRow, pageRecord } from "./pages-acl.js";
 /** @typedef {import("./env").Env} Env */
 /** @typedef {import("./env").Row} Row */
 /** @typedef {import("./pages-acl.js").Holder} Holder */
+/** @typedef {import("./pages-acl.js").Claimed} Claimed */
 
 // Only another publish landing between two statements repeats a swap, so this
 // is far more than a real page meets.
@@ -24,35 +25,37 @@ export async function putHtml(env, key, body) {
 export async function readContent(env, slug, page) {
   const object = await env.PAGES.get(keyOf(page, slug));
   if (object || !page) return object;
-  // An update may have replaced the object since the row was read. The share
-  // counter starts at random, so it matches only for the same page: a page
+  // An update may have replaced the object since the row was read. A page
   // recreated at the slug is never served on the old one's grant.
   const fresh = await pageRecord(env, slug);
-  if (!fresh || fresh.share_generation !== page.share_generation) return null;
+  if (!fresh || fresh.page_id !== page.page_id) return null;
   return env.PAGES.get(keyOf(fresh, slug));
 }
 
 /**
  * Takes the ownership row, stores the content under a new key, then points the
- * row at it if `holder` still holds the page.
+ * row at it if `holder` still holds the page that was claimed.
  * @template T
  * @param {Env} env @param {string} slug @param {BodyInit} body
- * @param {{ existing: Row | null, holder: Holder, claim: () => Promise<T> }} ownership
+ * @param {{ existing: Row | null, holder: Holder, claim: (claimed: Claimed) => Promise<T> }} ownership
  * @returns {Promise<T | "stored" | "orphan" | "changed">}
  */
 export async function storePage(env, slug, body, { existing, holder, claim }) {
   // Content without a row has no known owner; claiming it would let any
   // account replace someone else's page.
   if (!existing && await env.PAGES.head(legacyKey(slug))) return "orphan";
-  const claimed = await claim();
-  if (claimed !== "claimed") return claimed;
+  /** @type {Claimed} */
+  const claimed = { pageId: null };
+  const outcome = await claim(claimed);
+  if (outcome !== "claimed") return outcome;
   const key = `pages/${slug}/v/${crypto.randomUUID()}.html`;
   await putHtml(env, key, body);
   for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
     const row = await heldRow(env, slug, holder);
-    if (!row) break;
-    const swapped = await env.DB.prepare("UPDATE pages SET content_key = ? WHERE slug = ? AND content_key IS ?")
-      .bind(key, slug, row.content_key).run();
+    // Deleted and created again since the claim: not the page this was for.
+    if (!row || row.page_id !== claimed.pageId) break;
+    const swapped = await env.DB.prepare("UPDATE pages SET content_key = ? WHERE slug = ? AND content_key IS ? AND page_id IS ?")
+      .bind(key, slug, row.content_key, claimed.pageId).run();
     if (swapped.meta.changes === 1) {
       await discard(env, keyOf(row, slug));
       return "stored";
@@ -94,8 +97,8 @@ export async function removePage(env, slug, holder, { dropEmptyRow = false } = {
     if (content === "stuck" || (content === "missing" && !dropEmptyRow)) return content;
     // A publish that landed meanwhile moved the key, and the row stays for
     // another pass.
-    await deletePageRecord(env, slug, holder, row.content_key);
-    if (!(await heldRow(env, slug, holder))) return "removed";
+    // Stops at the row it removed: one published right after is another page.
+    if (await deletePageRecord(env, slug, holder, row.content_key)) return "removed";
   }
   return "stuck";
 }

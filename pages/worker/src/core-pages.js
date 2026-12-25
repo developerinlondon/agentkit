@@ -134,7 +134,8 @@ export async function publishPage(env, caller, args) {
   const stored = await storePage(env, slug, body, {
     existing,
     holder: { ownerId: account.id, publisher: caller.did },
-    claim: () => claimPage(env, slug, account.id, title, { did: caller.did, quota: account.agent_page_quota }),
+    claim: (claimed) =>
+      claimPage(env, slug, account.id, title, { did: caller.did, quota: account.agent_page_quota }, claimed),
   });
   if (stored !== "stored") return claimRefusal(env, caller, account, slug, stored);
   await record(env, caller, account, slug, "publish");

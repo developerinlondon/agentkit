@@ -9,9 +9,11 @@ const PAGE_ACCESS_TTL_SECONDS = 10 * 60;
 export async function pageRecord(env, slug) {
   if (!env.DB) return null;
   return env.DB.prepare(
-    "SELECT slug, owner_id, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled, content_key FROM pages WHERE slug = ?",
+    "SELECT slug, owner_id, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled, content_key, page_id FROM pages WHERE slug = ?",
   ).bind(slug).first();
 }
+
+/** @typedef {{ pageId: string | null }} Claimed */
 
 /**
  * Who a write was authorised for. `publisher` is the agent's DID; absent for
@@ -39,8 +41,9 @@ export async function slugReserved(env, slug, userId) {
 /**
  * @param {Env} env @param {string} slug @param {string} userId @param {string | null | undefined} title
  * @param {{ did: string, quota: number } | null} [agent]
+ * @param {Claimed} [claimed] receives the id of the page that was claimed
  */
-export async function claimPage(env, slug, userId, title, agent = null) {
+export async function claimPage(env, slug, userId, title, agent = null, claimed = { pageId: null }) {
   const existing = await pageRecord(env, slug);
   if (existing && existing.owner_id !== userId) return "forbidden";
   const now = Math.floor(Date.now() / 1000);
@@ -49,18 +52,23 @@ export async function claimPage(env, slug, userId, title, agent = null) {
     // it at random: a link to an earlier page at the slug never matches.
     const configured = Number(env.MAX_PAGES_PER_USER || 100);
     const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : 100;
+    const pageId = crypto.randomUUID();
     const result = await env.DB.prepare(
-      `INSERT INTO pages (slug, owner_id, publisher_did, title, visibility, created_at, updated_at, share_generation)
-       SELECT ?, ?, ?, ?, 'private', ?, ?, abs(random() % 1000000000000)
+      `INSERT INTO pages
+         (slug, owner_id, publisher_did, title, visibility, created_at, updated_at, share_generation, page_id)
+       SELECT ?, ?, ?, ?, 'private', ?, ?, abs(random() % 1000000000000), ?
         WHERE (SELECT COUNT(*) FROM pages WHERE owner_id = ?) < ?
           AND (? IS NULL OR (SELECT COUNT(*) FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL) < ?)
           AND NOT EXISTS (SELECT 1 FROM released_slugs WHERE slug = ? AND owner_id <> ?)
        ON CONFLICT(slug) DO NOTHING`,
     ).bind(
-      slug, userId, agent?.did ?? null, title || null, now, now, userId, limit,
+      slug, userId, agent?.did ?? null, title || null, now, now, pageId, userId, limit,
       agent?.did ?? null, userId, agent?.quota ?? 0, slug, userId,
     ).run();
-    if (result.meta.changes === 1) return "claimed";
+    if (result.meta.changes === 1) {
+      claimed.pageId = pageId;
+      return "claimed";
+    }
     if (await slugReserved(env, slug, userId)) return "forbidden";
     // Lost a race for a new slug: the update below decides whether it is ours.
     if (!(await pageRecord(env, slug))) {
@@ -73,9 +81,12 @@ export async function claimPage(env, slug, userId, title, agent = null) {
   // after the read above is never updated.
   const updated = await env.DB.prepare(
     `UPDATE pages SET title = ?, updated_at = ?
-      WHERE slug = ? AND owner_id = ? AND (? IS NULL OR publisher_did = ?)`,
-  ).bind(title || null, now, slug, userId, agent?.did ?? null, agent?.did ?? null).run();
-  return updated.meta.changes === 1 ? "claimed" : "forbidden";
+      WHERE slug = ? AND owner_id = ? AND (? IS NULL OR publisher_did = ?)
+      RETURNING page_id`,
+  ).bind(title || null, now, slug, userId, agent?.did ?? null, agent?.did ?? null).first();
+  if (!updated) return "forbidden";
+  claimed.pageId = updated.page_id;
+  return "claimed";
 }
 // Reservations cost no page quota, so they have a cap of their own. Past it a
 // deleted slug is free again.
@@ -83,7 +94,7 @@ const MAX_RESERVED_SLUGS = 1000;
 
 /** @param {Env} env @param {string} slug @param {Holder} holder @returns {Promise<Row | null>} */
 export async function heldRow(env, slug, holder) {
-  return env.DB.prepare(`SELECT content_key FROM pages WHERE slug = ? AND ${HELD}`)
+  return env.DB.prepare(`SELECT content_key, page_id FROM pages WHERE slug = ? AND ${HELD}`)
     .bind(slug, ...heldBy(holder)).first();
 }
 
@@ -91,7 +102,7 @@ export async function heldRow(env, slug, holder) {
 // leave a page alone whose content has moved on from `contentKey`.
 /** @param {Env} env @param {string} slug @param {Holder} holder @param {string | null} contentKey */
 export async function deletePageRecord(env, slug, holder, contentKey) {
-  await env.DB.batch([
+  const results = await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO released_slugs (slug, owner_id)
        SELECT slug, owner_id FROM pages WHERE slug = ? AND ${HELD} AND content_key IS ?
@@ -101,6 +112,7 @@ export async function deletePageRecord(env, slug, holder, contentKey) {
     env.DB.prepare(`DELETE FROM pages WHERE slug = ? AND ${HELD} AND content_key IS ?`)
       .bind(slug, ...heldBy(holder), contentKey),
   ]);
+  return results[1].meta.changes === 1;
 }
 // `owner` is true only for a capability minted to the owner's own account —
 // share-link bearers and legacy public reads stay indistinguishable from any

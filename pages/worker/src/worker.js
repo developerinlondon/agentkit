@@ -272,9 +272,9 @@ async function handlePublish(request, env, slug) {
     const stored = await storePage(env, slug, body, {
       existing,
       holder: { ownerId: user.id, publisher: agent?.did },
-      claim: /** @returns {Promise<Response | string>} */ async () => agent
-        ? agentClaim(env, agent, slug, requestedTitle(request), existing)
-        : claimPage(env, slug, user.id, requestedTitle(request)),
+      claim: /** @returns {Promise<Response | string>} */ async (claimed) => agent
+        ? agentClaim(env, agent, slug, requestedTitle(request), existing, claimed)
+        : claimPage(env, slug, user.id, requestedTitle(request), null, claimed),
     });
     if (stored instanceof Response) return stored;
     if (stored === "orphan") return new Response("forbidden: this page has no owner record\n", { status: 403 });

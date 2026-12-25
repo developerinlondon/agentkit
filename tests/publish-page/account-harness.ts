@@ -44,7 +44,7 @@ export function d1() {
       },
       // D1 runs a batch as one transaction: any failure rolls every statement back.
       async batch(statements: unknown[]) {
-        return sqlite.transaction(() => statements.map((statement) => (statement as { runNow(): unknown }).runNow()))();
+        return sqlite.transaction(() => statements.map((statement) => (statement as { runNow(): { success: boolean; meta: { changes: number } } }).runNow()))();
       },
     },
   };

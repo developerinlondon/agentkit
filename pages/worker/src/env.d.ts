@@ -12,7 +12,7 @@ interface D1Statement {
 
 interface D1Database {
   prepare(sql: string): D1Statement;
-  batch(statements: D1Statement[]): Promise<unknown[]>;
+  batch(statements: D1Statement[]): Promise<{ meta: { changes: number } }[]>;
 }
 
 interface R2Bucket {

@@ -86,6 +86,10 @@ that list, after rechecking each against D1; a slug that has a row, or a failed 
 run with nothing deleted. Both use the Pages deploy token in `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`.
 
+`orphans.ts --stale` lists objects a live page no longer points at (a discard that failed, or a
+publish that died between storing and pointing), and `--delete-stale --confirm` removes them after
+rechecking each row. Objects younger than an hour are left alone.
+
 Every deploy ends with `tools/check-live.ts`: the three examples must answer 200 anonymously and a
 made-up slug 404, or the run fails.
 
@@ -136,7 +140,18 @@ The publish workflow records a D1 Time Travel bookmark, then applies D1 migratio
 the Worker. Because the old Worker briefly runs against the new schema, migrations must be
 additive (expand, then contract in a later release): no `DROP`, no table rebuild. Never rebuild
 `users`: every child table cascades from it, and a page row lost that way reads as public.
-Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`.
+Fix forward. **Rolling back is not safe on its own.** A Worker from before content keys reads only
+`pages/<slug>/index.html`, so every page published since answers 404 under it, and a database
+restore (`wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`) points
+rows at objects that later publishes have deleted. To run an older Worker:
+
+1. Pause publishing: a publish after the copy moves its page again.
+2. `bun pages/worker/tools/rollback.ts` names the pages; add `--confirm` to copy each one's content
+   to the old key and drop its pointer. It exits non-zero while any page is left; run it again.
+3. Deploy the older Worker.
+
+Rolling forward again needs no step. The newest content of a page lost to a database restore is
+still in storage under `pages/<slug>/v/` and can be copied back by hand.
 
 The job deploys only when its commit is main's current head; any other ref, including a manual
 publish of a hotfix branch, skips the deploy with a notice. There is no branch break-glass deploy:

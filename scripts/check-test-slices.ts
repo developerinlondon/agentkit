@@ -128,6 +128,7 @@ export const TEST_SLICES = {
     'tests/publish-page/pages-live-check.test.ts',
     'tests/publish-page/pages-orphans.test.ts',
     'tests/publish-page/pages-police.test.ts',
+    'tests/publish-page/pages-rollback.test.ts',
     'tests/publish-page/publish-freshness.test.ts',
     'tests/publish-page/publish-limits.test.ts',
     'tests/publish-page/share-links.test.ts',

@@ -309,7 +309,7 @@ describe.skipIf(!chrome)('links in a real browser', () => {
       setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'kinds'");
       await open(session, `${pages}/kinds?embed=1`, 'document.getElementById("svg")');
       const routed = await evaluate(session, `(() => {
-        addEventListener('click', (event) => event.preventDefault());
+        addEventListener('click', () => addEventListener('click', (event) => event.preventDefault(), { once: true }), true);
         for (const id of ['plain','abs','self','top','named','down','mail','js','bare','inner','text']) {
           document.getElementById(id).dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }));
         }
@@ -337,10 +337,118 @@ describe.skipIf(!chrome)('links in a real browser', () => {
       setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'anchors'");
       await open(session, `${pages}/anchors?embed=1`, 'document.getElementById("c")');
       const seen = await evaluate(session, `(() => {
-        addEventListener('click', (event) => event.preventDefault());
+        addEventListener('click', () => addEventListener('click', (event) => event.preventDefault(), { once: true }), true);
         for (const id of ['a','b','c']) document.getElementById(id).click();
         return ['a','b','c'].map((id) => document.getElementById(id).getAttribute('target')).join();
       })()`);
       expect(seen).toBe(',_self,');
     }), 120_000);
+});
+
+describe.skipIf(!chrome)('a page that handles its own links', () => {
+  const ROUTER = `<!doctype html><style>a{display:block;width:300px;height:80px}body{margin:0}</style>
+<a id="a" href="/next">go</a><script>
+document.addEventListener("click", function (event) {
+  var link = event.target.closest("a");
+  if (!link || link.target === "_blank") return;
+  event.preventDefault();
+  parent.postMessage("routed", "*");
+});
+parent.postMessage("ran", "*");</script>`;
+  const STOPPER = (cancel: boolean) => `<!doctype html><style>a{display:block;width:300px;height:80px}body{margin:0}</style>
+<a id="a" href="/human-private">go</a><script>
+document.getElementById("a").addEventListener("click", function (event) {
+  event.stopPropagation();
+  ${cancel ? 'event.preventDefault(); parent.postMessage("routed", "*");' : ''}
+});
+parent.postMessage("ran", "*");</script>`;
+
+  for (const [name, html, opens] of [
+    ['a router that leaves new-tab links to the browser keeps routing', ROUTER, false],
+    ['a page that stops propagation and cancels stays', STOPPER(true), false],
+    ['a page that only stops propagation still gets a new tab', STOPPER(false), true],
+  ] as const) {
+    test(name, () =>
+      inBrowser(name, async (session, launch) => {
+        const slug = `own-${name.length}-${opens}`;
+        addPage(slug, 'user-a', html, false);
+        await session.send('Page.addScriptToEvaluateOnNewDocument', {
+          source: 'window.got = []; addEventListener("message", (event) => window.got.push(event.data));',
+        });
+        await session.send('Page.navigate', { url: `${account}/access?return_to=${encodeURIComponent(`${pages}/${slug}`)}` });
+        await until(session, 'window.got && window.got.includes("ran")');
+        await Bun.sleep(300);
+        await click(session, 82);
+        const tabs = async () => (await targets(launch)).filter((target) => target.type === 'page').length;
+        if (opens) {
+          const deadline = Date.now() + 10_000;
+          while ((await tabs()) < 2 && Date.now() < deadline) await Bun.sleep(100);
+          expect(await tabs()).toBe(2);
+        } else {
+          await until(session, 'window.got.includes("routed")');
+          await Bun.sleep(500);
+          expect(await tabs()).toBe(1);
+        }
+      }), 120_000);
+  }
+
+  test('a click a script makes is routed even if propagation stops', () =>
+    inBrowser('a scripted click', async (session) => {
+      addPage('scripted', 'user-a', '<a id="a" href="/next">a</a><a id="b" href="/next">b</a>', true);
+      setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'scripted'");
+      await open(session, `${pages}/scripted?embed=1`, 'document.getElementById("b")');
+      // A second listener on the link cancels, after routing was decided.
+      const seen = await evaluate(session, `(() => {
+        document.getElementById('a').addEventListener('click', (e) => e.stopPropagation());
+        document.getElementById('b').addEventListener('click', (e) => { e.cancelBubble = true; });
+        return ['a', 'b'].map((id) => {
+          const link = document.getElementById(id);
+          link.addEventListener('click', (e) => e.preventDefault());
+          link.click();
+          return link.getAttribute('target');
+        }).join();
+      })()`);
+      expect(seen).toBe('_blank,_blank');
+    }), 120_000);
+});
+
+describe.skipIf(!chrome)('sign-in and the device flow', () => {
+  test('still work under the opener policy', async () => {
+    const issuer = Bun.serve({
+      port: 0,
+      fetch(request) {
+        const url = new URL(request.url);
+        const back = new URL(url.searchParams.get('redirect_uri')!);
+        back.searchParams.set('code', 'c');
+        back.searchParams.set('state', url.searchParams.get('state')!);
+        return Response.redirect(back.toString(), 302);
+      },
+    });
+    const before = { issuer: setup.env.ACCOUNT_OIDC_ISSUER, fetch: setup.env.OIDC_FETCH };
+    // Another host name, so the sign-in really leaves the account's origin and returns.
+    setup.env.ACCOUNT_OIDC_ISSUER = `http://[::1]:${issuer.port}`;
+    setup.env.OIDC_FETCH = async (input) =>
+      String(input).endsWith('/token')
+        ? Response.json({ access_token: 't' })
+        : Response.json({ sub: 'user-a', email: 'owner@example.com', email_verified: true });
+    try {
+      await inBrowser('sign-in and device approval', async (session) => {
+        await session.send('Network.clearBrowserCookies');
+        const started = await (await fetch(`${account}/api/device/authorize`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ device_name: 'Laptop', scopes: ['pages:write'] }),
+        })).json() as { user_code: string; verification_uri: string };
+        await session.send('Page.navigate', { url: started.verification_uri });
+        await until(session, `location.pathname === "/device" && !!document.querySelector('input[name=user_code]')`);
+        expect(await evaluate(session, `document.querySelector('input[name=user_code]').value`)).toBe('');
+        await gesture(session, `document.querySelector('input[name=user_code]').value = ${JSON.stringify(started.user_code)}; document.querySelector('form').requestSubmit()`);
+        await until(session, 'document.body.textContent.includes("Device connected")');
+      });
+    } finally {
+      setup.env.ACCOUNT_OIDC_ISSUER = before.issuer;
+      setup.env.OIDC_FETCH = before.fetch;
+      issuer.stop(true);
+    }
+  }, 120_000);
 });

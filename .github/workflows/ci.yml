@@ -415,6 +415,8 @@ jobs:
           fi
           # The restore point a bad migration rolls back to:
           #   wrangler d1 time-travel restore agentkit-pages --bookmark=<this>
+          # Read "Deployment" in pages/worker/README.md first: a restore alone leaves
+          # pages published since then answering 404.
           bookmark=$(node node_modules/wrangler/bin/wrangler.js d1 time-travel info agentkit-pages --json | jq -er .bookmark)
           echo "D1 bookmark before migrations: $bookmark" | tee -a "$GITHUB_STEP_SUMMARY"
           node node_modules/wrangler/bin/wrangler.js d1 migrations apply agentkit-pages --remote

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { type Cloudflare, deleteOrphans, listOrphans, orphanKeys } from '../../pages/worker/tools/orphans.ts';
+import { type Cloudflare, deleteOrphans, deleteStale, listOrphans, listStale, orphanKeys } from '../../pages/worker/tools/orphans.ts';
 
 test('only account-page content without a row is an orphan', () => {
   const keys = [
@@ -98,3 +98,57 @@ test.each([['../secret'], ['pages/x/index.html'], ['UPPER'], ['a//b'], ['']])(
     expect(paths).toEqual([]);
   },
 );
+
+const OLD = '2000-01-01T00:00:00Z';
+const version = () => `pages/live/v/${crypto.randomUUID()}.html`;
+
+function bucketWith(objects: { key: string; last_modified?: string }[], rows: { slug: string; content_key: string | null }[]) {
+  const deleted: string[] = [];
+  const api: Cloudflare = async (path, init = {}) => {
+    if (init.method === 'DELETE') {
+      deleted.push(decodeURIComponent(path.split('/objects/')[1]!));
+      return { success: true };
+    }
+    if (path.includes('/d1/')) {
+      const { sql, params } = JSON.parse(String(init.body));
+      const found = sql.includes('WHERE') ? rows.filter((row) => row.slug === params[0]) : rows;
+      return { success: true, result: [{ results: found }] };
+    }
+    return { success: true, result: objects, result_info: { is_truncated: false } };
+  };
+  return { api, deleted };
+}
+
+test('objects a live page no longer points at are listed, recent ones left alone', async () => {
+  const current = version();
+  const left = version();
+  const stale = [left, 'pages/live/index.html'];
+  const { api, deleted } = bucketWith(
+    [
+      { key: current, last_modified: OLD },
+      { key: left, last_modified: OLD },
+      { key: 'pages/live/index.html', last_modified: OLD },
+      { key: version(), last_modified: new Date().toISOString() },
+      { key: version() },
+      { key: 'pages/older/index.html', last_modified: OLD },
+      { key: 'pages/gone/index.html', last_modified: OLD },
+    ],
+    [{ slug: 'live', content_key: current }, { slug: 'older', content_key: null }],
+  );
+  expect(await listStale(api)).toEqual(stale);
+  expect(await deleteStale(api, () => {})).toEqual(stale);
+  expect(deleted).toEqual(stale);
+});
+
+test('an object that becomes current before its delete is kept', async () => {
+  const back = version();
+  const rows = [{ slug: 'live', content_key: version() as string | null }];
+  const { api, deleted } = bucketWith([{ key: back, last_modified: OLD }], rows);
+  let reads = 0;
+  const flipping: Cloudflare = async (path, init) => {
+    if (path.includes('/d1/') && (reads += 1) > 1) rows[0]!.content_key = back;
+    return api(path, init);
+  };
+  expect(await deleteStale(flipping, () => {})).toEqual([]);
+  expect(deleted).toEqual([]);
+});

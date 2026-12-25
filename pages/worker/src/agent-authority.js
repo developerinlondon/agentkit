@@ -153,8 +153,9 @@ export async function transferTargetAllowed(env, userId, did) {
 /**
  * @param {Env} env @param {AgentPrincipal} principal @param {string} slug
  * @param {string | null | undefined} title @param {Row | null} existing
+ * @param {import("./pages-acl.js").Claimed} [claimed]
  */
-export async function agentClaim(env, principal, slug, title, existing) {
+export async function agentClaim(env, principal, slug, title, existing, claimed = undefined) {
   if (existing) {
     const refusal = await agentMayTouch(env, principal, existing, "publish");
     if (refusal) return refusal;
@@ -162,7 +163,7 @@ export async function agentClaim(env, principal, slug, title, existing) {
   const claim = await claimPage(env, slug, principal.user.id, title, {
     did: principal.did,
     quota: principal.user.agent_page_quota,
-  });
+  }, claimed);
   if (claim === "agent-quota") {
     return refuseAgent(env, {
       did: principal.did, slug, action: "publish", accountId: principal.user.id, reason: "agent-quota",
