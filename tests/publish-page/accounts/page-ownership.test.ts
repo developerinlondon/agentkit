@@ -1,7 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
-import { ACCOUNT_URL, publish } from '../account-harness.ts';
-import { rows, type Setup, setup, tool, useCoreKeys, view } from './core-mcp-harness.ts';
+import { ACCOUNT_URL, accountPost, pageAccessUrl, PAGES_URL, publish } from '../account-harness.ts';
+import {
+  agentDid,
+  linkOrg,
+  MATE,
+  ORG,
+  rows,
+  type Setup,
+  setup,
+  tool,
+  useCoreKeys,
+  view,
+} from './core-mcp-harness.ts';
 
 useCoreKeys();
 
@@ -53,5 +64,163 @@ describe('a share link never outlives the page it was made for', () => {
     expect(rows(s, 'SELECT share_generation AS n FROM pages')).toEqual([{ n: 1 }]);
     await worker.fetch(publish('device-a', 'updated', 'older'), s.env);
     expect(await (await view(s, link)).text()).toBe('updated');
+  });
+});
+
+// Runs `act` as the first statement matching `pattern` is prepared: after the
+// request's ownership check, before the write that relies on it.
+function meanwhile(s: Setup, pattern: RegExp, act: () => void) {
+  const database = s.env.DB;
+  const prepare = database.prepare.bind(database);
+  let fired = false;
+  database.prepare = (sql: string) => {
+    if (!fired && pattern.test(sql)) {
+      fired = true;
+      act();
+    }
+    return prepare(sql);
+  };
+  return () => fired;
+}
+
+const state = (s: Setup) =>
+  rows(s, 'SELECT owner_id, publisher_did, share_enabled, share_generation FROM pages WHERE slug = ?', 'p');
+const handTo = (s: Setup, owner: string, publisher: string | null) => () => {
+  s.database.sqlite.run('UPDATE pages SET owner_id = ?, publisher_did = ? WHERE slug = ?', [owner, publisher, 'p']);
+};
+const SHARE_WRITE = /UPDATE pages SET\s+share_/;
+
+async function ownPage(s: Setup, shared = false) {
+  await worker.fetch(publish('device-a', 'mine', 'p'), s.env);
+  if (shared) await shareLink(s, 'p');
+}
+
+async function manageToken(s: Setup) {
+  const { location } = await pageAccessUrl(s, 'p');
+  return new URL(location!).searchParams.get('manage')!;
+}
+
+const shareWrites: [string, boolean, (s: Setup) => Promise<() => Promise<Response>>][] = [
+  ['a device turning it on', false, async (s) => () => api(s, 'POST', 'p/share', { enabled: true })],
+  ['a device turning it off', true, async (s) => () => api(s, 'POST', 'p/share', { enabled: false })],
+  ['the dashboard', false, async (s) => () =>
+    worker.fetch(accountPost(`${ACCOUNT_URL}/api/pages/p/share`, { enabled: true }), s.env)],
+  ...(['enable', 'rotate', 'off'] as const).map((action) =>
+    [`the share menu: ${action}`, action !== 'enable', async (s: Setup) => {
+      const manage = await manageToken(s);
+      return () =>
+        worker.fetch(
+          new Request(`${PAGES_URL}/api/pages/p/share`, {
+            method: 'POST',
+            headers: { origin: PAGES_URL, authorization: `Bearer ${manage}`, 'content-type': 'application/json' },
+            body: JSON.stringify({ action }),
+          }),
+          s.env,
+        );
+    }] as [string, boolean, (s: Setup) => Promise<() => Promise<Response>>]
+  ),
+];
+
+describe('a write lands only on the page whose ownership was checked', () => {
+  for (const [name, shared, prepare] of shareWrites) {
+    test(`sharing, ${name}: the page changed owner meanwhile`, async () => {
+      const s = await setup();
+      await ownPage(s, shared);
+      const send = await prepare(s);
+      let after: unknown;
+      const fired = meanwhile(s, SHARE_WRITE, () => {
+        handTo(s, 'user-b', null)();
+        after = state(s);
+      });
+      expect((await send()).status).toBe(404);
+      expect(fired()).toBe(true);
+      expect(state(s)).toEqual(after as Record<string, unknown>[]);
+    });
+  }
+
+  for (const enabled of [true, false]) {
+    test(`sharing by an agent (enabled ${enabled}): the page changed publisher meanwhile`, async () => {
+      const s = await setup();
+      await tool(s, 'publish_page', { html: 'mine', slug: 'p', share: !enabled });
+      let after: unknown;
+      meanwhile(s, SHARE_WRITE, () => {
+        handTo(s, `neutroncore-org:${ORG}`, MATE)();
+        after = state(s);
+      });
+      expect(await tool(s, 'share_page', { slug: 'p', enabled })).toMatchObject({ ok: false });
+      expect(state(s)).toEqual(after as Record<string, unknown>[]);
+    });
+  }
+
+  test('publish with share: the page changed publisher meanwhile', async () => {
+    const s = await setup();
+    meanwhile(s, SHARE_WRITE, handTo(s, 'user-b', agentDid('org_beta')));
+    const result = await tool(s, 'publish_page', { html: 'mine', slug: 'p', share: true });
+    expect(result.share_error).toBeDefined();
+    expect(state(s)).toMatchObject([{ owner_id: 'user-b', share_enabled: 0 }]);
+  });
+
+  test('a device delete: the row changed owner meanwhile', async () => {
+    const s = await setup();
+    await ownPage(s);
+    meanwhile(s, /DELETE FROM pages|INTO released_slugs/, handTo(s, 'user-b', null));
+    await api(s, 'DELETE', 'p');
+    expect(state(s)).toMatchObject([{ owner_id: 'user-b' }]);
+    expect(rows(s, 'SELECT slug FROM released_slugs')).toEqual([]);
+  });
+
+  test('an agent delete: the row changed publisher meanwhile', async () => {
+    const s = await setup();
+    linkOrg(s, ORG);
+    await tool(s, 'publish_page', { html: 'mine', slug: 'p' });
+    meanwhile(s, /DELETE FROM pages|INTO released_slugs/, handTo(s, 'user-a', MATE));
+    await tool(s, 'delete_page', { slug: 'p' });
+    expect(state(s)).toMatchObject([{ publisher_did: MATE }]);
+    expect(rows(s, 'SELECT slug FROM released_slugs')).toEqual([]);
+  });
+});
+
+describe('a deleted slug stays with the account that had it', () => {
+  async function released(s: Setup) {
+    await tool(s, 'publish_page', { html: 'first', slug: 'p' });
+    expect(await tool(s, 'delete_page', { slug: 'p' })).toMatchObject({ ok: true });
+  }
+
+  test('no other account, device or organisation, can take it', async () => {
+    const s = await setup();
+    await released(s);
+    const other = await worker.fetch(publish('device-b', 'theirs', 'p'), s.env);
+    expect(other.status).toBe(403);
+    const users = rows(s, 'SELECT id FROM users').length;
+    expect(await tool(s, 'publish_page', { html: 'theirs', slug: 'p' }, agentDid('org_beta')))
+      .toMatchObject({ ok: false, error: 'slug_taken' });
+    expect(rows(s, 'SELECT id FROM users').length).toBe(users);
+    expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
+    expect(s.pages.writes.has('pages/p/index.html')).toBe(false);
+  });
+
+  test('the check is part of the insert, not only asked beforehand', async () => {
+    const s = await setup();
+    meanwhile(s, /INSERT INTO pages/, () => {
+      s.database.sqlite.run('INSERT INTO released_slugs (slug, owner_id) VALUES (?, ?)', ['p', 'user-b']);
+    });
+    expect((await worker.fetch(publish('device-a', 'x', 'p'), s.env)).status).toBe(403);
+    expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
+  });
+
+  test('its own account can publish it again, and delete it again', async () => {
+    const s = await setup();
+    await released(s);
+    expect(await tool(s, 'publish_page', { html: 'second', slug: 'p' }, MATE)).toMatchObject({ ok: true });
+    expect(await tool(s, 'delete_page', { slug: 'p' }, MATE)).toMatchObject({ ok: true });
+    expect(rows(s, 'SELECT owner_id FROM released_slugs')).toEqual([{ owner_id: `neutroncore-org:${ORG}` }]);
+  });
+
+  test('a device owner keeps theirs the same way', async () => {
+    const s = await setup();
+    await ownPage(s);
+    await api(s, 'DELETE', 'p');
+    expect((await worker.fetch(publish('device-b', 'theirs', 'p'), s.env)).status).toBe(403);
+    expect((await worker.fetch(publish('device-a', 'again', 'p'), s.env)).status).toBe(200);
   });
 });

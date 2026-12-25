@@ -345,7 +345,8 @@ async function handleDelete(request, env, slug) {
       if (refusal) return refusal;
     } else if (page.owner_id !== gate.user.id) return new Response("forbidden\n", { status: 403 });
   }
-  const removed = await removePage(env, gate.key, slug, gate.user?.id);
+  const holder = gate.user ? { ownerId: gate.user.id, publisher: gate.agent?.did } : null;
+  const removed = await removePage(env, gate.key, slug, holder);
   if (removed === "missing") return new Response("not found\n", { status: 404 });
   if (removed === "stuck") return new Response("content still present; page record kept\n", { status: 500 });
   if (gate.agent) {
@@ -382,7 +383,8 @@ async function shareByAgent(request, env, slug, bearer) {
   }
   const refusal = await agentMayTouch(env, agent, await pageRecord(env, slug), "share");
   if (refusal) return refusal;
-  const response = await rateLimitedShareChange(request, env, slug, `share:${agent.did}`, "agent_write_limits");
+  const holder = { ownerId: agent.user.id, publisher: agent.did };
+  const response = await rateLimitedShareChange(request, env, slug, holder, `share:${agent.did}`, "agent_write_limits");
   if (response.ok) await audit(env, { ...row, outcome: "ok" });
   return response;
 }
@@ -399,7 +401,7 @@ async function shareByDevice(request, env, slug, bearer) {
   if (!page || page.owner_id !== credential.user.id) {
     return new Response("not found\n", { status: 404 });
   }
-  return rateLimitedShareChange(request, env, slug, credential.tokenHash);
+  return rateLimitedShareChange(request, env, slug, { ownerId: credential.user.id }, credential.tokenHash);
 }
 
 /** @param {Awaited<ReturnType<typeof setShareLink>>} result */
@@ -409,8 +411,11 @@ function shareChangeResponse(result) {
   return Response.json({ ok: true, ...result });
 }
 
-/** @param {Request} request @param {Env} env @param {string} slug @param {string} limiterKey @param {string} [limiterTable] */
-async function rateLimitedShareChange(request, env, slug, limiterKey, limiterTable) {
+/**
+ * @param {Request} request @param {Env} env @param {string} slug
+ * @param {import("./pages-acl.js").Holder} holder @param {string} limiterKey @param {string} [limiterTable]
+ */
+async function rateLimitedShareChange(request, env, slug, holder, limiterKey, limiterTable) {
   const rate = await consumeDeviceWrite(env, limiterKey, limiterTable);
   if (!rate.allowed) {
     return new Response("share write rate exceeded\n", {
@@ -420,7 +425,7 @@ async function rateLimitedShareChange(request, env, slug, limiterKey, limiterTab
   }
   const body = await requestBody(request);
   const enabled = body.enabled === true || body.enabled === "true";
-  return shareChangeResponse(await setShareLink(env, slug, enabled ? "enable" : "off"));
+  return shareChangeResponse(await setShareLink(env, slug, enabled ? "enable" : "off", holder));
 }
 
 /** @param {Request} request @param {Env} env @param {string} slug */
@@ -428,10 +433,11 @@ async function handleShare(request, env, slug) {
   const bearer = bearerToken(request);
   if (bearer) return shareByDevice(request, env, slug, bearer);
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
-  if (!(await ownerPage(request, env, slug))) return new Response("not found\n", { status: 404 });
+  const owned = await ownerPage(request, env, slug);
+  if (!owned) return new Response("not found\n", { status: 404 });
   const body = await requestBody(request);
   const enabled = body.enabled === true || body.enabled === "true";
-  const result = await setShareLink(env, slug, enabled ? "enable" : "off");
+  const result = await setShareLink(env, slug, enabled ? "enable" : "off", { ownerId: owned.user.id });
   if (!result.error && !request.headers.get("content-type")?.startsWith("application/json")) {
     // The dashboard shows the derived link persistently, so the form flow just
     // returns to it — no one-shot reveal cookie needed any more.
@@ -895,7 +901,7 @@ async function handleOwnerShare(request, env, slug) {
       headers: { "retry-after": String(rate.retryAfter) },
     });
   }
-  return shareChangeResponse(await setShareLink(env, slug, mode));
+  return shareChangeResponse(await setShareLink(env, slug, mode, { ownerId: page.owner_id }));
 }
 
 export default {

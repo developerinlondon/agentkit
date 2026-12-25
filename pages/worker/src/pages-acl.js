@@ -13,6 +13,27 @@ export async function pageRecord(env, slug) {
   ).bind(slug).first();
 }
 
+/**
+ * Who a write was authorised for. `publisher` is the agent's DID; absent for
+ * the owner, who may act on any page of theirs.
+ * @typedef {{ ownerId: string, publisher?: string | null }} Holder
+ */
+
+// Repeated inside each write, so a page that changed hands after the ownership
+// check is left alone. Binds: owner, publisher, publisher.
+export const HELD = "owner_id = ? AND (? IS NULL OR publisher_did = ?)";
+
+/** @param {Holder} holder */
+export function heldBy(holder) {
+  return [holder.ownerId, holder.publisher ?? null, holder.publisher ?? null];
+}
+
+/** @param {Env} env @param {string} slug @param {string | null} userId */
+export async function slugReserved(env, slug, userId) {
+  const released = await env.DB.prepare("SELECT owner_id FROM released_slugs WHERE slug = ?").bind(slug).first();
+  return Boolean(released) && released?.owner_id !== userId;
+}
+
 // `agent` is { did, quota } when an AgentID agent publishes: the row records
 // the DID, and agents together stay under the owner's agent page quota.
 /**
@@ -32,12 +53,14 @@ export async function claimPage(env, slug, userId, title, agent = null) {
       `INSERT INTO pages (slug, owner_id, publisher_did, title, visibility, created_at, updated_at, share_generation)
        SELECT ?, ?, ?, ?, 'private', ?, ?, abs(random() % 1000000000000)
         WHERE (SELECT COUNT(*) FROM pages WHERE owner_id = ?) < ?
-          AND (? IS NULL OR (SELECT COUNT(*) FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL) < ?)`,
+          AND (? IS NULL OR (SELECT COUNT(*) FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL) < ?)
+          AND NOT EXISTS (SELECT 1 FROM released_slugs WHERE slug = ? AND owner_id <> ?)`,
     ).bind(
       slug, userId, agent?.did ?? null, title || null, now, now, userId, limit,
-      agent?.did ?? null, userId, agent?.quota ?? 0,
+      agent?.did ?? null, userId, agent?.quota ?? 0, slug, userId,
     ).run();
     if (result.meta.changes === 1) return "claimed";
+    if (await slugReserved(env, slug, userId)) return "forbidden";
     if (!agent) return "quota";
     const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ?").bind(userId).first();
     return owned && owned.n < limit ? "agent-quota" : "quota";
@@ -50,13 +73,17 @@ export async function claimPage(env, slug, userId, title, agent = null) {
   ).bind(title || null, now, slug, userId, agent?.did ?? null, agent?.did ?? null).run();
   return updated.meta.changes === 1 ? "claimed" : "forbidden";
 }
-/** @param {Env} env @param {string} slug @param {string} userId */
-export async function deletePageRecord(env, slug, userId) {
-  const existing = await pageRecord(env, slug);
-  if (!existing) return "missing";
-  if (existing.owner_id !== userId) return "forbidden";
-  await env.DB.prepare("DELETE FROM pages WHERE slug = ?").bind(slug).run();
-  return "deleted";
+// The reservation and the delete are one transaction, under one condition.
+/** @param {Env} env @param {string} slug @param {Holder} holder */
+export async function deletePageRecord(env, slug, holder) {
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO released_slugs (slug, owner_id)
+       SELECT slug, owner_id FROM pages WHERE slug = ? AND ${HELD}
+       ON CONFLICT(slug) DO UPDATE SET owner_id = excluded.owner_id`,
+    ).bind(slug, ...heldBy(holder)),
+    env.DB.prepare(`DELETE FROM pages WHERE slug = ? AND ${HELD}`).bind(slug, ...heldBy(holder)),
+  ]);
 }
 // `owner` is true only for a capability minted to the owner's own account —
 // share-link bearers and legacy public reads stay indistinguishable from any

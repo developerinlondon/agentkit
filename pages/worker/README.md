@@ -60,6 +60,9 @@ each document gets an opaque origin of its own. A page's script therefore has no
 `sessionStorage`, cookies, IndexedDB or service worker (they throw `SecurityError`), and cannot
 reach another page, window or frame on the host. Inline scripts, downloads and new tabs work.
 
+A deleted page's slug stays with the account that had it (`released_slugs`): that account can
+publish it again, no other can.
+
 A page with no `pages` row is denied, for reading and for publishing: content stored without a
 row has no known owner, so no account may claim it. Every page published before accounts existed
 has a row in its owner's account; the three examples linked from the public Pages index are rows

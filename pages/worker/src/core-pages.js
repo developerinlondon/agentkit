@@ -5,7 +5,7 @@ import { MAX_HTML_BYTES } from "./core-args.js";
 import { done, fitText, jsonBytes, refusal, roomIn } from "./core-reply.js";
 import { coreDidPrefix } from "./core-token.js";
 import { removePage, storePage } from "./page-store.js";
-import { claimPage, pageRecord } from "./pages-acl.js";
+import { claimPage, pageRecord, slugReserved } from "./pages-acl.js";
 import { setShareLink, shareState, shareUrl } from "./share-links.js";
 
 /** @typedef {import("./env").Env} Env */
@@ -73,7 +73,8 @@ function generatedSlug() {
 /** @param {Env} env @param {Caller} caller @param {Row | null} account @param {string} slug @param {Row | null} existing */
 async function publishRefusal(env, caller, account, slug, existing) {
   if (!existing) {
-    return await env.PAGES.head(pageKey(slug)) ? refusal("slug_taken", SLUG_TAKEN) : null;
+    const taken = await env.PAGES.head(pageKey(slug)) || await slugReserved(env, slug, account?.id ?? null);
+    return taken ? refusal("slug_taken", SLUG_TAKEN) : null;
   }
   if (existing.publisher_did === caller.did && visible(caller, account, existing)) return null;
   const mate = visible(caller, account, existing);
@@ -83,11 +84,11 @@ async function publishRefusal(env, caller, account, slug, existing) {
   );
 }
 
-/** @param {Env} env @param {Row} account @param {string} slug */
-async function turnShareOn(env, account, slug) {
+/** @param {Env} env @param {Caller} caller @param {Row} account @param {string} slug */
+async function turnShareOn(env, caller, account, slug) {
   if (account.agents_may_share !== 1) return { share_error: `sharing_off: ${SHARING_OFF}` };
   try {
-    const result = await setShareLink(env, slug, "enable");
+    const result = await setShareLink(env, slug, "enable", { ownerId: account.id, publisher: caller.did });
     if (result.error) return { share_error: `share_failed: ${result.error}` };
     return {};
   } catch (error) {
@@ -125,7 +126,7 @@ export async function publishPage(env, caller, args) {
   });
   if (stored !== "stored") return claimRefusal(env, caller, account, slug, stored);
   await record(env, caller, account, slug, "publish");
-  const shareResult = args.share ? await turnShareOn(env, account, slug) : {};
+  const shareResult = args.share ? await turnShareOn(env, caller, account, slug) : {};
   if (args.share && !shareResult.share_error) await record(env, caller, account, slug, "share");
   return done({
     slug, url: pageUrl(env, slug), ...await shareFields(env, slug), updated: Boolean(existing), ...shareResult,
@@ -242,7 +243,8 @@ export async function sharePage(env, caller, args) {
   }
   const perAccount = await limited(env, account.id, "account_agent_write_limits");
   if (perAccount) return perAccount;
-  const result = await setShareLink(env, args.slug, args.enabled ? "enable" : "off");
+  const holder = { ownerId: account.id, publisher: caller.did };
+  const result = await setShareLink(env, args.slug, args.enabled ? "enable" : "off", holder);
   if (result.error) return refusal("share_failed", `could not change sharing: ${result.error}`);
   await record(env, caller, account, args.slug, "share");
   return done({ slug: args.slug, ...await shareFields(env, args.slug) });
@@ -257,7 +259,8 @@ export async function deletePage(env, caller, args) {
   if (!account || owned.refused) return owned.refused;
   const perAccount = await limited(env, account.id, "account_agent_write_limits");
   if (perAccount) return perAccount;
-  const removed = await removePage(env, pageKey(args.slug), args.slug, account.id);
+  const holder = { ownerId: account.id, publisher: caller.did };
+  const removed = await removePage(env, pageKey(args.slug), args.slug, holder);
   if (removed === "missing") return refusal("not_found", "that page has no content; publish it again, then delete it");
   if (removed === "stuck") return refusal("delete_failed", "the content is still present; try again");
   await record(env, caller, account, args.slug, "delete");
