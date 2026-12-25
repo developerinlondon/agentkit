@@ -72,6 +72,22 @@ export function bucket() {
   };
 }
 
+type Store = Awaited<ReturnType<typeof accountEnv>>;
+
+/** The page's current content: the object its row points at. */
+export function content(setup: Store, slug: string) {
+  const row = setup.database.sqlite.query('SELECT content_key FROM pages WHERE slug = ?').get(slug) as
+    | { content_key: string | null }
+    | null;
+  return setup.pages.writes.get(row?.content_key ?? `pages/${slug}/index.html`)?.body;
+}
+
+/** Every object held for a slug, whether or not a row points at it. */
+export function objects(setup: Store, slug: string) {
+  const own = new RegExp(`^pages/${slug}/(index|v/[0-9a-f-]{36})\\.html$`);
+  return [...setup.pages.writes.keys()].filter((key) => own.test(key));
+}
+
 export async function digest(value: string) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');

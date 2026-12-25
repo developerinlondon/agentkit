@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
-import { ACCOUNT_URL, accountPost, pageAccessUrl, PAGES_URL, publish } from '../account-harness.ts';
+import { ACCOUNT_URL, accountPost, pageAccessUrl, PAGES_URL, publish, content, objects } from '../account-harness.ts';
 import {
   agentDid,
   linkOrg,
@@ -196,7 +196,7 @@ describe('a deleted slug stays with the account that had it', () => {
       .toMatchObject({ ok: false, error: 'slug_taken' });
     expect(rows(s, 'SELECT id FROM users').length).toBe(users);
     expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
-    expect(s.pages.writes.has('pages/p/index.html')).toBe(false);
+    expect(objects(s, 'p')).toEqual([]);
   });
 
   test('the check is part of the insert, not only asked beforehand', async () => {
@@ -268,14 +268,14 @@ describe('a failure part way leaves nothing stuck', () => {
     const other = await setup();
     meanwhile(other, /INSERT INTO pages/, rival(other, 'user-b', null));
     expect((await worker.fetch(publish('device-a', 'x', 'p'), other.env)).status).toBe(403);
-    expect(other.pages.writes.has('pages/p/index.html')).toBe(false);
+    expect(objects(other, 'p')).toEqual([]);
   });
 
   test('losing a new slug to yourself publishes as an update', async () => {
     const s = await setup();
     meanwhile(s, /INSERT INTO pages/, rival(s, 'user-a', null));
     expect((await worker.fetch(publish('device-a', 'x', 'p'), s.env)).status).toBe(200);
-    expect(s.pages.writes.get('pages/p/index.html')?.body).toBe('x');
+    expect(content(s, 'p')).toBe('x');
   });
 
   test('an audit entry that cannot be written does not fail a finished action', async () => {

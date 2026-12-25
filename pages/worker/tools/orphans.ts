@@ -4,7 +4,8 @@ import { SLUG_RE } from "../src/slug.js";
 
 const DATABASE_ID = "4b11c774-698c-4bd8-b31f-77552b5bbab6";
 const BUCKET = "agentkit-pages";
-const PAGE_KEY = /^pages\/(.+)\/index\.html$/;
+// `<slug>/index.html` from before content keys, `<slug>/v/<uuid>.html` since.
+const PAGE_KEY = /^pages\/(.+?)\/(?:index|v\/[0-9a-f-]{36})\.html$/;
 
 export type Cloudflare = (path: string, init?: RequestInit) => Promise<any>;
 
@@ -25,16 +26,21 @@ async function query(cloudflare: Cloudflare, sql: string, params: string[] = [])
   return results;
 }
 
-export async function listOrphans(cloudflare: Cloudflare): Promise<string[]> {
+async function objectKeys(cloudflare: Cloudflare, prefix: string): Promise<string[]> {
   const keys: string[] = [];
   let cursor = "";
   do {
     const page = await cloudflare(
-      `/r2/buckets/${BUCKET}/objects?prefix=pages/&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      `/r2/buckets/${BUCKET}/objects?prefix=${prefix}&per_page=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
     );
     keys.push(...page.result.map((object: { key: string }) => object.key));
     cursor = page.result_info?.is_truncated ? page.result_info.cursor : "";
   } while (cursor);
+  return keys;
+}
+
+export async function listOrphans(cloudflare: Cloudflare): Promise<string[]> {
+  const keys = await objectKeys(cloudflare, "pages/");
   const rows = await query(cloudflare, "SELECT slug FROM pages") as { slug: string }[];
   if (rows.length === 0) throw new Error("D1 returned no pages at all; refusing to call every page an orphan");
   return orphanKeys(keys, new Set(rows.map((row) => row.slug)));
@@ -52,10 +58,13 @@ export async function deleteOrphans(cloudflare: Cloudflare, slugs: string[], log
   }
   const deleted: string[] = [];
   for (const slug of slugs) {
-    const key = `pages/${slug}/index.html`;
-    await cloudflare(`/r2/buckets/${BUCKET}/objects/${encodeURIComponent(key)}`, { method: "DELETE" });
-    log(`deleted ${key}`);
-    deleted.push(key);
+    // The prefix also lists nested slugs, so each key is matched back to its own.
+    const keys = await objectKeys(cloudflare, `pages/${slug}/`);
+    for (const key of keys.filter((found) => PAGE_KEY.exec(found)?.[1] === slug)) {
+      await cloudflare(`/r2/buckets/${BUCKET}/objects/${encodeURIComponent(key)}`, { method: "DELETE" });
+      log(`deleted ${key}`);
+      deleted.push(key);
+    }
   }
   return deleted;
 }

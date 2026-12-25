@@ -3,7 +3,7 @@ import worker from '../../../pages/worker/src/worker.js';
 import { ensureOrgAccount } from '../../../pages/worker/src/core-account.js';
 import { fitText } from '../../../pages/worker/src/core-reply.js';
 import { resolveSignIn } from '../../../pages/worker/src/identities.js';
-import { ACCOUNT_URL, PAGES_URL, accountPost, digest, pageAccessUrl, publish, signedIn } from '../account-harness.ts';
+import { ACCOUNT_URL, PAGES_URL, accountPost, digest, pageAccessUrl, publish, signedIn, content, objects } from '../account-harness.ts';
 import {
   AGENT,
   MATE,
@@ -98,7 +98,7 @@ describe('publishing', () => {
     const s = await setup();
     s.pages.writes.set('pages/orphan/index.html', { body: 'someone else' });
     expect(await tool(s, 'publish_page', { html: HTML, slug: 'orphan' })).toMatchObject({ ok: false, error: 'slug_taken' });
-    expect(s.pages.writes.get('pages/orphan/index.html')?.body).toBe('someone else');
+    expect(content(s, 'orphan')).toBe('someone else');
     expect(rows(s, 'SELECT id FROM users').length).toBe(2);
   });
 
@@ -119,7 +119,7 @@ describe('publishing', () => {
     const result = await tool(s, 'publish_page', { html: HTML, slug: 'half', share: true });
     expect(result).toMatchObject({ ok: true, shared: false, share_url: null });
     expect(result.share_error).toStartWith('share_failed');
-    expect(s.pages.writes.has('pages/half/index.html')).toBe(true);
+    expect(objects(s, 'half')).toHaveLength(1);
   });
 
   test('an owner who turned agent sharing off gets a published, unshared page', async () => {
@@ -207,7 +207,7 @@ describe('reading and listing', () => {
       expect(await tool(s, name, args, MATE)).toMatchObject({ ok: false, error: 'not_yours' });
     }
     expect(written(s).pages).toEqual(before);
-    expect(s.pages.writes.get('pages/mine/index.html')?.body).toBe(HTML);
+    expect(content(s, 'mine')).toBe(HTML);
   });
 
   async function reply(s: Setup, name: string, args: unknown) {
@@ -348,7 +348,7 @@ describe('publishing with share false', () => {
     );
     const result = await tool(s, 'publish_page', { html: 'private words', slug: 'note', share: false });
     expect(result).toMatchObject({ ok: false, error: 'share_failed' });
-    expect(s.pages.writes.get('pages/note/index.html')?.body).toBe('public words');
+    expect(content(s, 'note')).toBe('public words');
   });
 
   test('leaving share out keeps the link, and an owner who bars agent sharing can still be obeyed', async () => {
@@ -401,7 +401,7 @@ describe('sharing and deleting', () => {
 
 async function untouchable(s: Setup, slug: string, title: string, agent: string) {
   const before = written(s).pages;
-  const body = s.pages.writes.get(`pages/${slug}/index.html`)?.body;
+  const body = content(s, `${slug}`);
   const listed = await tool(s, 'list_pages', {}, agent);
   expect(listed.pages.map((page: Result) => page.slug)).not.toContain(slug);
   for (const [name, args, error] of [
@@ -415,7 +415,7 @@ async function untouchable(s: Setup, slug: string, title: string, agent: string)
     expect(JSON.stringify(result)).not.toContain(title);
   }
   expect(written(s).pages).toEqual(before);
-  expect(s.pages.writes.get(`pages/${slug}/index.html`)?.body).toBe(body);
+  expect(content(s, `${slug}`)).toBe(body);
 }
 
 describe('what stays out of reach', () => {
@@ -517,7 +517,7 @@ describe('limits are readable refusals', () => {
       const before = written(s).pages;
       expect(await tool(s, name, args)).toMatchObject({ ok: false, error: 'rate_limited' });
       expect(written(s).pages).toEqual(before);
-      expect(s.pages.writes.get('pages/one/index.html')?.body).toBe(HTML);
+      expect(content(s, 'one')).toBe(HTML);
     });
   }
 });

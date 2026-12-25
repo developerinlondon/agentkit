@@ -60,6 +60,15 @@ each document gets an opaque origin of its own. A page's script therefore has no
 `sessionStorage`, cookies, IndexedDB or service worker (they throw `SecurityError`), and cannot
 reach another page, window or frame on the host. Inline scripts, downloads and new tabs work.
 
+The owner reads a page inside a sandboxed frame, where a link cannot navigate: the page it names
+would refuse to be framed. The Worker adds a small script to the framed copy only, which sends
+links that leave the page to a new tab (`rel="noopener"`). In-page `#` links stay, and pages need
+no republishing. Navigation a script starts itself (`location.href = ...`) is not covered.
+
+Each publish stores a new object and then points the row at it (`content_key`), so a slow write
+never replaces newer content. A publish that finds its page deleted or handed on discards what it
+stored and answers 409 (`conflict` for Core).
+
 A deleted page's slug stays with the account that had it (`released_slugs`): that account can
 publish it again, no other can. An account holds at most 1000 such slugs; past that, a deleted
 slug is free for anyone.

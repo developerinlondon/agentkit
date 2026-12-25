@@ -4,7 +4,7 @@ import { ensureOrgAccount, orgAccount } from "./core-account.js";
 import { MAX_HTML_BYTES } from "./core-args.js";
 import { done, fitText, jsonBytes, refusal, roomIn } from "./core-reply.js";
 import { coreDidPrefix } from "./core-token.js";
-import { removePage, storePage } from "./page-store.js";
+import { legacyKey, readContent, removePage, storePage } from "./page-store.js";
 import { claimPage, pageRecord, slugReserved } from "./pages-acl.js";
 import { setShareLink, shareState, shareUrl } from "./share-links.js";
 
@@ -17,9 +17,6 @@ const SHARING_OFF = "the account owner has not allowed agents to share pages; as
 const NOT_FOUND = "no page of your organisation has that slug; see list_pages";
 const NOT_YOURS = "another agent published that page; you can read it but only change pages you published";
 const SLUG_TAKEN = "that slug is taken; choose another, or omit slug for a random one";
-
-/** @param {string} slug */
-const pageKey = (slug) => `pages/${slug}/index.html`;
 
 /** @param {Env} env @param {string} slug */
 const pageUrl = (env, slug) => `${env.PAGES_URL}/${slug}`;
@@ -73,7 +70,7 @@ function generatedSlug() {
 /** @param {Env} env @param {Caller} caller @param {Row | null} account @param {string} slug @param {Row | null} existing */
 async function publishRefusal(env, caller, account, slug, existing) {
   if (!existing) {
-    const taken = await env.PAGES.head(pageKey(slug)) || await slugReserved(env, slug, account?.id ?? null);
+    const taken = await env.PAGES.head(legacyKey(slug)) || await slugReserved(env, slug, account?.id ?? null);
     return taken ? refusal("slug_taken", SLUG_TAKEN) : null;
   }
   if (existing.publisher_did === caller.did && visible(caller, account, existing)) return null;
@@ -134,8 +131,9 @@ export async function publishPage(env, caller, args) {
     if (held) return held;
   }
   const title = args.title?.trim() || existing?.title;
-  const stored = await storePage(env, pageKey(slug), body, {
+  const stored = await storePage(env, slug, body, {
     existing,
+    holder: { ownerId: account.id, publisher: caller.did },
     claim: () => claimPage(env, slug, account.id, title, { did: caller.did, quota: account.agent_page_quota }),
   });
   if (stored !== "stored") return claimRefusal(env, caller, account, slug, stored);
@@ -149,6 +147,7 @@ export async function publishPage(env, caller, args) {
 
 /** @param {Env} env @param {Caller} caller @param {Row} account @param {string} slug @param {string} claim */
 function claimRefusal(env, caller, account, slug, claim) {
+  if (claim === "changed") return refusal("conflict", "the page changed while publishing; read it and try again");
   const [error, message] = claim === "agent-quota"
     ? ["quota", "agent page quota reached; delete a page, or ask the owner to raise it in the dashboard"]
     : claim === "quota"
@@ -232,7 +231,7 @@ export async function readPage(env, caller, args) {
   const account = await orgAccount(env, caller.org);
   const page = await pageRecord(env, args.slug);
   if (!page || !visible(caller, account, page)) return refusal("not_found", NOT_FOUND);
-  const object = await env.PAGES.get(pageKey(args.slug));
+  const object = await readContent(env, args.slug, page);
   if (!object) return refusal("not_found", "that page has no content; publish it again");
   const full = await new Response(object.body).text();
   const offset = args.offset ?? 0;
@@ -275,7 +274,7 @@ export async function deletePage(env, caller, args) {
   const perAccount = await limited(env, account.id, "account_agent_write_limits");
   if (perAccount) return perAccount;
   const holder = { ownerId: account.id, publisher: caller.did };
-  const removed = await removePage(env, pageKey(args.slug), args.slug, holder, { dropEmptyRow: true });
+  const removed = await removePage(env, args.slug, holder, { dropEmptyRow: true });
   if (removed === "stuck") return refusal("delete_failed", "the content is still present; try again");
   await record(env, caller, account, args.slug, "delete");
   return done({ deleted: args.slug });

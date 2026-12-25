@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
-import { ACCOUNT_URL, accountEnv, openDatabases, PAGES_URL, publish } from '../account-harness.ts';
+import { ACCOUNT_URL, accountEnv, openDatabases, PAGES_URL, publish, content } from '../account-harness.ts';
 
 afterEach(() => {
   for (const database of openDatabases.splice(0)) database.close();
@@ -33,7 +33,7 @@ test.each(['skill-test', 'design/agentkit-pages', '0f50a9187f053ad1a416'])(
     expect((await worker.fetch(new Request(`${PAGES_URL}/${slug}`), setup.env)).status).toBe(404);
     const takeover = await worker.fetch(publish('device-a', '<h1>replaced</h1>', slug), setup.env);
     expect(takeover.status).toBe(403);
-    expect(setup.pages.writes.get(`pages/${slug}/index.html`)?.body).toBe('<h1>original</h1>');
+    expect(content(setup, `${slug}`)).toBe('<h1>original</h1>');
     expect(setup.database.sqlite.query('SELECT COUNT(*) AS n FROM pages WHERE slug = ?').get(slug)).toEqual({ n: 0 });
   },
 );

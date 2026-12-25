@@ -38,6 +38,12 @@ test('an empty or shapeless D1 answer makes listing fail, not call every page an
   await expect(listOrphans(fake(() => null).api)).rejects.toThrow('without a result set');
 });
 
+test('a versioned object is an orphan only when its slug has no row', () => {
+  const kept = `pages/kept/v/${crypto.randomUUID()}.html`;
+  const gone = `pages/nested/gone/v/${crypto.randomUUID()}.html`;
+  expect(orphanKeys([kept, gone], new Set(['kept']))).toEqual([gone]);
+});
+
 test('listing names only the slugs without a row', async () => {
   expect(await listOrphans(fake(() => [{ slug: 'a' }]).api)).toEqual(['pages/b/index.html']);
 });
@@ -58,9 +64,11 @@ test('the R2 cursor is URL-encoded', async () => {
 });
 
 test('delete removes exactly the named slugs once each is confirmed rowless', async () => {
-  const { api, deleted } = fake(() => []);
-  expect(await deleteOrphans(api, ['b', 'x/y'], () => {})).toEqual(['pages/b/index.html', 'pages/x/y/index.html']);
-  expect(deleted).toEqual(['pages/b/index.html', 'pages/x/y/index.html']);
+  const version = `pages/b/v/${crypto.randomUUID()}.html`;
+  const { api, deleted } = fake(() => [], ['pages/b/index.html', version, 'pages/b/nested/index.html', 'pages/x/y/index.html']);
+  const named = ['pages/b/index.html', version, 'pages/x/y/index.html'];
+  expect(await deleteOrphans(api, ['b', 'x/y'], () => {})).toEqual(named);
+  expect(deleted).toEqual(named);
 });
 
 test('a named slug that has a row stops the run before anything is deleted', async () => {
