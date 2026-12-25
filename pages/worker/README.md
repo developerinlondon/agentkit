@@ -63,7 +63,9 @@ reach another page, window or frame on the host. Inline scripts, downloads and n
 The owner reads a page inside a sandboxed frame, where a link cannot navigate: the page it names
 would refuse to be framed. The Worker adds a small script to the framed copy only, which sends
 links that leave the page to a new tab (`rel="noopener"`). In-page `#` links stay, and pages need
-no republishing. Navigation a script starts itself (`location.href = ...`) is not covered.
+no republishing. Navigation a script starts itself (`location.href = ...`) is not covered, nor is
+a page that calls `Event.prototype.stopImmediatePropagation` directly, or
+`Event.prototype.stopPropagation` from a window capture listener: its own links stay blank.
 
 Each publish stores a new object and then points the row at it (`content_key`), so a slow write
 never replaces newer content. A publish that finds its page deleted or handed on discards what it
@@ -85,6 +87,10 @@ anyone. `bun pages/worker/tools/orphans.ts` lists it (read-only), and
 that list, after rechecking each against D1; a slug that has a row, or a failed check, stops the
 run with nothing deleted. Both use the Pages deploy token in `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID`.
+
+`orphans.ts --stale` lists objects a live page no longer points at (a discard that failed, or a
+publish that died between storing and pointing), and `--delete-stale --confirm` removes them after
+rechecking each row. Objects younger than an hour are left alone.
 
 Every deploy ends with `tools/check-live.ts`: the three examples must answer 200 anonymously and a
 made-up slug 404, or the run fails.
@@ -136,7 +142,41 @@ The publish workflow records a D1 Time Travel bookmark, then applies D1 migratio
 the Worker. Because the old Worker briefly runs against the new schema, migrations must be
 additive (expand, then contract in a later release): no `DROP`, no table rebuild. Never rebuild
 `users`: every child table cascades from it, and a page row lost that way reads as public.
-Roll back with `wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`.
+Fix forward. **Rolling back is not safe on its own.** A Worker from before content keys (any
+commit before 26d7a085, which added them) reads only `pages/<slug>/index.html`, so every page
+published since answers 404 under it. 26d7a085 and later need none of this. A database restore
+(`wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`) has the same
+effect by itself: it points rows at objects that later publishes have deleted. A restore also
+rewinds the pause and can remove its table, which fails every publish and delete: after a restore,
+apply migrations again, then check the pause (the tool's dry run prints it).
+
+To roll back to a Worker from before content keys, in this order, with
+`bun pages/worker/tools/rollback.ts`. The pause works only while the live Worker knows it: one from
+before `0016_settings.sql`, 26d7a085 included, ignores it. Reverting on main also removes these
+tools, so keep a checkout of this version. Each page costs about four Cloudflare API calls and the
+limit is 1,200 per five minutes, so past roughly 300 pages a run stops with an error: run it again
+after five minutes.
+
+1. `--pause`. Publish, update and delete now answer 503; reading carries on. It is a database row,
+   so it needs no deploy. Wait a minute for publishes already under way.
+2. No flag names the pages; `--confirm` copies each one's content to the old key and drops its
+   pointer. It exits non-zero while any page is left: run it again. A page whose object is missing
+   fails every time: publish it again (`--resume`, publish, `--pause`) or delete it.
+3. Deploy the older Worker. It does not know about the pause, so publishing is open again once it
+   is live. **Never run `rollback.ts --confirm` after this point.**
+
+To roll forward again:
+
+1. Deploy the newer Worker. The pause row is still there, so publishing is closed again.
+2. Wait a minute again, for writes the older Worker had under way. `--carry-forward` lists pages that still hold a pointer while the older Worker has written the
+   old key since (none, if step 2 above exited 0); `--carry-forward --confirm` takes those writes up.
+3. `--resume`.
+4. Run `orphans.ts` and `orphans.ts --stale`: a page deleted while its content sat at the old key
+   leaves its earlier object in storage (never served).
+
+**Do not run `orphans.ts --delete-stale` after a rollback until `--carry-forward` lists nothing.**
+The newest content of a page lost to a database restore is still in storage under
+`pages/<slug>/v/` and can be copied back by hand.
 
 The job deploys only when its commit is main's current head; any other ref, including a manual
 publish of a hotfix branch, skips the deploy with a notice. There is no branch break-glass deploy:

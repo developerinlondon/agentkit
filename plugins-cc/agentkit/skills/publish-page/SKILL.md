@@ -253,7 +253,8 @@ slide with nothing but a kicker and an `h2` above them.
 ## Requirements and behavior
 
 - Device token: `~/.config/agentkit/pages-token`. First use starts the bounded device flow at
-  `account.agentkit.sbs/device`, signs in through AgentID, and stores the token with mode `0600`.
+  `account.agentkit.sbs/device`, where you sign in and type the code the client prints (the page
+  never fills it in from a link), and stores the token with mode `0600`.
   The credential grants `pages:write`, `pages:delete` and `pages:share`, expires after 90 days,
   and is replaced through the same device flow when the service rejects it.
 - Agent identity: with `AGENTKIT_PAGES_AGENT` (or `NEUTRONID_AGENT`) naming a key under

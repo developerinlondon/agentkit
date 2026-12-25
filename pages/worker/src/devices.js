@@ -133,10 +133,11 @@ export async function devicePage(request, env) {
       headers: { location: `/login?return_to=${encodeURIComponent(url.pathname + url.search)}` },
     });
   }
-  const code = escapeHtml(new URL(request.url).searchParams.get("user_code") || "");
+  // The code is typed by hand and never taken from the address, so a link
+  // somebody else made cannot leave their request one click from approval.
   return new Response(`<!doctype html><meta charset="utf-8"><title>Connect AgentKit</title>
 <body style="font:16px system-ui;max-width:32rem;margin:4rem auto;padding:1rem"><h1>Connect AgentKit</h1>
 <p>Approve a device for <strong>${escapeHtml(user.email)}</strong>.</p><form method="post" action="/api/device/approve">
-<label>Code <input name="user_code" value="${code}" pattern="[A-Z2-9]{4}-[A-Z2-9]{4}" required></label>
+<label>Code <input name="user_code" autocomplete="off" pattern="[A-Z2-9]{4}-[A-Z2-9]{4}" required></label>
 <button>Approve device</button></form></body>`, { headers: UI_HEADERS });
 }

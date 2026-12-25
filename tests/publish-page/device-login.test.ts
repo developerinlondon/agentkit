@@ -56,6 +56,7 @@ describe('publish-page device login', () => {
       Response.json({
         device_code: 'device-code',
         user_code: 'ABCD-2345',
+        verification_uri: 'https://account.agentkit.sbs/device',
         verification_uri_complete: 'https://account.agentkit.sbs/device?user_code=ABCD-2345',
         expires_in: 600,
         interval: 5,
@@ -78,8 +79,9 @@ describe('publish-page device login', () => {
     });
 
     expect(token).toBe('new-device-token');
-    expect(opened).toEqual(['https://account.agentkit.sbs/device?user_code=ABCD-2345']);
-    expect(messages.join('\n')).toContain('ABCD-2345');
+    expect(opened).toEqual(['https://account.agentkit.sbs/device']);
+    expect(messages).toContain('Type this code on that page to connect this device: ABCD-2345');
+    expect(messages.join('\n')).not.toContain('user_code=');
     expect(authorizationBodies[0]).toEqual({
       device_name: 'Test Mac',
       scopes: ['pages:write', 'pages:delete', 'pages:share'],

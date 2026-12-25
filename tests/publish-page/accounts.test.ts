@@ -784,17 +784,18 @@ describe('device authorization', () => {
     expect(response.headers.get('location')).toContain('/login?return_to=');
   });
 
-  test('the verification page escapes a code before rendering it', async () => {
+  test('the verification page never fills in the code from the address', async () => {
     const setup = await accountEnv();
-    const response = await worker.fetch(
-      signedIn(`${ACCOUNT_URL}/device?user_code=%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E`),
-      setup.env,
-    );
-    const body = await response.text();
-
-    expect(response.headers.get('content-security-policy')).toContain("form-action 'self'");
-    expect(body).not.toContain('<script>alert(1)</script>');
-    expect(body).toContain('&lt;script&gt;');
+    for (const code of ['ABCD-2345', '%22%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E']) {
+      const response = await worker.fetch(signedIn(`${ACCOUNT_URL}/device?user_code=${code}`), setup.env);
+      const body = await response.text();
+      expect(response.headers.get('content-security-policy')).toContain("form-action 'self'");
+      expect(response.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+      expect(body).toContain('name="user_code" autocomplete="off"');
+      expect(body).not.toContain('value=');
+      expect(body).not.toContain('ABCD-2345');
+      expect(body).not.toContain('alert(1)');
+    }
   });
 });
 

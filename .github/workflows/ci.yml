@@ -415,9 +415,17 @@ jobs:
           fi
           # The restore point a bad migration rolls back to:
           #   wrangler d1 time-travel restore agentkit-pages --bookmark=<this>
+          # Read "Deployment" in pages/worker/README.md first: a restore alone leaves
+          # pages published since then answering 404.
           bookmark=$(node node_modules/wrangler/bin/wrangler.js d1 time-travel info agentkit-pages --json | jq -er .bookmark)
           echo "D1 bookmark before migrations: $bookmark" | tee -a "$GITHUB_STEP_SUMMARY"
           node node_modules/wrangler/bin/wrangler.js d1 migrations apply agentkit-pages --remote
+          # A pause has no expiry, so say when a deploy goes out with one still set.
+          paused=$(node node_modules/wrangler/bin/wrangler.js d1 execute agentkit-pages --remote --json \
+            --command "SELECT COUNT(*) AS n FROM settings WHERE name = 'publishing_paused'" | jq -er '.[0].results[0].n') || paused=unknown
+          if [ "$paused" != 0 ]; then
+            echo "::warning::Pages publishing pause: ${paused} (1 means publish, update and delete answer 503; see pages/worker/README.md)"
+          fi
 
       - name: Deploy the worker
         if: steps.current.outputs.deploy == 'true'

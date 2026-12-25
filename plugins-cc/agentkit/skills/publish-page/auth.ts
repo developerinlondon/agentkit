@@ -43,13 +43,13 @@ export async function loadOrAuthorize(options: AuthorizationOptions): Promise<st
   const authorization = await started.json() as {
     device_code: string;
     user_code: string;
-    verification_uri_complete: string;
+    verification_uri: string;
     expires_in: number;
     interval: number;
   };
-  output(`Sign in to AgentKit Pages and approve code ${authorization.user_code}:`);
-  output(authorization.verification_uri_complete);
-  (options.open ?? openBrowser)(authorization.verification_uri_complete);
+  output(`Sign in to AgentKit Pages at ${authorization.verification_uri}`);
+  output(`Type this code on that page to connect this device: ${authorization.user_code}`);
+  (options.open ?? openBrowser)(authorization.verification_uri);
   let interval = Math.max(5, authorization.interval);
   const attempts = Math.ceil(authorization.expires_in / interval);
   for (let attempt = 0; attempt < attempts; attempt += 1) {
