@@ -11,10 +11,9 @@ export function jsonBytes(value) {
   return encoder.encode(JSON.stringify(value)).byteLength;
 }
 
-/**
- * The longest prefix whose JSON encoding fits, never splitting a surrogate pair.
- * @param {string} text @param {number} maxBytes
- */
+// The longest prefix whose JSON encoding fits. A lone surrogate is escaped to
+// more bytes than its pair takes, so the search never ends inside one.
+/** @param {string} text @param {number} maxBytes */
 export function fitText(text, maxBytes) {
   let low = 0;
   let high = Math.min(text.length, maxBytes);
@@ -23,8 +22,7 @@ export function fitText(text, maxBytes) {
     if (jsonBytes(text.slice(0, middle)) <= maxBytes) low = middle;
     else high = middle - 1;
   }
-  const last = text.charCodeAt(low - 1);
-  return text.slice(0, last >= 0xd800 && last <= 0xdbff && low < text.length ? low - 1 : low);
+  return text.slice(0, low);
 }
 
 /** @param {Row} content @param {string} [text] */

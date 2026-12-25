@@ -8,7 +8,6 @@ import { isJwtShaped, jsonPart, jwksEntry, signatureValid } from "./jwt.js";
 const CORE_DID_PREFIX = "did:web:neutroncore.ai:";
 const CORE_AGENT_SUB = /^did:web:neutroncore\.ai:([A-Za-z0-9_-]{1,64}):[A-Za-z0-9_-]{1,64}$/;
 const JTI = /^[A-Za-z0-9_-]{1,128}$/;
-const SHA256_HEX = /^[0-9a-f]{64}$/;
 const MAX_LIFETIME_SECONDS = 60;
 const MAX_IAT_SKEW_SECONDS = 30;
 
@@ -45,7 +44,7 @@ function claimsProblem(env, claims, now) {
     if (typeof claims[name] !== "string" || !claims[name]) return name;
   }
   if (typeof claims.jti !== "string" || !JTI.test(claims.jti)) return "jti";
-  if (typeof claims.body_sha256 !== "string" || !SHA256_HEX.test(claims.body_sha256)) return "body_sha256";
+  if (typeof claims.body_sha256 !== "string") return "body_sha256";
   return null;
 }
 

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import worker from '../../../pages/worker/src/worker.js';
+import { ensureOrgAccount } from '../../../pages/worker/src/core-account.js';
+import { fitText } from '../../../pages/worker/src/core-reply.js';
 import { resolveSignIn } from '../../../pages/worker/src/identities.js';
 import { ACCOUNT_URL, PAGES_URL, accountPost, publish, signedIn } from '../account-harness.ts';
 import {
@@ -138,7 +140,6 @@ describe('arguments', () => {
     ['empty html', 'publish_page', { html: '' }],
     ['html not a string', 'publish_page', { html: 5 }],
     ['unknown property', 'publish_page', { html: HTML, owner: 'user-a' }],
-    ['inherited property name', 'publish_page', { html: HTML, toString: 'x' }],
     ['bad slug', 'publish_page', { html: HTML, slug: '../_site' }],
     ['site slug', 'publish_page', { html: HTML, slug: '_site' }],
     ['title too long', 'publish_page', { html: HTML, title: 'x'.repeat(201) }],
@@ -151,6 +152,12 @@ describe('arguments', () => {
     ['arguments an array', 'delete_page', ['a']],
     ['arguments null', 'list_pages', null],
   ];
+  test('a name every object inherits is an unknown argument', async () => {
+    const s = await setup();
+    const result = await tool(s, 'publish_page', { html: HTML, toString: 'x' });
+    expect(result.message).toBe('unknown argument: toString');
+  });
+
   for (const [name, target, args] of cases) {
     test(`${name} is a readable refusal`, async () => {
       const s = await setup();
@@ -213,6 +220,17 @@ describe('reading and listing', () => {
       expect(result.html.isWellFormed()).toBe(true);
     });
   }
+
+  test('a cut never splits a surrogate pair, wherever the budget falls', () => {
+    const text = 'a\u{1F600}\u{1F600}\u{1F600}';
+    for (let budget = 2; budget < 40; budget += 1) {
+      const cut = fitText(text, budget);
+      expect(cut.isWellFormed()).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(cut))).toBeLessThanOrEqual(budget);
+      expect(text.startsWith(cut)).toBe(true);
+    }
+    expect(fitText(text, 100)).toBe(text);
+  });
 
   test('a long list is cut the same way and says so', async () => {
     const s = await setup();
@@ -293,6 +311,13 @@ describe('what stays out of reach', () => {
     ['a page of an organisation whose id only matches with _ as a wildcard', agentDid('orgXalpha')],
     ['a page of an organisation whose id extends this one', agentDid('org_alphabet')],
   ];
+  test("a page one of the organisation's agents published, now held by another account", async () => {
+    const s = await setup();
+    linkOrg(s, ORG);
+    addPage(s, 'moved', AGENT, 'Moved away', 'user-b');
+    await untouchable(s, 'moved', 'Moved away', AGENT);
+  });
+
   for (const [name, publisher] of inLinkedAccount) {
     test(`in the linked account, ${name}`, async () => {
       const s = await setup();
@@ -404,6 +429,14 @@ describe('the organisation account', () => {
     expect(results.map((result) => result.ok)).toEqual([true, true]);
     expect(rows(s, 'SELECT id FROM users').length).toBe(3);
     expect(rows(s, 'SELECT DISTINCT owner_id FROM pages')).toEqual([{ owner_id: ORG_USER }]);
+    expect(rows(s, 'SELECT how FROM identity_audit WHERE user_id = ?', ORG_USER).length).toBe(1);
+  });
+
+  test('creating it twice in step records one link', async () => {
+    const s = await setup();
+    const [first, second] = await Promise.all([ensureOrgAccount(s.env, ORG), ensureOrgAccount(s.env, ORG)]);
+    expect(first).toEqual(second);
+    expect(rows(s, 'SELECT id FROM users').length).toBe(3);
     expect(rows(s, 'SELECT how FROM identity_audit WHERE user_id = ?', ORG_USER).length).toBe(1);
   });
 

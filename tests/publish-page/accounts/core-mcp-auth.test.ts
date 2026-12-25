@@ -69,6 +69,7 @@ describe('a token that fails any check is a bare 401 and writes nothing', () => 
     ['jti missing', () => claims({ jti: undefined })],
     ['jti not the request id', () => claims({ jti: 'another-id' })],
     ['body_sha256 missing', () => claims({ body_sha256: undefined })],
+    ['body_sha256 not a string', () => claims({ body_sha256: ['0'] })],
     ['body_sha256 in upper case', () => claims({ body_sha256: 'A'.repeat(64) })],
     ['body_sha256 of another body', () => claims({ body_sha256: '0'.repeat(64) })],
   ];
@@ -103,6 +104,7 @@ describe('a token that fails any check is a bare 401 and writes nothing', () => 
 
   test('a numeric request id, a body that is not JSON-RPC', async () => {
     await refusedWith(await coreRequest({ params: PUBLISH, message: { id: 7 }, claims: { jti: '7' } }));
+    await refusedWith(await coreRequest({ params: PUBLISH, message: { id: 7 }, claims: { jti: 7 } }));
     await refusedWith(await coreRequest({ params: PUBLISH, message: { jsonrpc: '1.0' } }));
     await refusedWith(await coreRequest({ signedBody: 'not json' }));
     await refusedWith(await coreRequest({ signedBody: '[1]' }));
