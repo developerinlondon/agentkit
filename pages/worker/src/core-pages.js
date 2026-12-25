@@ -253,7 +253,7 @@ export async function sharePage(env, caller, args) {
   const account = await orgAccount(env, caller.org);
   const owned = await ownPage(env, caller, account, args.slug, "share");
   if (!account || owned.refused) return owned.refused;
-  if (account.agents_may_share !== 1) {
+  if (args.enabled && account.agents_may_share !== 1) {
     return refuseAudited(env, caller, account, args.slug, "share", "share-off", "sharing_off", SHARING_OFF);
   }
   const perAccount = await limited(env, account.id, "account_agent_write_limits");
@@ -261,7 +261,7 @@ export async function sharePage(env, caller, args) {
   const holder = { ownerId: account.id, publisher: caller.did };
   const result = await setShareLink(env, args.slug, args.enabled ? "enable" : "off", holder);
   if (result.error) return refusal("share_failed", `could not change sharing: ${result.error}`);
-  await record(env, caller, account, args.slug, "share");
+  await record(env, caller, account, args.slug, args.enabled ? "share" : "unshare");
   return done({ slug: args.slug, ...await shareFields(env, args.slug) });
 }
 
@@ -275,8 +275,7 @@ export async function deletePage(env, caller, args) {
   const perAccount = await limited(env, account.id, "account_agent_write_limits");
   if (perAccount) return perAccount;
   const holder = { ownerId: account.id, publisher: caller.did };
-  const removed = await removePage(env, pageKey(args.slug), args.slug, holder);
-  if (removed === "missing") return refusal("not_found", "that page has no content; publish it again, then delete it");
+  const removed = await removePage(env, pageKey(args.slug), args.slug, holder, { dropEmptyRow: true });
   if (removed === "stuck") return refusal("delete_failed", "the content is still present; try again");
   await record(env, caller, account, args.slug, "delete");
   return done({ deleted: args.slug });

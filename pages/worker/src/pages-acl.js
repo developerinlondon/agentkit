@@ -54,16 +54,20 @@ export async function claimPage(env, slug, userId, title, agent = null) {
        SELECT ?, ?, ?, ?, 'private', ?, ?, abs(random() % 1000000000000)
         WHERE (SELECT COUNT(*) FROM pages WHERE owner_id = ?) < ?
           AND (? IS NULL OR (SELECT COUNT(*) FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL) < ?)
-          AND NOT EXISTS (SELECT 1 FROM released_slugs WHERE slug = ? AND owner_id <> ?)`,
+          AND NOT EXISTS (SELECT 1 FROM released_slugs WHERE slug = ? AND owner_id <> ?)
+       ON CONFLICT(slug) DO NOTHING`,
     ).bind(
       slug, userId, agent?.did ?? null, title || null, now, now, userId, limit,
       agent?.did ?? null, userId, agent?.quota ?? 0, slug, userId,
     ).run();
     if (result.meta.changes === 1) return "claimed";
     if (await slugReserved(env, slug, userId)) return "forbidden";
-    if (!agent) return "quota";
-    const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ?").bind(userId).first();
-    return owned && owned.n < limit ? "agent-quota" : "quota";
+    // Lost a race for a new slug: the update below decides whether it is ours.
+    if (!(await pageRecord(env, slug))) {
+      if (!agent) return "quota";
+      const owned = await env.DB.prepare("SELECT COUNT(*) AS n FROM pages WHERE owner_id = ?").bind(userId).first();
+      return owned && owned.n < limit ? "agent-quota" : "quota";
+    }
   }
   // Ownership is re-checked in the write itself, so a row that changed hands
   // after the read above is never updated.

@@ -22,12 +22,19 @@ function now() {
 
 /** @param {Env} env @param {AuditRow} row */
 export async function audit(env, row) {
-  await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
   ).bind(
     now(), row.accountId ?? null, row.slug ?? null, row.did, row.via ?? "agentid", row.action, row.outcome,
-  ).run();
+  );
+  // The action is already done when this runs, so a failure is logged and the
+  // caller is still told what happened.
+  try {
+    await insert.run();
+  } catch (error) {
+    console.error(`audit failed: ${row.action} ${row.slug}: ${error instanceof Error ? error.message : error}`);
+  }
 }
 
 // Refusals are bounded twice: the per-DID write limit is charged before any

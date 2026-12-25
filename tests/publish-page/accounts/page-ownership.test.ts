@@ -224,3 +224,77 @@ describe('a deleted slug stays with the account that had it', () => {
     expect((await worker.fetch(publish('device-a', 'again', 'p'), s.env)).status).toBe(200);
   });
 });
+
+const storageDown = (s: Setup) => {
+  const put = s.pages.put;
+  s.pages.put = async () => {
+    throw new Error('storage down');
+  };
+  return () => {
+    s.pages.put = put;
+  };
+};
+
+describe('a failure part way leaves nothing stuck', () => {
+  test('a row whose content never arrived can be deleted by its agent', async () => {
+    const s = await setup();
+    const restore = storageDown(s);
+    await expect(tool(s, 'publish_page', { html: 'x', slug: 'p' })).rejects.toThrow('storage down');
+    restore();
+    expect(await tool(s, 'delete_page', { slug: 'p' })).toEqual({ ok: true, deleted: 'p' });
+    expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
+  });
+
+  test('a slug with no row is still not found', async () => {
+    const s = await setup();
+    expect((await api(s, 'DELETE', 'never')).status).toBe(404);
+    expect(await tool(s, 'delete_page', { slug: 'never' })).toMatchObject({ ok: false, error: 'not_found' });
+    expect(rows(s, 'SELECT slug FROM released_slugs')).toEqual([]);
+  });
+
+  const rival = (s: Setup, owner: string, publisher: string | null) => () => {
+    s.database.sqlite.run(
+      'INSERT INTO pages (slug, owner_id, publisher_did, created_at, updated_at) VALUES (?, ?, ?, 1, 1)',
+      ['p', owner, publisher],
+    );
+  };
+
+  test('losing a new slug to a colleague is a readable refusal, to another account a 403', async () => {
+    const s = await setup();
+    linkOrg(s, ORG);
+    meanwhile(s, /INSERT INTO pages/, rival(s, 'user-a', MATE));
+    expect(await tool(s, 'publish_page', { html: 'x', slug: 'p' })).toMatchObject({ ok: false, error: 'slug_taken' });
+    expect(state(s)).toMatchObject([{ publisher_did: MATE }]);
+    const other = await setup();
+    meanwhile(other, /INSERT INTO pages/, rival(other, 'user-b', null));
+    expect((await worker.fetch(publish('device-a', 'x', 'p'), other.env)).status).toBe(403);
+    expect(other.pages.writes.has('pages/p/index.html')).toBe(false);
+  });
+
+  test('losing a new slug to yourself publishes as an update', async () => {
+    const s = await setup();
+    meanwhile(s, /INSERT INTO pages/, rival(s, 'user-a', null));
+    expect((await worker.fetch(publish('device-a', 'x', 'p'), s.env)).status).toBe(200);
+    expect(s.pages.writes.get('pages/p/index.html')?.body).toBe('x');
+  });
+
+  test('an audit entry that cannot be written does not fail a finished action', async () => {
+    const s = await setup();
+    s.database.sqlite.run(`CREATE TRIGGER deaf BEFORE INSERT ON page_audit BEGIN SELECT RAISE(ABORT, 'deaf'); END`);
+    expect(await tool(s, 'publish_page', { html: 'x', slug: 'p', share: true })).toMatchObject({ ok: true, shared: true });
+    expect(await tool(s, 'share_page', { slug: 'p', enabled: false })).toMatchObject({ ok: true, shared: false });
+    expect(await tool(s, 'delete_page', { slug: 'p' })).toMatchObject({ ok: true });
+  });
+});
+
+describe('turning a link off', () => {
+  test('is recorded as unshare, and stays possible when agents may no longer share', async () => {
+    const s = await setup();
+    await tool(s, 'publish_page', { html: 'x', slug: 'p', share: true });
+    s.database.sqlite.run('UPDATE users SET agents_may_share = 0');
+    expect(await tool(s, 'share_page', { slug: 'p', enabled: true })).toMatchObject({ ok: false, error: 'sharing_off' });
+    expect(await tool(s, 'share_page', { slug: 'p', enabled: false })).toMatchObject({ ok: true, shared: false });
+    expect(rows(s, "SELECT action FROM page_audit WHERE outcome = 'ok' ORDER BY rowid").map((row) => row.action))
+      .toEqual(['publish', 'share', 'unshare']);
+  });
+});

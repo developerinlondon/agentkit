@@ -25,9 +25,18 @@ export async function storePage(env, key, body, ownership) {
   return "stored";
 }
 
-/** @param {Env} env @param {string} key @param {string} slug @param {import("./pages-acl.js").Holder | null} holder */
-export async function removePage(env, key, slug, holder) {
-  if (!(await env.PAGES.head(key))) return "missing";
+/**
+ * `dropEmptyRow` removes a row that has no content, left by a failed store. The
+ * page API keeps such a row and answers "missing".
+ * @param {Env} env @param {string} key @param {string} slug
+ * @param {import("./pages-acl.js").Holder | null} holder @param {{ dropEmptyRow?: boolean }} [options]
+ */
+export async function removePage(env, key, slug, holder, { dropEmptyRow = false } = {}) {
+  if (!(await env.PAGES.head(key))) {
+    if (!holder || !dropEmptyRow) return "missing";
+    await deletePageRecord(env, slug, holder);
+    return "removed";
+  }
   // Content goes first and must be gone before the row: a page without a row
   // is denied, but content without a row is still content nobody can manage.
   await env.PAGES.delete(key);
