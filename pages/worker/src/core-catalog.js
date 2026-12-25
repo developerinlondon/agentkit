@@ -1,0 +1,58 @@
+const SLUG_PROPERTY = { type: "string", description: "Page slug, as returned by publish_page." };
+
+export const TOOLS = [
+  {
+    name: "publish_page",
+    description: "Publish a full self-contained HTML page and get its URL. The page cannot load external scripts, styles, fonts or images or make network calls: inline everything, images as data: URIs. Private unless share is true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        html: { type: "string", description: "Complete HTML document, up to 1 MB." },
+        title: { type: "string", description: "Up to 200 characters." },
+        slug: { type: "string", description: "Omit for a new page with a random address. Give your own page's slug to update it in place." },
+        share: { type: "boolean", description: "true turns on the share link: anyone with it can view." },
+      },
+      required: ["html"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_pages",
+    description: "List your organisation's agent-published pages, newest first. mine marks the ones you can change.",
+    inputSchema: {
+      type: "object",
+      properties: { limit: { type: "integer", minimum: 1, maximum: 100 } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "read_page",
+    description: "Read the HTML of one of your organisation's pages. Long pages are cut, with truncated true.",
+    inputSchema: {
+      type: "object",
+      properties: { slug: SLUG_PROPERTY },
+      required: ["slug"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "share_page",
+    description: "Turn the share link of a page you published on or off.",
+    inputSchema: {
+      type: "object",
+      properties: { slug: SLUG_PROPERTY, enabled: { type: "boolean" } },
+      required: ["slug", "enabled"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_page",
+    description: "Delete a page you published.",
+    inputSchema: {
+      type: "object",
+      properties: { slug: SLUG_PROPERTY },
+      required: ["slug"],
+      additionalProperties: false,
+    },
+  },
+];

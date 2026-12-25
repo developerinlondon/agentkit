@@ -9,7 +9,6 @@ import {
 } from "./accounts.js";
 import {
   claimPage,
-  deletePageRecord,
   inviteEmail,
   issuePageAccess,
   ownerByManage,
@@ -20,11 +19,14 @@ import {
 } from "./pages-acl.js";
 import { bareShared, setShareLink, shareState, shareUrl } from "./share-links.js";
 import { dashboard } from "./dashboard.js";
+import { handleCoreMcp } from "./core-mcp.js";
+import { pruneReplays } from "./core-replay.js";
 import { approveDevice, devicePage, pollDevice, startDevice } from "./devices.js";
 import { completeLogin, startLogin } from "./oidc.js";
 import { agentClaim, agentMayTouch, agentPrincipal, audit, pruneAudit, refuseAgent } from "./agent-authority.js";
 import { isJwtShaped } from "./agent-token.js";
 import { handleAgentSettings, handlePublisherTransfer } from "./agent-owner.js";
+import { removePage, storePage } from "./page-store.js";
 import { SLUG_RE } from "./slug.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
@@ -274,23 +276,18 @@ async function handlePublish(request, env, slug) {
   if (body.byteLength === 0 || body.byteLength > MAX_PAGE_BYTES) {
     return new Response("page must be 1 byte to 5 MB\n", { status: 413 });
   }
-  if (gate.user) {
-    const existing = await pageRecord(env, slug);
-    // Content without a row has no known owner; claiming it would let any
-    // account replace someone else's page.
-    if (!existing && await env.PAGES.head(gate.key)) {
-      return new Response("forbidden: this page has no owner record\n", { status: 403 });
-    }
-    const claim = gate.agent
-      ? await agentClaim(env, gate.agent, slug, requestedTitle(request), existing)
-      : await claimPage(env, slug, gate.user.id, requestedTitle(request));
-    if (claim instanceof Response) return claim;
-    if (claim === "forbidden") return new Response("forbidden\n", { status: 403 });
-    if (claim === "quota") return new Response("page quota exceeded\n", { status: 429 });
-  }
-  await env.PAGES.put(gate.key, body, {
-    httpMetadata: { contentType: "text/html; charset=utf-8" },
-  });
+  const { user, agent } = gate;
+  const existing = user ? await pageRecord(env, slug) : null;
+  const stored = await storePage(env, gate.key, body, user ? {
+    existing,
+    claim: /** @returns {Promise<Response | string>} */ async () => agent
+      ? agentClaim(env, agent, slug, requestedTitle(request), existing)
+      : claimPage(env, slug, user.id, requestedTitle(request)),
+  } : null);
+  if (stored instanceof Response) return stored;
+  if (stored === "orphan") return new Response("forbidden: this page has no owner record\n", { status: 403 });
+  if (stored === "forbidden") return new Response("forbidden\n", { status: 403 });
+  if (stored === "quota") return new Response("page quota exceeded\n", { status: 429 });
   return Response.json({ ok: true, slug, url: publishedUrl(env, slug, gate.isSite) });
 }
 
@@ -366,15 +363,9 @@ async function handleDelete(request, env, slug) {
       if (refusal) return refusal;
     } else if (page.owner_id !== gate.user.id) return new Response("forbidden\n", { status: 403 });
   }
-  const existing = await env.PAGES.head(gate.key);
-  if (!existing) return new Response("not found\n", { status: 404 });
-  // Content goes first and must be gone before the row: a page without a row
-  // is denied, but content without a row is still content nobody can manage.
-  await env.PAGES.delete(gate.key);
-  if (await env.PAGES.head(gate.key)) {
-    return new Response("content still present; page record kept\n", { status: 500 });
-  }
-  if (gate.user) await deletePageRecord(env, slug, gate.user.id);
+  const removed = await removePage(env, gate.key, slug, gate.user?.id);
+  if (removed === "missing") return new Response("not found\n", { status: 404 });
+  if (removed === "stuck") return new Response("content still present; page record kept\n", { status: 500 });
   if (gate.agent) {
     await audit(env, { did: gate.agent.did, slug, action: "delete", accountId: gate.user.id, outcome: "ok" });
   }
@@ -659,6 +650,7 @@ async function handleSiteRequest(request, env, path, servesDocs = false) {
 
 /** @param {Request} request @param {Env} env @param {string} path */
 async function handleAccountRequest(request, env, path) {
+  if (path === "mcp") return handleCoreMcp(request, env);
   if (request.method === "PUT" && path.startsWith("api/pages/")) {
     return handlePublish(request, env, path.slice("api/pages/".length));
   }
@@ -942,7 +934,9 @@ export default {
   /** @param {unknown} _controller @param {WorkerEnv} workerEnv */
   async scheduled(_controller, workerEnv) {
     const env = /** @type {Env} */ (workerEnv);
-    if (env.DB) await pruneAudit(env);
+    if (!env.DB) return;
+    await pruneAudit(env);
+    await pruneReplays(env);
   },
   /** @param {Request} request @param {WorkerEnv} workerEnv */
   async fetch(request, workerEnv) {

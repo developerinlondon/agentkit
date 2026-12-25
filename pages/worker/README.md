@@ -11,6 +11,7 @@ flowchart LR
   account -- page-scoped 10 minute capability --> pages[pages.agentkit.sbs]
   browser -- capability or share link --> pages
   cli[Publish skill] -- device token --> account
+  core -- signed service call, POST /mcp --> account
   site[Site deploy] -- site token --> apex[agentkit.sbs]
   account --> worker[Pages Worker]
   pages --> worker
@@ -33,6 +34,7 @@ flowchart LR
 | `ACCOUNT_OIDC_ISSUER` | Variable | Neutron Core issuer for human sign-in       |
 | `OIDC_ISSUER`         | Variable | AgentID issuer for agent publishing only    |
 | `OIDC_CLIENT_ID`      | Variable | Neutron Core public PKCE client ID          |
+| `CORE_SERVICE_DID`    | Variable | Audience of Neutron Core calls to `/mcp`    |
 | `MAX_PAGES_PER_USER`  | Variable | New-page quota; 1000 here, 100 when unset   |
 
 `PUBLISH_TOKEN` may remain bound during migration, but account mode ignores it for page writes.
@@ -80,6 +82,29 @@ puts `act_for` in a token only when the signing key was added by the owner who e
 and that owner is still active. An agent whose current key someone else added, or one enrolled
 before engine 0.7.12, carries no `act_for` and is refused until its owner re-enrols it with a fresh
 key. The engine also mints a Pages token only for an agent holding `consumer` on the Pages service.
+
+## Neutron Core service endpoint
+
+Agents connected to Neutron Core publish and share pages through `POST /mcp` on the account host,
+a stateless MCP endpoint with the tools `publish_page`, `list_pages`, `read_page`, `share_page`
+and `delete_page`. Core signs each request with its own key (`ACCOUNT_OIDC_ISSUER`): the token is
+addressed to `CORE_SERVICE_DID`, lives at most 60 seconds, names the calling agent and its
+organisation, carries the SHA-256 of the body and is accepted once. A request that fails any of
+that gets a bare 401, with the reason in the Worker log. An expected refusal is an ordinary tool
+result with `ok: false`, an `error` code and a `message`, because Core drops the text of error
+results.
+
+An organisation maps to an account through `identities` (`neutroncore-org`, organisation id). An
+operator may link an organisation to an existing account, as `0011` does for one. Otherwise the
+first publish creates an account that no person can sign in to, with agent sharing allowed.
+
+An agent reads every page its organisation's agents published, and changes, shares or deletes
+only its own. Nothing else in a linked account is visible through the endpoint. The agent page
+quota, the per-agent and per-account write limits and `page_audit` (`via = 'neutroncore'`) apply.
+
+Core reads at most 64 KiB of a reply, so `read_page` cuts long pages (`truncated: true`) and
+`list_pages` may return fewer pages than asked (`has_more: true`). A page published this way is at
+most 1 MB.
 
 ## Deployment
 
