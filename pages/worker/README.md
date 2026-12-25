@@ -140,18 +140,32 @@ The publish workflow records a D1 Time Travel bookmark, then applies D1 migratio
 the Worker. Because the old Worker briefly runs against the new schema, migrations must be
 additive (expand, then contract in a later release): no `DROP`, no table rebuild. Never rebuild
 `users`: every child table cascades from it, and a page row lost that way reads as public.
-Fix forward. **Rolling back is not safe on its own.** A Worker from before content keys reads only
-`pages/<slug>/index.html`, so every page published since answers 404 under it, and a database
-restore (`wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`) points
-rows at objects that later publishes have deleted. To run an older Worker:
+Fix forward. **Rolling back is not safe on its own.** A Worker from before content keys (any
+commit before 26d7a085, which added them) reads only `pages/<slug>/index.html`, so every page
+published since answers 404 under it. 26d7a085 and later need none of this. A database restore
+(`wrangler d1 time-travel restore agentkit-pages --bookmark=<id from the job log>`) has the same
+effect by itself: it points rows at objects that later publishes have deleted.
 
-1. Pause publishing: a publish after the copy moves its page again.
-2. `bun pages/worker/tools/rollback.ts` names the pages; add `--confirm` to copy each one's content
-   to the old key and drop its pointer. It exits non-zero while any page is left; run it again.
-3. Deploy the older Worker.
+To roll back to a Worker from before content keys, in this order, with
+`bun pages/worker/tools/rollback.ts`:
 
-Rolling forward again needs no step. The newest content of a page lost to a database restore is
-still in storage under `pages/<slug>/v/` and can be copied back by hand.
+1. `--pause`. Publish, update and delete now answer 503; reading carries on. It is a database row,
+   so it needs no deploy. Wait a minute for publishes already under way.
+2. No flag names the pages; `--confirm` copies each one's content to the old key and drops its
+   pointer. It exits non-zero while any page is left: run it again.
+3. Deploy the older Worker. It does not know about the pause, so publishing is open again once it
+   is live. **Never run `rollback.ts --confirm` after this point.**
+
+To roll forward again:
+
+1. Deploy the newer Worker. The pause row is still there, so publishing is closed again.
+2. `--carry-forward` lists pages that still hold a pointer while the older Worker has written the
+   old key since (none, if step 2 above exited 0); `--carry-forward --confirm` takes those writes up.
+3. `--resume`.
+
+**Do not run `orphans.ts --delete-stale` after a rollback until `--carry-forward` lists nothing.**
+The newest content of a page lost to a database restore is still in storage under
+`pages/<slug>/v/` and can be copied back by hand.
 
 The job deploys only when its commit is main's current head; any other ref, including a manual
 publish of a hotfix branch, skips the deploy with a notice. There is no branch break-glass deploy:

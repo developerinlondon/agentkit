@@ -95,9 +95,11 @@ export async function removePage(env, slug, holder, { dropEmptyRow = false } = {
     if (!row) return "missing";
     const content = await removeObject(env, keyOf(row, slug));
     if (content === "stuck" || (content === "missing" && !dropEmptyRow)) return content;
-    // A publish that landed meanwhile moved the key, and the row stays for
-    // another pass.
-    // Stops at the row it removed: one published right after is another page.
+    // A rollback that stopped early leaves a copy at the old key, which would
+    // hold the name after the page is gone.
+    if (keyOf(row, slug) !== legacyKey(slug) && await removeObject(env, legacyKey(slug)) === "stuck") return "stuck";
+    // Removes only the row whose content this was. A publish that landed
+    // meanwhile moved the key, and the row stays for another pass.
     if (await deletePageRecord(env, slug, holder, row.content_key)) return "removed";
   }
   return "stuck";

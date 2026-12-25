@@ -27,6 +27,7 @@ import { agentClaim, agentMayTouch, agentPrincipal, audit, pruneAudit, refuseAge
 import { isJwtShaped } from "./agent-token.js";
 import { handleAgentSettings, handlePublisherTransfer } from "./agent-owner.js";
 import { framedPage } from "./frame-links.js";
+import { pausedResponse } from "./pause.js";
 import { putHtml, readContent, removeObject, removePage, storePage } from "./page-store.js";
 import {
   BASE_HEADERS,
@@ -268,6 +269,8 @@ async function handlePublish(request, env, slug) {
   }
   const { user, agent } = gate;
   if (user) {
+    const paused = await pausedResponse(env);
+    if (paused) return paused;
     const existing = await pageRecord(env, slug);
     const stored = await storePage(env, slug, body, {
       existing,
@@ -352,6 +355,8 @@ async function handleDelete(request, env, slug) {
   const gate = await authorizeWrite(request, env, slug);
   if (gate instanceof Response) return gate;
   if (gate.user) {
+    const paused = await pausedResponse(env);
+    if (paused) return paused;
     const page = await pageRecord(env, slug);
     if (!page) return new Response("not found\n", { status: 404 });
     if (gate.agent) {

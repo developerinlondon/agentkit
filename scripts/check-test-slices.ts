@@ -117,6 +117,7 @@ export const TEST_SLICES = {
     'tests/publish-page/accounts/frame-links.test.ts',
     'tests/publish-page/accounts/operator-link.test.ts',
     'tests/publish-page/accounts/page-ownership.test.ts',
+    'tests/publish-page/accounts/publishing-pause.test.ts',
     'tests/publish-page/accounts/sandbox-browser.test.ts',
     'tests/publish-page/browser-launch.test.ts',
     'tests/publish-page/deck-template.test.ts',

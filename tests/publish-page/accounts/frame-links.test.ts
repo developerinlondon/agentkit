@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { framedPage, routeLinks } from '../../../pages/worker/src/frame-links.js';
 
 const script = (html: string) => html.indexOf('<script>');
-const without = (html: string) => html.replace(/<script>\(function\(\)\{\nfunction route[\s\S]*?<\/script>/, '');
+const without = (html: string) => html.replace(/<script>\(function\(\)\{\nvar on[\s\S]*?<\/script>/, '');
 
 describe('the link script a framed page is served with', () => {
   for (const [name, html, preamble] of [

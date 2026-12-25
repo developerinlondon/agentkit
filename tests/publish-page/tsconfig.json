@@ -21,6 +21,7 @@
     "accounts/agent-cli.test.ts",
     "accounts/operator-link.test.ts",
     "accounts/page-ownership.test.ts",
+    "accounts/publishing-pause.test.ts",
     "accounts/sandbox-browser.test.ts",
     "accounts/agent-publish.test.ts",
     "accounts/agentid-signin.test.ts",

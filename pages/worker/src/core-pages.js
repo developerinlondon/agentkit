@@ -4,6 +4,7 @@ import { ensureOrgAccount, orgAccount } from "./core-account.js";
 import { MAX_HTML_BYTES } from "./core-args.js";
 import { done, fitText, jsonBytes, refusal, roomIn } from "./core-reply.js";
 import { coreDidPrefix } from "./core-token.js";
+import { PAUSED_MESSAGE, publishingPaused } from "./pause.js";
 import { legacyKey, readContent, removePage, storePage } from "./page-store.js";
 import { claimPage, pageRecord, slugReserved } from "./pages-acl.js";
 import { setShareLink, shareState, shareUrl } from "./share-links.js";
@@ -112,6 +113,7 @@ async function shareFields(env, slug) {
 
 /** @param {Env} env @param {Caller} caller @param {Row} args */
 export async function publishPage(env, caller, args) {
+  if (await publishingPaused(env)) return refusal("paused", PAUSED_MESSAGE);
   const body = new TextEncoder().encode(args.html);
   if (body.byteLength > MAX_HTML_BYTES) {
     return refusal("too_large", "html must be at most 1 MB; shrink inlined images or split the page");
@@ -267,6 +269,7 @@ export async function sharePage(env, caller, args) {
 
 /** @param {Env} env @param {Caller} caller @param {Row} args */
 export async function deletePage(env, caller, args) {
+  if (await publishingPaused(env)) return refusal("paused", PAUSED_MESSAGE);
   const perDid = await limited(env, caller.did, "agent_write_limits");
   if (perDid) return perDid;
   const account = await orgAccount(env, caller.org);

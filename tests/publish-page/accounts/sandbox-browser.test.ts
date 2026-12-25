@@ -259,7 +259,7 @@ describe.skipIf(!chrome)('links in a real browser', () => {
             return;
           }
           if (!framed && kind === 'plain') {
-            await until(session, `location.pathname === "/${other}" && document.body.textContent.includes("the other page")`);
+            await until(session, `location.pathname === "/${other}" && document.body?.textContent.includes("the other page")`);
             return;
           }
           let popup: Target | undefined;
@@ -279,7 +279,7 @@ describe.skipIf(!chrome)('links in a real browser', () => {
               while (!served.includes(`/${other}?embed=1 200`) && Date.now() < deadline) await Bun.sleep(100);
               expect(served).toContain(`/${other}?embed=1 200`);
             } else {
-              await until(tab, 'document.readyState === "complete" && document.body.textContent.includes("the other page")');
+              await until(tab, 'document.readyState === "complete" && document.body?.textContent.includes("the other page")');
             }
             expect(await evaluate(tab, 'window.opener === null')).toBe(true);
           } finally {
@@ -345,6 +345,16 @@ describe.skipIf(!chrome)('links in a real browser', () => {
     }), 120_000);
 });
 
+// The owner view of a page, waited for until the page's own script has run.
+async function framed(session: Session, slug: string) {
+  await session.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.got = []; addEventListener("message", (event) => window.got.push(event.data));',
+  });
+  await session.send('Page.navigate', { url: `${account}/access?return_to=${encodeURIComponent(`${pages}/${slug}`)}` });
+  await until(session, 'window.got && window.got.includes("ran")');
+  await Bun.sleep(300);
+}
+
 describe.skipIf(!chrome)('a page that handles its own links', () => {
   const ROUTER = `<!doctype html><style>a{display:block;width:300px;height:80px}body{margin:0}</style>
 <a id="a" href="/next">go</a><script>
@@ -396,18 +406,79 @@ parent.postMessage("ran", "*");</script>`;
       }), 120_000);
   }
 
+  // Real clicks: a microtask can run between two listeners only then.
+  test('a router that reads the target from a second listener on a stopped link keeps routing', () =>
+    inBrowser('two listeners on one link', async (session, launch) => {
+      addPage('two-listeners', 'user-a', `<!doctype html><style>a{display:block;width:300px;height:80px}body{margin:0}</style>
+<a id="a" href="/next">go</a><script>
+var a = document.getElementById("a");
+a.addEventListener("click", function (event) { event.stopPropagation(); parent.postMessage("stopped:" + event.cancelBubble, "*"); });
+a.addEventListener("click", function (event) {
+  if (a.target === "_blank") return;
+  event.preventDefault();
+  parent.postMessage("routed", "*");
+});
+document.body.addEventListener("click", function () { parent.postMessage("leaked", "*"); });
+parent.postMessage("ran", "*");</script>`, false);
+      await framed(session, 'two-listeners');
+      await click(session, 82);
+      await until(session, 'window.got.includes("routed")');
+      await Bun.sleep(500);
+      expect(await evaluate(session, 'window.got.join()')).toBe('ran,stopped:true,routed');
+      expect((await targets(launch)).filter((target) => target.type === 'page')).toHaveLength(1);
+    }), 120_000);
+
+  for (const [name, stop] of [
+    ['a stop made through the prototype', 'Event.prototype.stopPropagation.call(event)'],
+    ['a stop in window capture', 'event.cancelBubble = true'],
+    ['an immediate stop', 'event.stopImmediatePropagation()'],
+    ['a page that replaces addEventListener and queueMicrotask', 'event.stopPropagation()'],
+  ] as const) {
+    test(`${name} still gets a new tab`, () =>
+      inBrowser(name, async (session, launch) => {
+        const slug = `stop-${name.length}`;
+        const where = stop.startsWith('event.cancelBubble') ? 'window' : 'document.getElementById("a")';
+        const replace = name.includes('replaces')
+          ? 'window.addEventListener = EventTarget.prototype.addEventListener = function () {}; window.queueMicrotask = function () {};'
+          : '';
+        addPage(slug, 'user-a', `<!doctype html><style>a{display:block;width:300px;height:80px}body{margin:0}</style>
+<a id="a" href="/human-private">go</a><script>
+${where}.addEventListener("click", function (event) { ${stop}; }, ${where === 'window'});
+${replace}
+parent.postMessage("ran", "*");</script>`, false);
+        await framed(session, slug);
+        await click(session, 82);
+        const tabs = async () => (await targets(launch)).filter((target) => target.type === 'page').length;
+        const deadline = Date.now() + 10_000;
+        while ((await tabs()) < 2 && Date.now() < deadline) await Bun.sleep(100);
+        expect(await tabs()).toBe(2);
+      }), 120_000);
+  }
+
+  test('a cancelled click leaves the link as it was, for the router to see again', () =>
+    inBrowser('a cancelled click', async (session) => {
+      addPage('cancelled', 'user-a', '<a id="a" href="/next">a</a>', true);
+      setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'cancelled'");
+      await open(session, `${pages}/cancelled?embed=1`, 'document.getElementById("a")');
+      expect(await evaluate(session, `(() => {
+        const a = document.getElementById('a');
+        a.addEventListener('click', (e) => e.preventDefault());
+        a.click();
+        return String(a.getAttribute('target'));
+      })()`)).toBe('null');
+    }), 120_000);
+
   test('a click a script makes is routed even if propagation stops', () =>
     inBrowser('a scripted click', async (session) => {
       addPage('scripted', 'user-a', '<a id="a" href="/next">a</a><a id="b" href="/next">b</a>', true);
       setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'scripted'");
       await open(session, `${pages}/scripted?embed=1`, 'document.getElementById("b")');
-      // A second listener on the link cancels, after routing was decided.
+      // No gesture, so the new tab is blocked and only the attribute shows.
       const seen = await evaluate(session, `(() => {
         document.getElementById('a').addEventListener('click', (e) => e.stopPropagation());
         document.getElementById('b').addEventListener('click', (e) => { e.cancelBubble = true; });
         return ['a', 'b'].map((id) => {
           const link = document.getElementById(id);
-          link.addEventListener('click', (e) => e.preventDefault());
           link.click();
           return link.getAttribute('target');
         }).join();
@@ -447,7 +518,7 @@ describe.skipIf(!chrome)('sign-in and the device flow', () => {
         await until(session, `location.pathname === "/device" && !!document.querySelector('input[name=user_code]')`);
         expect(await evaluate(session, `document.querySelector('input[name=user_code]').value`)).toBe('');
         await gesture(session, `document.querySelector('input[name=user_code]').value = ${JSON.stringify(started.user_code)}; document.querySelector('form').requestSubmit()`);
-        await until(session, 'document.body.textContent.includes("Device connected")');
+        await until(session, 'document.body?.textContent.includes("Device connected")');
       });
     } finally {
       setup.env.ACCOUNT_OIDC_ISSUER = before.issuer;

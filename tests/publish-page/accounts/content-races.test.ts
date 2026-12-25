@@ -251,3 +251,22 @@ describe('a page recreated by the same holder is a new page', () => {
     expect(rows(s, 'SELECT slug FROM pages')).toEqual([{ slug: 'p' }]);
   });
 });
+
+describe('what a delete leaves', () => {
+  test('a copy at the old key goes with the page, so the name can be used again', async () => {
+    const s = await setup();
+    await put(s, 'first');
+    s.pages.writes.set('pages/p/index.html', { body: 'copy a stopped rollback left' });
+    expect((await remove(s, 'p')).status).toBe(200);
+    expect(objects(s, 'p')).toEqual([]);
+    expect((await put(s, 'again')).status).toBe(200);
+  });
+
+  test('succeeds when the account already holds its limit of reserved slugs', async () => {
+    const s = await setup();
+    const insert = s.database.sqlite.query('INSERT INTO released_slugs (slug, owner_id) VALUES (?, ?)');
+    for (let index = 0; index < 1000; index += 1) insert.run(`held-${index}`, 'user-a');
+    await put(s, 'first');
+    expect((await remove(s, 'p')).status).toBe(200);
+  });
+});

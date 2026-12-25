@@ -26,7 +26,7 @@ async function query(cloudflare: Cloudflare, sql: string, params: string[] = [])
   return results;
 }
 
-async function listObjects(cloudflare: Cloudflare, prefix: string): Promise<Listed[]> {
+export async function listObjects(cloudflare: Cloudflare, prefix: string): Promise<Listed[]> {
   const objects: Listed[] = [];
   let cursor = "";
   do {
@@ -63,10 +63,14 @@ export async function listStale(cloudflare: Cloudflare): Promise<string[]> {
   const objects = await listObjects(cloudflare, "pages/");
   const rows = await query(cloudflare, "SELECT slug, content_key FROM pages") as Pointer[];
   const bySlug = new Map(rows.map((row) => [row.slug, row]));
+  const written = new Map(objects.map((object) => [object.key, Date.parse(object.last_modified ?? "")]));
   return objects.filter(({ key, last_modified }) => {
     const row = bySlug.get(PAGE_KEY.exec(key)?.[1] ?? "");
-    return row !== undefined && key !== current(row)
-      && Date.now() - Date.parse(last_modified ?? "") > SETTLED_MS;
+    if (row === undefined || key === current(row)) return false;
+    // Written after the current object: an older Worker's update after a
+    // rollback, which `rollback.ts --carry-forward` has yet to take up.
+    if (key === `pages/${row.slug}/index.html` && !(written.get(key)! <= written.get(current(row))!)) return false;
+    return Date.now() - Date.parse(last_modified ?? "") > SETTLED_MS;
   }).map((object) => object.key);
 }
 

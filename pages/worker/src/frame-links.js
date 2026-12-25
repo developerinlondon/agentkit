@@ -5,10 +5,15 @@
 // `<base target>` could not do it, because it sends in-page `#` links away too.
 //
 // The page's own handlers go first, so a router that takes over a click is left
-// to it. A handler that stops propagation would keep the decision from ever
-// running, so stopping also schedules it: after the handler returns for a real
-// click, and at once for a scripted one, whose default action cannot wait.
+// to it: the decision is made by listeners added behind the page's own on every
+// node the click will visit. A node's listeners all run even when one of them
+// stops propagation, so that node is where a stopped click is decided. Two
+// stops skip those listeners, an immediate one and one in window capture, and
+// are caught on the event instead. The browser's methods are kept from the
+// start, in case the page replaces them.
 const ROUTE_LINKS = `<script>(function(){
+var on=EventTarget.prototype.addEventListener,off=EventTarget.prototype.removeEventListener;
+var soon=window.queueMicrotask,flag=Object.getOwnPropertyDescriptor(Event.prototype,"cancelBubble");
 function route(path){
 for(var i=0;i<path.length;i++){
 var link=path[i];
@@ -29,22 +34,23 @@ link.setAttribute("rel",rel.concat("noopener").join(" "));
 return;
 }
 }
-addEventListener("click",function(event){
+on.call(window,"click",function(event){
 var path=event.composedPath();
 var decided=false;
 function decide(){
 if(decided)return;
 decided=true;
-removeEventListener("click",decide);
+path.forEach(function(node){off.call(node,"click",captured,true);off.call(node,"click",bubbled)});
 if(!event.defaultPrevented)route(path);
 }
-function stopped(){if(event.isTrusted)queueMicrotask(decide);else decide()}
-["stopPropagation","stopImmediatePropagation"].forEach(function(name){
-var stop=event[name];
-event[name]=function(){stop.call(event);stopped()};
-});
-Object.defineProperty(event,"cancelBubble",{configurable:true,set:function(value){if(value)event.stopPropagation()}});
-addEventListener("click",decide);
+function captured(){if(flag.get.call(event))decide()}
+function bubbled(){var at=event.currentTarget;if(flag.get.call(event)||at===window||(!event.bubbles&&at===path[0]))decide()}
+function later(){if(event.isTrusted)soon.call(window,decide);else decide()}
+path.forEach(function(node){on.call(node,"click",captured,true);on.call(node,"click",bubbled)});
+var stop=event.stopPropagation,stopNow=event.stopImmediatePropagation;
+event.stopImmediatePropagation=function(){stopNow.call(event);later()};
+event.stopPropagation=function(){stop.call(event);if(event.currentTarget===window&&event.eventPhase===1)later()};
+Object.defineProperty(event,"cancelBubble",{configurable:true,get:function(){return flag.get.call(event)},set:function(value){if(value)event.stopPropagation()}});
 },true);
 })()</script>`;
 
