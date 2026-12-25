@@ -11,6 +11,7 @@ flowchart LR
   account -- page-scoped 10 minute capability --> pages[pages.agentkit.sbs]
   browser -- capability or share link --> pages
   cli[Publish skill] -- device token --> account
+  core -- signed service call, POST /mcp --> account
   site[Site deploy] -- site token --> apex[agentkit.sbs]
   account --> worker[Pages Worker]
   pages --> worker
@@ -33,6 +34,7 @@ flowchart LR
 | `ACCOUNT_OIDC_ISSUER` | Variable | Neutron Core issuer for human sign-in       |
 | `OIDC_ISSUER`         | Variable | AgentID issuer for agent publishing only    |
 | `OIDC_CLIENT_ID`      | Variable | Neutron Core public PKCE client ID          |
+| `CORE_SERVICE_DID`    | Variable | Audience of Neutron Core calls to `/mcp`    |
 | `MAX_PAGES_PER_USER`  | Variable | New-page quota; 1000 here, 100 when unset   |
 
 `PUBLISH_TOKEN` may remain bound during migration, but account mode ignores it for page writes.
@@ -52,6 +54,15 @@ issuer has claimed it. Otherwise a new reader gets a separate account. A linked 
 changes to the verified address unless another account already holds it. Reading private pages
 still requires page access. Registering an account grants no agent publishing rights.
 Accounts that cannot be matched are merged by an operator, never by the sign-in itself.
+
+Every page lives on one origin, so the Worker serves published HTML with a CSP `sandbox` and
+each document gets an opaque origin of its own. A page's script therefore has no `localStorage`,
+`sessionStorage`, cookies, IndexedDB or service worker (they throw `SecurityError`), and cannot
+reach another page, window or frame on the host. Inline scripts, downloads and new tabs work.
+
+A deleted page's slug stays with the account that had it (`released_slugs`): that account can
+publish it again, no other can. An account holds at most 1000 such slugs; past that, a deleted
+slug is free for anyone.
 
 A page with no `pages` row is denied, for reading and for publishing: content stored without a
 row has no known owner, so no account may claim it. Every page published before accounts existed
@@ -80,6 +91,34 @@ puts `act_for` in a token only when the signing key was added by the owner who e
 and that owner is still active. An agent whose current key someone else added, or one enrolled
 before engine 0.7.12, carries no `act_for` and is refused until its owner re-enrols it with a fresh
 key. The engine also mints a Pages token only for an agent holding `consumer` on the Pages service.
+
+## Neutron Core service endpoint
+
+Agents connected to Neutron Core publish and share pages through `POST /mcp` on the account host,
+a stateless MCP endpoint with the tools `publish_page`, `list_pages`, `read_page`, `share_page`
+and `delete_page`. Core signs each request with its own key (`ACCOUNT_OIDC_ISSUER`): the token is
+addressed to `CORE_SERVICE_DID`, lives at most 60 seconds, names the calling agent and its
+organisation, carries the SHA-256 of the body and is accepted once. A request that fails any of
+that gets a bare 401, with the reason in the Worker log. An expected refusal is an ordinary tool
+result with `ok: false`, an `error` code and a `message`, because Core drops the text of error
+results.
+
+An organisation maps to an account through `identities` (`neutroncore-org`, organisation id). An
+operator may link an organisation to an existing account, as `0011` does for one. Otherwise the
+first publish creates an account that no person can sign in to, with agent sharing allowed.
+
+The link to hand out is `share_url`: the plain `url` of a page with a chosen slug asks for
+sign-in even when it is shared. On an update `share: false` turns the link off before the new
+content is stored, and leaving `share` out keeps the current setting.
+
+An agent reads every page its organisation's agents published, and changes, shares or deletes
+only its own. Nothing else in a linked account is visible through the endpoint. The agent page
+quota, the per-agent and per-account write limits and `page_audit` (`via = 'neutroncore'`) apply.
+
+Core reads at most 64 KiB of a reply, so both reading tools page their answers. `read_page` takes
+`offset` and returns `total`, `next_offset` (null at the end) and `version`, a hash of the whole
+page; offsets count Unicode characters. `list_pages` takes `offset` and returns `next_offset`,
+which can come before `limit` is reached. A page published this way is at most 1 MB.
 
 ## Deployment
 

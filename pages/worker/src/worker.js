@@ -9,7 +9,6 @@ import {
 } from "./accounts.js";
 import {
   claimPage,
-  deletePageRecord,
   inviteEmail,
   issuePageAccess,
   ownerByManage,
@@ -20,11 +19,22 @@ import {
 } from "./pages-acl.js";
 import { bareShared, setShareLink, shareState, shareUrl } from "./share-links.js";
 import { dashboard } from "./dashboard.js";
+import { handleCoreMcp } from "./core-mcp.js";
+import { pruneReplays } from "./core-replay.js";
 import { approveDevice, devicePage, pollDevice, startDevice } from "./devices.js";
 import { completeLogin, startLogin } from "./oidc.js";
 import { agentClaim, agentMayTouch, agentPrincipal, audit, pruneAudit, refuseAgent } from "./agent-authority.js";
 import { isJwtShaped } from "./agent-token.js";
 import { handleAgentSettings, handlePublisherTransfer } from "./agent-owner.js";
+import { removePage, storePage } from "./page-store.js";
+import {
+  BASE_HEADERS,
+  DOCS_HEADERS,
+  EMBED_HEADERS,
+  PAGE_HEADERS,
+  PUBLISHED_HEADERS,
+  SHELL_HEADERS,
+} from "./headers.js";
 import { SLUG_RE } from "./slug.js";
 import { escapeHtml, UI_HEADERS } from "./ui.js";
 
@@ -97,32 +107,6 @@ const DEFAULT_ASSET_TYPE = "application/octet-stream";
 const IMMUTABLE_PREFIX = "docs/_astro/";
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 const REVALIDATE_CACHE = "public, max-age=300";
-
-const BASE_HEADERS = {
-  "content-type": "text/html; charset=utf-8",
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-};
-// Private and legacy page responses both stay out of crawler indexes. Access
-// control happens before this response is built, not through an unguessable URL.
-// no-store matters now that share URLs are stable: a cached copy in any
-// URL-keyed intermediary would outlive "turn share link off".
-const PAGE_HEADERS = {
-  ...BASE_HEADERS,
-  "x-robots-tag": "noindex, nofollow",
-  "cache-control": "private, no-store",
-};
-
-// Pagefind fetches index shards, spawns a worker and compiles WebAssembly from
-// bytes, so search cannot run under the marketing pages' `default-src 'none'`.
-// Every relaxation is `'self'`, and this policy reaches `/docs/*` only.
-const DOCS_HEADERS = {
-  ...BASE_HEADERS,
-  "content-security-policy":
-    "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-};
 
 /** @param {number} status @param {BodyInit | null} body @param {HeaderMap} headers */
 function html(status, body, headers = BASE_HEADERS) {
@@ -274,23 +258,18 @@ async function handlePublish(request, env, slug) {
   if (body.byteLength === 0 || body.byteLength > MAX_PAGE_BYTES) {
     return new Response("page must be 1 byte to 5 MB\n", { status: 413 });
   }
-  if (gate.user) {
-    const existing = await pageRecord(env, slug);
-    // Content without a row has no known owner; claiming it would let any
-    // account replace someone else's page.
-    if (!existing && await env.PAGES.head(gate.key)) {
-      return new Response("forbidden: this page has no owner record\n", { status: 403 });
-    }
-    const claim = gate.agent
-      ? await agentClaim(env, gate.agent, slug, requestedTitle(request), existing)
-      : await claimPage(env, slug, gate.user.id, requestedTitle(request));
-    if (claim instanceof Response) return claim;
-    if (claim === "forbidden") return new Response("forbidden\n", { status: 403 });
-    if (claim === "quota") return new Response("page quota exceeded\n", { status: 429 });
-  }
-  await env.PAGES.put(gate.key, body, {
-    httpMetadata: { contentType: "text/html; charset=utf-8" },
-  });
+  const { user, agent } = gate;
+  const existing = user ? await pageRecord(env, slug) : null;
+  const stored = await storePage(env, gate.key, body, user ? {
+    existing,
+    claim: /** @returns {Promise<Response | string>} */ async () => agent
+      ? agentClaim(env, agent, slug, requestedTitle(request), existing)
+      : claimPage(env, slug, user.id, requestedTitle(request)),
+  } : null);
+  if (stored instanceof Response) return stored;
+  if (stored === "orphan") return new Response("forbidden: this page has no owner record\n", { status: 403 });
+  if (stored === "forbidden") return new Response("forbidden\n", { status: 403 });
+  if (stored === "quota") return new Response("page quota exceeded\n", { status: 429 });
   return Response.json({ ok: true, slug, url: publishedUrl(env, slug, gate.isSite) });
 }
 
@@ -366,15 +345,10 @@ async function handleDelete(request, env, slug) {
       if (refusal) return refusal;
     } else if (page.owner_id !== gate.user.id) return new Response("forbidden\n", { status: 403 });
   }
-  const existing = await env.PAGES.head(gate.key);
-  if (!existing) return new Response("not found\n", { status: 404 });
-  // Content goes first and must be gone before the row: a page without a row
-  // is denied, but content without a row is still content nobody can manage.
-  await env.PAGES.delete(gate.key);
-  if (await env.PAGES.head(gate.key)) {
-    return new Response("content still present; page record kept\n", { status: 500 });
-  }
-  if (gate.user) await deletePageRecord(env, slug, gate.user.id);
+  const holder = gate.user ? { ownerId: gate.user.id, publisher: gate.agent?.did } : null;
+  const removed = await removePage(env, gate.key, slug, holder);
+  if (removed === "missing") return new Response("not found\n", { status: 404 });
+  if (removed === "stuck") return new Response("content still present; page record kept\n", { status: 500 });
   if (gate.agent) {
     await audit(env, { did: gate.agent.did, slug, action: "delete", accountId: gate.user.id, outcome: "ok" });
   }
@@ -409,7 +383,8 @@ async function shareByAgent(request, env, slug, bearer) {
   }
   const refusal = await agentMayTouch(env, agent, await pageRecord(env, slug), "share");
   if (refusal) return refusal;
-  const response = await rateLimitedShareChange(request, env, slug, `share:${agent.did}`, "agent_write_limits");
+  const holder = { ownerId: agent.user.id, publisher: agent.did };
+  const response = await rateLimitedShareChange(request, env, slug, holder, `share:${agent.did}`, "agent_write_limits");
   if (response.ok) await audit(env, { ...row, outcome: "ok" });
   return response;
 }
@@ -426,7 +401,7 @@ async function shareByDevice(request, env, slug, bearer) {
   if (!page || page.owner_id !== credential.user.id) {
     return new Response("not found\n", { status: 404 });
   }
-  return rateLimitedShareChange(request, env, slug, credential.tokenHash);
+  return rateLimitedShareChange(request, env, slug, { ownerId: credential.user.id }, credential.tokenHash);
 }
 
 /** @param {Awaited<ReturnType<typeof setShareLink>>} result */
@@ -436,8 +411,11 @@ function shareChangeResponse(result) {
   return Response.json({ ok: true, ...result });
 }
 
-/** @param {Request} request @param {Env} env @param {string} slug @param {string} limiterKey @param {string} [limiterTable] */
-async function rateLimitedShareChange(request, env, slug, limiterKey, limiterTable) {
+/**
+ * @param {Request} request @param {Env} env @param {string} slug
+ * @param {import("./pages-acl.js").Holder} holder @param {string} limiterKey @param {string} [limiterTable]
+ */
+async function rateLimitedShareChange(request, env, slug, holder, limiterKey, limiterTable) {
   const rate = await consumeDeviceWrite(env, limiterKey, limiterTable);
   if (!rate.allowed) {
     return new Response("share write rate exceeded\n", {
@@ -447,7 +425,7 @@ async function rateLimitedShareChange(request, env, slug, limiterKey, limiterTab
   }
   const body = await requestBody(request);
   const enabled = body.enabled === true || body.enabled === "true";
-  return shareChangeResponse(await setShareLink(env, slug, enabled ? "enable" : "off"));
+  return shareChangeResponse(await setShareLink(env, slug, enabled ? "enable" : "off", holder));
 }
 
 /** @param {Request} request @param {Env} env @param {string} slug */
@@ -455,10 +433,11 @@ async function handleShare(request, env, slug) {
   const bearer = bearerToken(request);
   if (bearer) return shareByDevice(request, env, slug, bearer);
   if (!sameOrigin(request)) return new Response("forbidden\n", { status: 403 });
-  if (!(await ownerPage(request, env, slug))) return new Response("not found\n", { status: 404 });
+  const owned = await ownerPage(request, env, slug);
+  if (!owned) return new Response("not found\n", { status: 404 });
   const body = await requestBody(request);
   const enabled = body.enabled === true || body.enabled === "true";
-  const result = await setShareLink(env, slug, enabled ? "enable" : "off");
+  const result = await setShareLink(env, slug, enabled ? "enable" : "off", { ownerId: owned.user.id });
   if (!result.error && !request.headers.get("content-type")?.startsWith("application/json")) {
     // The dashboard shows the derived link persistently, so the form flow just
     // returns to it — no one-shot reveal cookie needed any more.
@@ -659,6 +638,7 @@ async function handleSiteRequest(request, env, path, servesDocs = false) {
 
 /** @param {Request} request @param {Env} env @param {string} path */
 async function handleAccountRequest(request, env, path) {
+  if (path === "mcp") return handleCoreMcp(request, env);
   if (request.method === "PUT" && path.startsWith("api/pages/")) {
     return handlePublish(request, env, path.slice("api/pages/".length));
   }
@@ -786,22 +766,8 @@ async function handlePagesRequest(request, env, path) {
       "set-cookie": ownerHintCookie(request, path),
     });
   }
-  return servePage(env, `pages/${path}/index.html`, PAGE_HEADERS);
+  return servePage(env, `pages/${path}/index.html`, PUBLISHED_HEADERS);
 }
-
-// The shell is worker-authored, so it alone may fetch same-origin and frame
-// the content. The content keeps the sealed page policy plus permission to be
-// framed by this origin; it still cannot fetch, submit, or read the shell.
-const SHELL_HEADERS = {
-  ...PAGE_HEADERS,
-  "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
-};
-const EMBED_HEADERS = {
-  ...PAGE_HEADERS,
-  "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
-};
 
 // The owner chrome is a bar with its own strip of the viewport — the content
 // iframe starts below it, so nothing here can ever cover a page's own controls
@@ -935,14 +901,16 @@ async function handleOwnerShare(request, env, slug) {
       headers: { "retry-after": String(rate.retryAfter) },
     });
   }
-  return shareChangeResponse(await setShareLink(env, slug, mode));
+  return shareChangeResponse(await setShareLink(env, slug, mode, { ownerId: page.owner_id }));
 }
 
 export default {
   /** @param {unknown} _controller @param {WorkerEnv} workerEnv */
   async scheduled(_controller, workerEnv) {
     const env = /** @type {Env} */ (workerEnv);
-    if (env.DB) await pruneAudit(env);
+    if (!env.DB) return;
+    await pruneAudit(env);
+    await pruneReplays(env);
   },
   /** @param {Request} request @param {WorkerEnv} workerEnv */
   async fetch(request, workerEnv) {

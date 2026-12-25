@@ -41,6 +41,7 @@ export interface Env {
   OIDC_CLIENT_ID?: string;
   OIDC_FETCH?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   PAGES_SERVICE_DID?: string;
+  CORE_SERVICE_DID?: string;
   JWKS_FETCH?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
   ACCOUNT_AGENT_WRITE_LIMIT_PER_MINUTE?: string;
   WRITE_RATE_LIMIT_PER_MINUTE?: string;
@@ -60,6 +61,7 @@ export interface AuditRow {
   accountId?: string | null;
   outcome?: string;
   reason?: string;
+  via?: string;
 }
 
 // What the runtime hands the fetch entry: the site and docs hosts run without D1,

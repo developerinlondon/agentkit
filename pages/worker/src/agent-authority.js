@@ -1,6 +1,7 @@
 import { consumeDeviceWrite } from "./accounts.js";
 import { claimPage } from "./pages-acl.js";
 import { SUB_FORMAT, verifyAgentToken } from "./agent-token.js";
+import { coreDidPrefix } from "./core-token.js";
 
 /** @typedef {import("./env").Env} Env */
 /** @typedef {import("./env").Row} Row */
@@ -21,25 +22,34 @@ function now() {
 
 /** @param {Env} env @param {AuditRow} row */
 export async function audit(env, row) {
-  await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome)
-     VALUES (?, ?, ?, ?, 'agentid', ?, ?)`,
-  ).bind(now(), row.accountId ?? null, row.slug ?? null, row.did, row.action, row.outcome).run();
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(
+    now(), row.accountId ?? null, row.slug ?? null, row.did, row.via ?? "agentid", row.action, row.outcome,
+  );
+  // The action is already done when this runs, so a failure is logged and the
+  // caller is still told what happened.
+  try {
+    await insert.run();
+  } catch (error) {
+    console.error(`audit failed: ${row.action} ${row.slug}: ${error instanceof Error ? error.message : error}`);
+  }
 }
 
 // Refusals are bounded twice: the per-DID write limit is charged before any
 // check runs, and a DID writes at most this many refusal rows a day.
 /** @param {Env} env @param {AuditRow} row */
-async function auditRefusal(env, row) {
+export async function auditRefusal(env, row) {
   const since = now() - 24 * 3600;
   await env.DB.prepare(
     `INSERT INTO page_audit (at, account_id, slug, actor, via, action, outcome)
-     SELECT ?, ?, ?, ?, 'agentid', ?, ?
+     SELECT ?, ?, ?, ?, ?, ?, ?
       WHERE (SELECT COUNT(*) FROM page_audit
               WHERE actor = ? AND at > ? AND outcome LIKE 'refused:%') < ?`,
   ).bind(
-    now(), row.accountId ?? null, row.slug ?? null, row.did, row.action, `refused:${row.reason}`,
-    row.did, since, REFUSAL_ROWS_PER_DID_PER_DAY,
+    now(), row.accountId ?? null, row.slug ?? null, row.did, row.via ?? "agentid", row.action,
+    `refused:${row.reason}`, row.did, since, REFUSAL_ROWS_PER_DID_PER_DAY,
   ).run();
 }
 
@@ -111,15 +121,27 @@ export async function agentMayTouch(env, principal, page, action) {
   });
 }
 
-// Transfer targets: the owner's own tenant, and a DID already seen acting
-// successfully in this account. A refused foreign DID never qualifies.
+// The DID namespaces an account's linked identities publish under.
+/** @type {Record<string, (subject: string) => string>} */
+const AGENT_NAMESPACES = {
+  agentid: (subject) => `did:web:agentid.rs:${subject}:`,
+  "neutroncore-org": coreDidPrefix,
+};
+
+// Transfer targets: an agent of the owner's own tenant or organisation, and a
+// DID already seen acting successfully in this account. A refused foreign DID
+// never qualifies.
 /** @param {Env} env @param {string} userId @param {string | null} did */
 export async function transferTargetAllowed(env, userId, did) {
   if (did === null) return true;
-  const identity = await env.DB.prepare(
-    "SELECT subject FROM identities WHERE provider = 'agentid' AND user_id = ?",
-  ).bind(userId).first();
-  if (!identity || !String(did).startsWith(`did:web:agentid.rs:${identity.subject}:`)) return false;
+  const identities = (await env.DB.prepare(
+    "SELECT provider, subject FROM identities WHERE user_id = ?",
+  ).bind(userId).all()).results;
+  const inNamespace = identities.some((identity) => {
+    const namespace = AGENT_NAMESPACES[identity.provider];
+    return namespace !== undefined && String(did).startsWith(namespace(identity.subject));
+  });
+  if (!inNamespace) return false;
   const seen = await env.DB.prepare(
     `SELECT 1 AS seen WHERE EXISTS (SELECT 1 FROM pages WHERE owner_id = ? AND publisher_did = ?)
         OR EXISTS (SELECT 1 FROM page_audit WHERE account_id = ? AND actor = ? AND outcome = 'ok')`,

@@ -1,4 +1,5 @@
 import { sha256 } from "./accounts.js";
+import { HELD, heldBy } from "./pages-acl.js";
 
 /** @typedef {import("./env").Env} Env */
 /** @typedef {import("./env").Row} Row */
@@ -96,12 +97,16 @@ export async function shareTokenValid(env, page, presented) {
 // hash cleared); "enable" is idempotent — already-on pages keep their link and
 // get it handed back, which is the whole point of derivable tokens. Anything
 // else is refused: the destructive rotation must never be a fall-through.
-/** @param {Env} env @param {string} slug @param {unknown} mode */
-export async function setShareLink(env, slug, mode) {
+/**
+ * @param {Env} env @param {string} slug @param {unknown} mode
+ * @param {import("./pages-acl.js").Holder} holder
+ */
+export async function setShareLink(env, slug, mode, holder) {
   if (mode === "off") {
-    await env.DB.prepare(
-      "UPDATE pages SET share_enabled = 0, share_token_hash = NULL WHERE slug = ?",
-    ).bind(slug).run();
+    const off = await env.DB.prepare(
+      `UPDATE pages SET share_enabled = 0, share_token_hash = NULL WHERE slug = ? AND ${HELD}`,
+    ).bind(slug, ...heldBy(holder)).run();
+    if (off.meta.changes !== 1) return { error: "not found" };
     return { enabled: false, url: null, already: false };
   }
   if (mode !== "enable" && mode !== "rotate") return { error: "invalid mode" };
@@ -121,9 +126,9 @@ export async function setShareLink(env, slug, mode) {
             WHEN share_enabled = 0 AND share_token_hash IS NULL
             THEN share_generation + 1 ELSE share_generation END,
           share_enabled = CASE WHEN share_token_hash IS NULL THEN 1 ELSE share_enabled END
-        WHERE slug = ?
+        WHERE slug = ? AND ${HELD}
         RETURNING slug, share_token_hash, share_generation, share_enabled`,
-    ).bind(slug).first();
+    ).bind(slug, ...heldBy(holder)).first();
     if (!row) return { error: "not found" };
     if (row.share_token_hash) {
       const legacyUrl = await shareUrl(env, row);
@@ -133,8 +138,9 @@ export async function setShareLink(env, slug, mode) {
   }
   const rotated = await env.DB.prepare(
     `UPDATE pages SET share_generation = share_generation + 1, share_enabled = 1,
-        share_token_hash = NULL WHERE slug = ? RETURNING slug, share_generation, share_enabled`,
-  ).bind(slug).first();
+        share_token_hash = NULL WHERE slug = ? AND ${HELD}
+      RETURNING slug, share_generation, share_enabled`,
+  ).bind(slug, ...heldBy(holder)).first();
   if (!rotated) return { error: "not found" };
   return { enabled: true, url: await shareUrl(env, rotated), already: false };
 }
