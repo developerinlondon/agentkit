@@ -126,6 +126,8 @@ for kit in core adversarial-review brain neutron; do
 	fi
 
 	hooks_json='[]'
+	batch=()
+	batch_timeout=0
 	declare -A seen_id=()
 	count=0
 	while IFS=$'\x1f' read -r event matcher timeout async status command; do
@@ -159,6 +161,15 @@ for kit in core adversarial-review brain neutron; do
 			done
 		fi
 		seen_id[$id]=1
+		if [[ "$kit" == core && "$event" == PreToolUse && "$async" == false && ${#tokens[@]} == 1 ]]; then
+			case "$name" in
+			git-police | issue-police | kubectl-police | pkg-police | pages-police | resource-police | selfmatch-police | mr-police | taste-police | prose-police | editor-police | plan-police)
+				batch+=("$name.sh")
+				batch_timeout=$((batch_timeout + timeout))
+				continue
+				;;
+			esac
+		fi
 		launcher="$hooks_dir/launchers/$id.sh"
 		{
 			printf '#!/usr/bin/env bash\n'
@@ -184,6 +195,29 @@ for kit in core adversarial-review brain neutron; do
 		hooks_json="$(printf '%s' "$hooks_json" | jq --argjson e "$entry" '. + [$e]')"
 		count=$((count + 1))
 	done <<<"$rows"
+
+	if ((${#batch[@]})); then
+		launcher="$hooks_dir/launchers/police-batch.sh"
+		cat >"$launcher" <<'LAUNCHER'
+#!/usr/bin/env bash
+source "${BASH_SOURCE[0]%/*}/../lib/hook-input.sh" || exit 2
+agentkit_slurp_input || exit 2
+if agentkit_input command && [[ -z "$AGENTKIT_INPUT" ]] && agentkit_input tool_name && [[ -n "$AGENTKIT_INPUT" ]]; then
+	case "$(agentkit_tool_family "$AGENTKIT_INPUT")" in
+	Edit | Write) set -- prose-police.sh plan-police.sh ;;
+	Bash) ;;
+	*) exit 0 ;;
+	esac
+fi
+exec bash "${BASH_SOURCE[0]%/*}/../police-batch.sh" "$@" <<<"$AGENTKIT_RAW_INPUT"
+LAUNCHER
+		chmod +x "$launcher"
+		hooks_json="$(jq --argjson timeout "$((batch_timeout * 1000))" --args '
+			. + [{id:"police-batch", event:"PreToolUse", timeoutMs:$timeout,
+				command:(["bash", "hooks/launchers/police-batch.sh"] + $ARGS.positional),
+				statusMessage:"Checking tool permissions..."}]' "${batch[@]}" <<<"$hooks_json")"
+		count=$((count + 1))
+	fi
 
 	jq -n --arg name "$(kit_plugin_id "$kit")" \
 		--arg displayName "$(display_name_for "$kit")" \

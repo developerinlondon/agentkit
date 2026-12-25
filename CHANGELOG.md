@@ -11,6 +11,15 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+## v0.9.12 — 2026-12-25
+
+- **Muse runs one core hook before each tool call.** The launcher groups 12 checks, skips
+  shell checks for routine lookups and keeps prose and plan checks for file edits. The
+  Neutron dispatch check remains separate. Update the Muse plugin to pick up the change.
+- The installer replaces executables by rename. Hook input now works with a closed input
+  stream and with restricted access to `/dev/stdin` on macOS.
+- Page publishing gives Git and the server separate time limits.
+
 - **`bounded-run` refuses a cargo build whose target folder is on tmpfs**, and its memory refusals
   name the shared memory the work slice holds. Files on tmpfs stay charged to the slice.
   The folder is found as Cargo finds it, config files included; when it cannot be told the

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { bashPolice, dropFixture, envFor, freshHome, makeFixture } from './hooks/police/harness';
+import { runScript } from './hooks/police/run';
 
 // scripts/sync-muse-plugin.sh generates plugins-muse/agentkit* from the
 // canonical Claude wiring in hooks/claude/settings.json. Muse plugin hooks
@@ -69,7 +71,9 @@ describe('Muse plugin trees (generated from canonical Claude wiring)', () => {
     for (const id of pluginIds) {
       for (const hook of manifest(id).capabilities.hooks) {
         const launcher = join(repoRoot, 'plugins-muse', id, hook.command[1]);
-        generated.push(`${hook.event}:${launcherTarget(launcher)}.sh`);
+        const target = launcherTarget(launcher);
+        const scripts = target === 'police-batch' ? hook.command.slice(2) : [`${target}.sh`];
+        for (const script of scripts) generated.push(`${hook.event}:${script}`);
       }
     }
     const canonical = canonicalEntries().map((e) => `${e.event}:${e.script}`);
@@ -94,7 +98,8 @@ describe('Muse plugin trees (generated from canonical Claude wiring)', () => {
       expect(manifest(id).name).toBe(id);
     }
     const byId = new Map(manifest('agentkit').capabilities.hooks.map((h) => [h.id, h]));
-    expect(byId.get('git-police')?.timeoutMs).toBe(20000);
+    expect(byId.get('police-batch')?.timeoutMs).toBe(150000);
+    expect(byId.get('prose-police-edit-write')?.event).toBe('PostToolUse');
     expect(byId.get('session-police')?.timeoutMs).toBe(5000);
     expect(byId.get('chime')?.async).toBe(true);
     expect(byId.get('format-police')?.statusMessage).toBeUndefined();
@@ -126,6 +131,70 @@ describe('Muse plugin trees (generated from canonical Claude wiring)', () => {
         expect(existsSync(canonical)).toBe(true);
         expect(statSync(canonical).mode & 0o111).not.toBe(0);
       }
+    }
+  });
+
+  test('one core launcher keeps the original decisions for commands, edits and routine lookups', async () => {
+    const pre = manifest('agentkit').capabilities.hooks.filter((h) => h.event === 'PreToolUse');
+    expect(pre).toHaveLength(1);
+    expect(pre[0].command.slice(2)).toEqual([...bashPolice(), 'plan-police.sh']);
+    const fixture = makeFixture();
+    try {
+      const [bash, launcher, ...scripts] = pre[0].command;
+      const hooks = hooksDirOf('agentkit');
+      const home = freshHome(fixture, false);
+      const env = envFor({
+        home, path: `${fixture.stubs}:${process.env.PATH}`, locale: { LANG: 'C' }, tasteScripts: fixture.tasteScripts,
+      });
+      const inputs = [
+        { tool_name: 'bash', tool_input: { command: 'git status' } },
+        { tool_name: 'bash', tool_input: { command: 'git push --force origin main' } },
+        { tool_name: 'shell', tool_input: { command: 'cargo test' } },
+        { tool_name: 'mcp__openbot__tool_call', tool_input: { tool: 'list_routines' } },
+        { tool_name: 'other', tool_input: { command: 'git push --force origin main' } },
+        { tool_name: 'edit_file', tool_input: { file_path: 'notes.md', new_string: 'OK' } },
+        { tool_name: 'write_file', tool_input: { file_path: 'notes.md', content: 'OK' } },
+      ];
+      for (const input of inputs) {
+        const run = (path: string) => runScript(bash, [path, ...scripts], JSON.stringify(input), fixture.plainRepo, env);
+        const expected = await run(join(hooks, 'police-batch.sh'));
+        const actual = await run(join(repoRoot, 'plugins-muse', 'agentkit', launcher));
+        expect(actual).toEqual(expected);
+        if (input.tool_input.command?.includes('--force')) {
+          expect(actual.code === 2 || /"block"|"deny"/.test(actual.stdout)).toBe(true);
+        } else if (input.tool_input.tool) {
+          expect(actual).toEqual({ code: 0, stdout: '', stderr: '' });
+        }
+      }
+    } finally {
+      dropFixture(fixture);
+    }
+  });
+
+  test('routine reads start no core checks and file edits retain prose and plan checks', async () => {
+    const [hook] = manifest('agentkit').capabilities.hooks.filter((h) => h.event === 'PreToolUse');
+    const [bash, launcher, ...scripts] = hook.command;
+    const fixture = makeFixture();
+    try {
+      const hooks = join(fixture.root, 'hooks');
+      cpSync(hooksDirOf('agentkit'), hooks, { recursive: true });
+      writeFileSync(join(hooks, 'police-batch.sh'), 'printf "%s\\n" "$@"\n');
+      const env = envFor({
+        home: fixture.root, path: process.env.PATH ?? '', locale: { LANG: 'C' }, tasteScripts: fixture.tasteScripts,
+      });
+      const selected = async (input: string) => {
+        const result = await runScript(bash, [launcher, ...scripts], input, fixture.root, env);
+        expect(result.code).toBe(0);
+        return result.stdout.trim().split('\n').filter(Boolean);
+      };
+      expect(await selected('{"tool_name":"mcp__openbot__tool_call","tool_input":{"tool":"list_routines"}}')).toEqual([]);
+      expect(await selected('{"tool_name":"edit_file"}')).toEqual(['prose-police.sh', 'plan-police.sh']);
+      expect(await selected('{"toolName":"write_file"}')).toEqual(['prose-police.sh', 'plan-police.sh']);
+      expect(await selected('{"tool_name":"other","tool_input":{"command":"git status"}}')).toEqual(scripts);
+      expect(await selected('{"tool_name":"bash","tool_input":{"command":"ls"}}')).toEqual(scripts);
+      expect(await selected('invalid')).toEqual(scripts);
+    } finally {
+      dropFixture(fixture);
     }
   });
 
