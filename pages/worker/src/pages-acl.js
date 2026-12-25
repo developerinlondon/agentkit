@@ -24,11 +24,13 @@ export async function claimPage(env, slug, userId, title, agent = null) {
   if (existing && existing.owner_id !== userId) return "forbidden";
   const now = Math.floor(Date.now() / 1000);
   if (!existing) {
+    // A share token names only the slug and this counter, so a new page starts
+    // it at random: a link to an earlier page at the slug never matches.
     const configured = Number(env.MAX_PAGES_PER_USER || 100);
     const limit = Number.isSafeInteger(configured) && configured > 0 ? configured : 100;
     const result = await env.DB.prepare(
-      `INSERT INTO pages (slug, owner_id, publisher_did, title, visibility, created_at, updated_at)
-       SELECT ?, ?, ?, ?, 'private', ?, ?
+      `INSERT INTO pages (slug, owner_id, publisher_did, title, visibility, created_at, updated_at, share_generation)
+       SELECT ?, ?, ?, ?, 'private', ?, ?, abs(random() % 1000000000000)
         WHERE (SELECT COUNT(*) FROM pages WHERE owner_id = ?) < ?
           AND (? IS NULL OR (SELECT COUNT(*) FROM pages WHERE owner_id = ? AND publisher_did IS NOT NULL) < ?)`,
     ).bind(
