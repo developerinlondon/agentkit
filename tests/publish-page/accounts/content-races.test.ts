@@ -1,0 +1,173 @@
+import { describe, expect, test } from 'bun:test';
+import worker from '../../../pages/worker/src/worker.js';
+import { ACCOUNT_URL, content, objects, publish } from '../account-harness.ts';
+import { linkOrg, MATE, ORG, rows, type Setup, setup, tool, useCoreKeys, view } from './core-mcp-harness.ts';
+
+useCoreKeys();
+
+// Runs `act` when the next object is about to be stored or deleted: after the
+// request's checks, before the storage write that relied on them.
+function meanwhile(s: Setup, step: 'put' | 'delete' | 'get', act: () => Promise<unknown> | unknown) {
+  const bucket = s.pages as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const original = bucket[step]!;
+  bucket[step] = async (...args) => {
+    bucket[step] = original;
+    await act();
+    return original(...args);
+  };
+}
+
+const remove = (s: Setup, slug: string) =>
+  worker.fetch(
+    new Request(`${ACCOUNT_URL}/api/pages/${slug}`, { method: 'DELETE', headers: { authorization: 'Bearer device-a' } }),
+    s.env,
+  );
+const put = (s: Setup, body: string) => worker.fetch(publish('device-a', body, 'p'), s.env);
+const publishCore = (s: Setup, html: string, agent?: string, share?: boolean) =>
+  tool(s, 'publish_page', { html, slug: 'p', ...(share === undefined ? {} : { share }) }, agent);
+
+async function withColleague() {
+  const s = await setup();
+  linkOrg(s, ORG);
+  s.database.sqlite.run("UPDATE users SET agents_may_share = 1 WHERE id = 'user-a'");
+  await publishCore(s, 'first');
+  return s;
+}
+
+describe('a slow write never touches a newer page', () => {
+  test('a publish that outlives its page leaves the recreated page alone', async () => {
+    const s = await withColleague();
+    let theirs: Record<string, any> = {};
+    meanwhile(s, 'put', async () => {
+      await tool(s, 'delete_page', { slug: 'p' });
+      theirs = await publishCore(s, 'colleague words', MATE, true);
+    });
+    expect(await publishCore(s, 'private words', undefined, false)).toMatchObject({ ok: false, error: 'conflict' });
+    expect(await (await view(s, theirs.share_url)).text()).toBe('colleague words');
+    expect(objects(s, 'p')).toHaveLength(1);
+  });
+
+  test('a publish whose page was handed to another agent is not stored', async () => {
+    const s = await withColleague();
+    meanwhile(s, 'put', () => s.database.sqlite.run('UPDATE pages SET publisher_did = ?', [MATE]));
+    expect(await publishCore(s, 'late')).toMatchObject({ ok: false, error: 'conflict' });
+    expect(content(s, 'p')).toBe('first');
+    expect(objects(s, 'p')).toHaveLength(1);
+  });
+
+  test('the page API says the page changed', async () => {
+    const s = await setup();
+    await put(s, 'first');
+    meanwhile(s, 'put', () => remove(s, 'p'));
+    expect((await put(s, 'late')).status).toBe(409);
+    expect(objects(s, 'p')).toEqual([]);
+  });
+
+  test('a delete that outlives its page leaves the recreated page alone', async () => {
+    const s = await withColleague();
+    meanwhile(s, 'delete', async () => {
+      await remove(s, 'p');
+      await publishCore(s, 'colleague words', MATE);
+    });
+    await tool(s, 'delete_page', { slug: 'p' });
+    expect(content(s, 'p')).toBe('colleague words');
+    expect(rows(s, 'SELECT publisher_did FROM pages')).toEqual([{ publisher_did: MATE }]);
+  });
+});
+
+describe('publishing and deleting at once never locks a name', () => {
+  for (const by of ['agent', 'device'] as const) {
+    test(`a ${by} delete during a publish leaves the slug free for its owner`, async () => {
+      const s = await setup();
+      await (by === 'agent' ? publishCore(s, 'first') : put(s, 'first'));
+      meanwhile(s, 'put', () => by === 'agent' ? tool(s, 'delete_page', { slug: 'p' }) : remove(s, 'p'));
+      await (by === 'agent' ? publishCore(s, 'second') : put(s, 'second'));
+      expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
+      expect(objects(s, 'p')).toEqual([]);
+      if (by === 'agent') expect(await publishCore(s, 'third')).toMatchObject({ ok: true });
+      else expect((await put(s, 'third')).status).toBe(200);
+      expect(content(s, 'p')).toBe('third');
+    });
+  }
+
+  test('a publish that lands during a delete is deleted with the page', async () => {
+    const s = await setup();
+    await put(s, 'first');
+    meanwhile(s, 'delete', () => put(s, 'second'));
+    expect((await remove(s, 'p')).status).toBe(200);
+    expect(rows(s, 'SELECT slug FROM pages')).toEqual([]);
+    expect(objects(s, 'p')).toEqual([]);
+  });
+});
+
+describe('each publish stores a new object', () => {
+  test('the one before is discarded, also for a page from before content keys', async () => {
+    const s = await setup();
+    s.database.sqlite.run(`INSERT INTO pages (slug, owner_id, created_at, updated_at) VALUES ('p', 'user-a', 1, 1)`);
+    s.pages.writes.set('pages/p/index.html', { body: 'old' });
+    await put(s, 'second');
+    expect(objects(s, 'p')).toHaveLength(1);
+    expect(s.pages.writes.has('pages/p/index.html')).toBe(false);
+    await put(s, 'third');
+    expect(objects(s, 'p')).toHaveLength(1);
+    expect(content(s, 'p')).toBe('third');
+  });
+
+  test('two publishes at once keep one object, the later swap', async () => {
+    const s = await setup();
+    await put(s, 'first');
+    meanwhile(s, 'put', () => put(s, 'inner'));
+    expect((await put(s, 'outer')).status).toBe(200);
+    expect(content(s, 'p')).toBe('outer');
+    expect(objects(s, 'p')).toHaveLength(1);
+  });
+
+  test('a swap that loses to another between read and write is tried again', async () => {
+    const s = await setup();
+    await put(s, 'first');
+    const prepare = s.env.DB.prepare.bind(s.env.DB);
+    let raced = false;
+    s.env.DB.prepare = (sql: string) => {
+      if (!raced && sql.startsWith('UPDATE pages SET content_key')) {
+        raced = true;
+        s.database.sqlite.run("UPDATE pages SET content_key = 'pages/p/v/another.html'");
+      }
+      return prepare(sql);
+    };
+    expect((await put(s, 'mine')).status).toBe(200);
+    expect(content(s, 'p')).toBe('mine');
+  });
+
+  test('a discard that fails does not fail the publish', async () => {
+    const s = await setup();
+    await put(s, 'first');
+    meanwhile(s, 'delete', () => {
+      throw new Error('storage down');
+    });
+    expect((await put(s, 'second')).status).toBe(200);
+    expect(content(s, 'p')).toBe('second');
+  });
+
+  test('a reader whose object was just replaced still gets the page', async () => {
+    const s = await setup();
+    const { url } = await publishCore(s, 'first', undefined, true).then(() =>
+      tool(s, 'list_pages').then((listed) => ({ url: listed.pages[0].share_url as string }))
+    );
+    meanwhile(s, 'get', () => publishCore(s, 'second'));
+    const seen = await view(s, url);
+    expect(seen.status).toBe(200);
+    expect(await seen.text()).toBe('second');
+  });
+
+  test('but is never given a page recreated at the slug', async () => {
+    const s = await withColleague();
+    const { share_url } = await tool(s, 'share_page', { slug: 'p', enabled: true });
+    meanwhile(s, 'get', async () => {
+      await tool(s, 'delete_page', { slug: 'p' });
+      await publishCore(s, 'colleague words', MATE);
+    });
+    const seen = await view(s, share_url);
+    expect(seen.status).toBe(404);
+    expect(await seen.text()).not.toContain('colleague');
+  });
+});

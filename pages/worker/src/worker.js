@@ -26,7 +26,8 @@ import { completeLogin, startLogin } from "./oidc.js";
 import { agentClaim, agentMayTouch, agentPrincipal, audit, pruneAudit, refuseAgent } from "./agent-authority.js";
 import { isJwtShaped } from "./agent-token.js";
 import { handleAgentSettings, handlePublisherTransfer } from "./agent-owner.js";
-import { removePage, storePage } from "./page-store.js";
+import { framedPage } from "./frame-links.js";
+import { putHtml, readContent, removeObject, removePage, storePage } from "./page-store.js";
 import {
   BASE_HEADERS,
   DOCS_HEADERS,
@@ -123,6 +124,13 @@ async function servePage(env, key, headers) {
   const obj = await env.PAGES.get(key);
   if (!obj) return html(404, NOT_FOUND, headers);
   return html(200, obj.body, headers);
+}
+
+/** @param {Env} env @param {string} slug @param {Row | null} page @param {HeaderMap} headers @param {boolean} [framed] */
+async function servePublished(env, slug, page, headers, framed) {
+  const obj = await readContent(env, slug, page);
+  if (!obj) return html(404, NOT_FOUND, headers);
+  return html(200, framed ? await framedPage(obj.body) : obj.body, headers);
 }
 
 // A *known* extension, not merely a dot: the version segment in `docs/0.4` must
@@ -259,17 +267,23 @@ async function handlePublish(request, env, slug) {
     return new Response("page must be 1 byte to 5 MB\n", { status: 413 });
   }
   const { user, agent } = gate;
-  const existing = user ? await pageRecord(env, slug) : null;
-  const stored = await storePage(env, gate.key, body, user ? {
-    existing,
-    claim: /** @returns {Promise<Response | string>} */ async () => agent
-      ? agentClaim(env, agent, slug, requestedTitle(request), existing)
-      : claimPage(env, slug, user.id, requestedTitle(request)),
-  } : null);
-  if (stored instanceof Response) return stored;
-  if (stored === "orphan") return new Response("forbidden: this page has no owner record\n", { status: 403 });
-  if (stored === "forbidden") return new Response("forbidden\n", { status: 403 });
-  if (stored === "quota") return new Response("page quota exceeded\n", { status: 429 });
+  if (user) {
+    const existing = await pageRecord(env, slug);
+    const stored = await storePage(env, slug, body, {
+      existing,
+      holder: { ownerId: user.id, publisher: agent?.did },
+      claim: /** @returns {Promise<Response | string>} */ async () => agent
+        ? agentClaim(env, agent, slug, requestedTitle(request), existing)
+        : claimPage(env, slug, user.id, requestedTitle(request)),
+    });
+    if (stored instanceof Response) return stored;
+    if (stored === "orphan") return new Response("forbidden: this page has no owner record\n", { status: 403 });
+    if (stored === "forbidden") return new Response("forbidden\n", { status: 403 });
+    if (stored === "quota") return new Response("page quota exceeded\n", { status: 429 });
+    if (stored === "changed") return new Response("the page changed while publishing; try again\n", { status: 409 });
+  } else {
+    await putHtml(env, gate.key, body);
+  }
   return Response.json({ ok: true, slug, url: publishedUrl(env, slug, gate.isSite) });
 }
 
@@ -345,8 +359,9 @@ async function handleDelete(request, env, slug) {
       if (refusal) return refusal;
     } else if (page.owner_id !== gate.user.id) return new Response("forbidden\n", { status: 403 });
   }
-  const holder = gate.user ? { ownerId: gate.user.id, publisher: gate.agent?.did } : null;
-  const removed = await removePage(env, gate.key, slug, holder);
+  const removed = gate.user
+    ? await removePage(env, slug, { ownerId: gate.user.id, publisher: gate.agent?.did })
+    : await removeObject(env, gate.key);
   if (removed === "missing") return new Response("not found\n", { status: 404 });
   if (removed === "stuck") return new Response("content still present; page record kept\n", { status: 500 });
   if (gate.agent) {
@@ -369,6 +384,9 @@ async function requestBody(request) {
   return Object.fromEntries(await request.formData());
 }
 
+/** @param {Record<string, any>} body */
+const wantsShare = (body) => body.enabled === true || body.enabled === "true";
+
 // A device holding `pages:share` may flip the link over the API; a browser
 // session stays same-origin. The scope is separate from `pages:write` because
 // enabling a share link changes who can READ the page, which a stolen publish
@@ -377,8 +395,15 @@ async function requestBody(request) {
 async function shareByAgent(request, env, slug, bearer) {
   const agent = await agentPrincipal(env, bearer, "share", slug);
   if (agent instanceof Response) return agent;
-  const row = { did: agent.did, slug, action: "share", accountId: agent.user.id };
-  if (agent.user.agents_may_share !== 1) {
+  let enabled;
+  try {
+    enabled = wantsShare(await requestBody(request.clone()));
+  } catch {
+    return new Response("invalid request body\n", { status: 400 });
+  }
+  const row = { did: agent.did, slug, action: enabled ? "share" : "unshare", accountId: agent.user.id };
+  // Turning a link off only takes access away, so it needs no permission to share.
+  if (enabled && agent.user.agents_may_share !== 1) {
     return refuseAgent(env, { ...row, reason: "share-off" }, "the owner has not allowed agents to share pages");
   }
   const refusal = await agentMayTouch(env, agent, await pageRecord(env, slug), "share");
@@ -423,8 +448,7 @@ async function rateLimitedShareChange(request, env, slug, holder, limiterKey, li
       headers: { "retry-after": String(rate.retryAfter) },
     });
   }
-  const body = await requestBody(request);
-  const enabled = body.enabled === true || body.enabled === "true";
+  const enabled = wantsShare(await requestBody(request));
   return shareChangeResponse(await setShareLink(env, slug, enabled ? "enable" : "off", holder));
 }
 
@@ -750,7 +774,7 @@ async function handlePagesRequest(request, env, path) {
   if (!grant.allowed && !page) return html(404, NOT_FOUND, PAGE_HEADERS);
   if (!grant.allowed) return redirectToAccess(env, request, null);
   if (url.searchParams.get("embed") === "1") {
-    return servePage(env, `pages/${path}/index.html`, EMBED_HEADERS);
+    return servePublished(env, path, page, EMBED_HEADERS, true);
   }
   if (
     grant.viaShare
@@ -766,7 +790,7 @@ async function handlePagesRequest(request, env, path) {
       "set-cookie": ownerHintCookie(request, path),
     });
   }
-  return servePage(env, `pages/${path}/index.html`, PUBLISHED_HEADERS);
+  return servePublished(env, path, page, PUBLISHED_HEADERS);
 }
 
 // The owner chrome is a bar with its own strip of the viewport — the content
@@ -824,7 +848,7 @@ html,body{margin:0;height:100%;background:#131417}
 </div>
 <div id="aks-err" hidden></div>
 </div>
-<iframe id="content" title="${title}" sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"></iframe>
+<iframe id="content" title="${title}" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"></iframe>
 <script>(function(){
 var $=function(id){return document.getElementById(id)};
 var q=new URLSearchParams(location.search);

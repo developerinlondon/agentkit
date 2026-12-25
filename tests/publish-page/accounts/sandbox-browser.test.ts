@@ -19,6 +19,7 @@ if (!chrome) {
 let server: ReturnType<typeof Bun.serve>;
 let setup: Awaited<ReturnType<typeof accountEnv>>;
 let pages = '';
+const served: string[] = [];
 let account = '';
 const EVIL = 'e'.repeat(20);
 const PLAIN = 'd'.repeat(20);
@@ -60,7 +61,15 @@ async function themed(template: 'doc' | 'deck', source: string) {
 beforeAll(async () => {
   if (!chrome) return;
   setup = await accountEnv();
-  server = Bun.serve({ port: 0, fetch: (request) => worker.fetch(request, setup.env) });
+  server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      const response = await worker.fetch(request, setup.env);
+      const url = new URL(request.url);
+      served.push(`${url.pathname}${url.searchParams.get('embed') ? '?embed=1' : ''} ${response.status}`);
+      return response;
+    },
+  });
   pages = `http://127.0.0.1:${server.port}`;
   account = `http://localhost:${server.port}`;
   setup.env.PAGES_URL = pages;
@@ -177,5 +186,161 @@ describe.skipIf(!chrome)('pages in a real browser', () => {
       await session.send('Page.navigate', { url: `${account}/access?return_to=${encodeURIComponent(`${pages}/framed`)}` });
       await until(session, 'window.got === "ran:null"');
       expect(await evaluate(session, 'self.origin')).toBe(pages);
+    }), 120_000);
+});
+
+// A block link at the top of each page, so a real click lands on it.
+const linked = (link: string) =>
+  `<!doctype html><style>body{margin:0}a{display:block;width:300px;height:80px}</style>${link}`
+  + '<div style="height:3000px"></div><h2 id="far">far</h2>'
+  + '<script>addEventListener("hashchange", () => parent.postMessage("hash:" + location.hash, "*"));'
+  + 'parent.postMessage("ran", "*");</script>';
+
+type Target = { id: string; type: string; url: string; webSocketDebuggerUrl: string };
+
+async function targets(launch: Launched) {
+  const list = new URL('/json/list', launch.endpoint.replace(/^ws/, 'http'));
+  return await (await fetch(list)).json() as Target[];
+}
+
+async function click(session: Session, y: number) {
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await session.send('Input.dispatchMouseEvent', { type, x: 60, y, button: 'left', clickCount: 1 });
+  }
+}
+
+describe.skipIf(!chrome)('links in a real browser', () => {
+  // The shell's content frame starts under its 42px bar.
+  const views = [
+    ['the owner shell', 82, (slug: string) => `${account}/access?return_to=${encodeURIComponent(`${pages}/${slug}`)}`, 'session-a'],
+    ['an invited reader', 40, (slug: string) => `${account}/access?return_to=${encodeURIComponent(`${pages}/${slug}`)}`, 'session-b'],
+    ['a share link', 40, (slug: string) => `${pages}/${slug}?plain=1`, null],
+  ] as const;
+  let count = 0;
+
+  for (const [view, y, address, viewer] of views) {
+    for (const [kind, link] of [
+      ['plain', '<a href="/OTHER">go</a>'],
+      ['new-tab', '<a href="/OTHER" target="_blank">go</a>'],
+      ['in-page', '<a href="#far">go</a>'],
+    ] as const) {
+      test(`${view}: a ${kind} link`, () =>
+        inBrowser(`${view}, ${kind} link`, async (session, launch) => {
+          count += 1;
+          // A share link is a generated slug with sharing on: the URL is the key.
+          const shared = viewer === null;
+          const id = count.toString().padStart(2, '0');
+          const slug = shared ? `${'a'.repeat(18)}${id}` : `links-${id}`;
+          const other = shared ? `${'b'.repeat(18)}${id}` : `other-${id}`;
+          addPage(slug, 'user-a', linked(link.replace('OTHER', other)), shared);
+          addPage(other, 'user-a', '<p>the other page</p><script>parent.postMessage("ran", "*")</script>', shared);
+          if (viewer === 'session-b') {
+            for (const page of [slug, other]) {
+              setup.database.sqlite.run(
+                "INSERT INTO page_invites (page_slug, email, created_at) VALUES (?, 'other@example.com', 1)",
+                [page],
+              );
+            }
+          }
+          if (viewer) await session.send('Network.setCookie', { name: 'agentkit_session', value: viewer, url: account });
+          await session.send('Page.addScriptToEvaluateOnNewDocument', {
+            source: 'window.got = []; addEventListener("message", (event) => window.got.push(event.data));',
+          });
+          await session.send('Page.navigate', { url: address(slug) });
+          const framed = view === 'the owner shell';
+          await until(session, framed ? 'window.got && window.got.includes("ran")' : `location.pathname === "/${slug}" && document.readyState === "complete"`);
+          const before = await evaluate(session, 'location.pathname');
+          await Bun.sleep(300);
+          await click(session, y);
+
+          if (kind === 'in-page') {
+            await until(session, framed ? 'window.got.includes("hash:#far")' : 'location.hash === "#far" && scrollY > 1000');
+            expect((await targets(launch)).filter((target) => target.url.includes(`/${other}`))).toEqual([]);
+            return;
+          }
+          if (!framed && kind === 'plain') {
+            await until(session, `location.pathname === "/${other}" && document.body.textContent.includes("the other page")`);
+            return;
+          }
+          let popup: Target | undefined;
+          const deadline = Date.now() + 10_000;
+          while (!popup && Date.now() < deadline) {
+            popup = (await targets(launch)).find((target) => target.type === 'page' && target.url.includes(`/${other}`));
+            await Bun.sleep(100);
+          }
+          expect(popup).toBeDefined();
+          const tab = await attach(popup!.webSocketDebuggerUrl);
+          try {
+            if (framed) {
+              // The owner's tab is the shell. Sandboxed like the frame it came
+              // from, it could not load its own content.
+              await until(tab, 'document.readyState === "complete" && !!document.getElementById("content")');
+              expect(await evaluate(tab, 'self.origin')).toBe(pages);
+              while (!served.includes(`/${other}?embed=1 200`) && Date.now() < deadline) await Bun.sleep(100);
+              expect(served).toContain(`/${other}?embed=1 200`);
+            } else {
+              await until(tab, 'document.readyState === "complete" && document.body.textContent.includes("the other page")');
+            }
+            expect(await evaluate(tab, 'window.opener === null')).toBe(true);
+          } finally {
+            tab.close();
+          }
+          expect(await evaluate(session, 'location.pathname')).toBe(before);
+        }), 120_000);
+    }
+  }
+
+  test('only links that leave the page are sent to a new tab', () =>
+    inBrowser('which links are routed', async (session) => {
+      addPage('kinds', 'user-a', [
+        '<base href="/docs/">',
+        '<a id="plain" href="next" rel="author">a</a>',
+        '<a id="abs" href="https://example.test/x">a</a>',
+        '<a id="self" href="/a" target="_self">a</a>',
+        '<a id="top" href="/a" target="_TOP">a</a>',
+        '<a id="named" href="/a" target="side">a</a>',
+        '<a id="down" href="/a" download>a</a>',
+        '<a id="mail" href="mailto:x@example.test">a</a>',
+        '<a id="js" href="javascript:void 0">a</a>',
+        '<a id="bare">a</a>',
+        '<a id="nested" href="/a"><b id="inner">a</b></a>',
+        '<svg><a id="svg" href="/a"><text id="text" y="10">a</text></a></svg>',
+      ].join(''), true);
+      setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'kinds'");
+      await open(session, `${pages}/kinds?embed=1`, 'document.getElementById("svg")');
+      const routed = await evaluate(session, `(() => {
+        addEventListener('click', (event) => event.preventDefault());
+        for (const id of ['plain','abs','self','top','named','down','mail','js','bare','inner','text']) {
+          document.getElementById(id).dispatchEvent(new MouseEvent('click', { bubbles: true, composed: true, cancelable: true }));
+        }
+        return JSON.stringify(Object.fromEntries(['plain','abs','self','top','named','down','mail','js','bare','nested','svg']
+          .map((id) => { const a = document.getElementById(id); return [id, a.getAttribute('target') + ' ' + a.getAttribute('rel')]; })));
+      })()`);
+      expect(JSON.parse(routed as string)).toEqual({
+        plain: '_blank author noopener',
+        abs: '_blank noopener',
+        self: '_blank noopener',
+        top: '_blank noopener',
+        named: 'side null',
+        down: 'null null',
+        mail: 'null null',
+        js: 'null null',
+        bare: 'null null',
+        nested: '_blank noopener',
+        svg: '_blank noopener',
+      });
+    }), 120_000);
+
+  test('an in-page link stays put whatever its target says', () =>
+    inBrowser('in-page links', async (session) => {
+      addPage('anchors', 'user-a', '<a id="a" href="#x">a</a><a id="b" href="#x" target="_self">b</a><a id="c" href="">c</a><h2 id="x">x</h2>', true);
+      setup.database.sqlite.run("UPDATE pages SET visibility = 'public' WHERE slug = 'anchors'");
+      await open(session, `${pages}/anchors?embed=1`, 'document.getElementById("c")');
+      const seen = await evaluate(session, `(() => {
+        addEventListener('click', (event) => event.preventDefault());
+        for (const id of ['a','b','c']) document.getElementById(id).click();
+        return ['a','b','c'].map((id) => document.getElementById(id).getAttribute('target')).join();
+      })()`);
+      expect(seen).toBe(',_self,');
     }), 120_000);
 });

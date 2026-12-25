@@ -9,7 +9,7 @@ const PAGE_ACCESS_TTL_SECONDS = 10 * 60;
 export async function pageRecord(env, slug) {
   if (!env.DB) return null;
   return env.DB.prepare(
-    "SELECT slug, owner_id, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled FROM pages WHERE slug = ?",
+    "SELECT slug, owner_id, publisher_did, title, visibility, share_token_hash, share_generation, share_enabled, content_key FROM pages WHERE slug = ?",
   ).bind(slug).first();
 }
 
@@ -81,17 +81,25 @@ export async function claimPage(env, slug, userId, title, agent = null) {
 // deleted slug is free again.
 const MAX_RESERVED_SLUGS = 1000;
 
-// The reservation and the delete are one transaction, under one condition.
-/** @param {Env} env @param {string} slug @param {Holder} holder */
-export async function deletePageRecord(env, slug, holder) {
+/** @param {Env} env @param {string} slug @param {Holder} holder @returns {Promise<Row | null>} */
+export async function heldRow(env, slug, holder) {
+  return env.DB.prepare(`SELECT content_key FROM pages WHERE slug = ? AND ${HELD}`)
+    .bind(slug, ...heldBy(holder)).first();
+}
+
+// The reservation and the delete are one transaction, under one condition. Both
+// leave a page alone whose content has moved on from `contentKey`.
+/** @param {Env} env @param {string} slug @param {Holder} holder @param {string | null} contentKey */
+export async function deletePageRecord(env, slug, holder, contentKey) {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO released_slugs (slug, owner_id)
-       SELECT slug, owner_id FROM pages WHERE slug = ? AND ${HELD}
+       SELECT slug, owner_id FROM pages WHERE slug = ? AND ${HELD} AND content_key IS ?
          AND (SELECT COUNT(*) FROM released_slugs held WHERE held.owner_id = pages.owner_id) < ?
        ON CONFLICT(slug) DO UPDATE SET owner_id = excluded.owner_id`,
-    ).bind(slug, ...heldBy(holder), MAX_RESERVED_SLUGS),
-    env.DB.prepare(`DELETE FROM pages WHERE slug = ? AND ${HELD}`).bind(slug, ...heldBy(holder)),
+    ).bind(slug, ...heldBy(holder), contentKey, MAX_RESERVED_SLUGS),
+    env.DB.prepare(`DELETE FROM pages WHERE slug = ? AND ${HELD} AND content_key IS ?`)
+      .bind(slug, ...heldBy(holder), contentKey),
   ]);
 }
 // `owner` is true only for a capability minted to the owner's own account —

@@ -3,7 +3,7 @@ import worker from '../../../pages/worker/src/worker.js';
 import { agentClaim } from '../../../pages/worker/src/agent-authority.js';
 import { resetJwksCache, verifyAgentToken } from '../../../pages/worker/src/agent-token.js';
 import { AGENTID_ENGINE, PAGES_SERVICE_DID } from '../../../skills/publish-page/agent-auth.ts';
-import { ACCOUNT_URL, accountEnv, accountPost, openDatabases, publish, signedIn } from '../account-harness.ts';
+import { ACCOUNT_URL, accountEnv, accountPost, openDatabases, publish, signedIn, content, objects } from '../account-harness.ts';
 
 const ISSUER = 'https://auth.agentid.rs/auth';
 const PAGES_DID = 'did:web:agentid.rs:usr_pagessvc:pages';
@@ -112,7 +112,7 @@ describe('agent token verification (401 is one generic answer)', () => {
       expect(response.status).toBe(401);
       expect(await response.text()).toBe('unauthorized\n');
       expect(rows(s, "SELECT slug FROM pages WHERE slug = 'agent-page'")).toEqual([]);
-      expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
+      expect(objects(s, 'agent-page')).toEqual([]);
     });
   }
 });
@@ -131,7 +131,7 @@ describe('whose account the agent publishes into (403 with a reason)', () => {
       expect(response.status).toBe(403);
       expect(await response.text()).toContain(message);
       expect(rows(s, "SELECT outcome FROM page_audit WHERE outcome LIKE 'refused:%'").length).toBe(1);
-      expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
+      expect(objects(s, 'agent-page')).toEqual([]);
     });
   }
 
@@ -189,12 +189,12 @@ describe('an agent acts only on pages it published', () => {
     s.database.sqlite.run("UPDATE users SET agents_may_share = 1 WHERE id = 'user-a'");
     const overwrite = await worker.fetch(publish(await mint(), '<h1>hijack</h1>', 'owner-page'), s.env);
     expect(overwrite.status).toBe(403);
-    expect(s.pages.writes.get('pages/owner-page/index.html')?.body).toBe('<h1>owner</h1>');
+    expect(content(s, 'owner-page')).toBe('<h1>owner</h1>');
     const del = await worker.fetch(new Request(`${ACCOUNT_URL}/api/pages/owner-page`, {
       method: 'DELETE', headers: { authorization: `Bearer ${await mint()}` },
     }), s.env);
     expect(del.status).toBe(403);
-    expect(s.pages.writes.has('pages/owner-page/index.html')).toBe(true);
+    expect(objects(s, 'owner-page')).toHaveLength(1);
     expect((await worker.fetch(shareRequest(await mint(), 'owner-page'), s.env)).status).toBe(403);
     expect(rows(s, "SELECT outcome FROM page_audit WHERE outcome = 'refused:publisher'").length).toBe(3);
   });
@@ -213,7 +213,7 @@ describe('an agent acts only on pages it published', () => {
       method: 'DELETE', headers: { authorization: `Bearer ${await mint()}` },
     }), s.env);
     expect(del.status).toBe(200);
-    expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
+    expect(objects(s, 'agent-page')).toEqual([]);
     expect(rows(s, "SELECT slug FROM pages WHERE slug = 'agent-page'")).toEqual([]);
   });
 
@@ -227,15 +227,24 @@ describe('an agent acts only on pages it published', () => {
     expect((await worker.fetch(shareRequest(await mint(), 'agent-page'), s.env)).status).toBe(200);
   });
 
-  test('with the switch off an agent cannot turn a share link off either', async () => {
+  test('with the switch off an agent can still turn a share link off, logged as unshare', async () => {
     const s = await setup();
     await worker.fetch(publish(await mint(), '<h1>a</h1>', 'agent-page'), s.env);
     s.database.sqlite.run("UPDATE users SET agents_may_share = 1 WHERE id = 'user-a'");
     expect((await worker.fetch(shareRequest(await mint(), 'agent-page'), s.env)).status).toBe(200);
     s.database.sqlite.run("UPDATE users SET agents_may_share = 0 WHERE id = 'user-a'");
     const unshare = await worker.fetch(shareRequest(await mint(), 'agent-page', false), s.env);
-    expect(unshare.status).toBe(403);
-    expect(rows(s, "SELECT share_enabled AS shared FROM pages WHERE slug = 'agent-page'")).toEqual([{ shared: 1 }]);
+    expect(unshare.status).toBe(200);
+    expect(rows(s, "SELECT share_enabled AS shared FROM pages WHERE slug = 'agent-page'")).toEqual([{ shared: 0 }]);
+    expect((await worker.fetch(shareRequest(await mint(), 'agent-page'), s.env)).status).toBe(403);
+    expect(rows(s, "SELECT action FROM page_audit WHERE action LIKE '%share' AND outcome = 'ok' ORDER BY rowid"))
+      .toEqual([{ action: 'share' }, { action: 'unshare' }]);
+    const bad = new Request(`${ACCOUNT_URL}/api/pages/agent-page/share`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${await mint()}`, 'content-type': 'application/json' },
+      body: '{',
+    });
+    expect((await worker.fetch(bad, s.env)).status).toBe(400);
   });
 });
 
@@ -333,7 +342,7 @@ describe('review fixes', () => {
     expect(await response.text()).toBe('unrecognised agent id format\n');
     expect(rows(s, 'SELECT actor, action, outcome FROM page_audit'))
       .toEqual([{ actor: sub, action: 'publish', outcome: 'refused:unrecognised agent id format' }]);
-    expect(s.pages.writes.has('pages/agent-page/index.html')).toBe(false);
+    expect(objects(s, 'agent-page')).toEqual([]);
   });
 
   test('an unrecognised agent id is charged to its per-DID limit before it is audited', async () => {

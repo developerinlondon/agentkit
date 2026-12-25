@@ -1,19 +1,8 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { consumeDeviceWrite } from '../../pages/worker/src/accounts.js';
+import { routeLinks } from '../../pages/worker/src/frame-links.js';
 import worker from '../../pages/worker/src/worker.js';
-import {
-  ACCOUNT_URL,
-  accountEnv,
-  accountPost,
-  bucket,
-  digest,
-  openDatabases,
-  pageAccessUrl,
-  PAGES_URL,
-  pkce,
-  publish,
-  signedIn,
-} from './account-harness.ts';
+import { ACCOUNT_URL, accountEnv, accountPost, bucket, digest, openDatabases, pageAccessUrl, PAGES_URL, pkce, publish, signedIn, content, objects } from './account-harness.ts';
 
 afterEach(() => {
   for (const database of openDatabases.splice(0)) database.close();
@@ -90,7 +79,7 @@ describe('account publishing', () => {
     const response = await worker.fetch(publish('device-a'), setup.env);
 
     expect(response.status).toBe(200);
-    expect(setup.pages.writes.get('pages/private-page/index.html')?.body).toBe('<h1>private</h1>');
+    expect(content(setup, 'private-page')).toBe('<h1>private</h1>');
     expect(
       setup.database.sqlite
         .query('SELECT owner_id, visibility FROM pages WHERE slug = ?')
@@ -216,7 +205,7 @@ describe('account publishing', () => {
     const response = await worker.fetch(publish('device-b', '<h1>stolen</h1>'), setup.env);
 
     expect(response.status).toBe(403);
-    expect(setup.pages.writes.get('pages/private-page/index.html')?.body).toBe('<h1>private</h1>');
+    expect(content(setup, 'private-page')).toBe('<h1>private</h1>');
   });
 
   test('an unauthenticated visitor cannot read a private page', async () => {
@@ -242,7 +231,7 @@ describe('account publishing', () => {
     const response = await worker.fetch(publish('device-a', '<h1>second</h1>', 'second-page'), setup.env);
 
     expect(response.status).toBe(429);
-    expect(setup.pages.writes.has('pages/second-page/index.html')).toBe(false);
+    expect(objects(setup, 'second-page')).toEqual([]);
   });
 
   test('only the owner can delete page metadata and content', async () => {
@@ -256,7 +245,7 @@ describe('account publishing', () => {
       setup.env,
     );
     expect(other.status).toBe(403);
-    expect(setup.pages.writes.has('pages/private-page/index.html')).toBe(true);
+    expect(objects(setup, 'private-page')).toHaveLength(1);
 
     const owner = await worker.fetch(
       new Request(`${ACCOUNT_URL}/api/pages/private-page`, {
@@ -266,7 +255,7 @@ describe('account publishing', () => {
       setup.env,
     );
     expect(owner.status).toBe(200);
-    expect(setup.pages.writes.has('pages/private-page/index.html')).toBe(false);
+    expect(objects(setup, 'private-page')).toEqual([]);
     expect(setup.database.sqlite.query('SELECT slug FROM pages WHERE slug = ?').get('private-page'))
       .toBeNull();
   });
@@ -319,7 +308,7 @@ describe('private access and sharing', () => {
       new Request(`${location.split('?')[0]}?embed=1&access=${new URL(location).searchParams.get('access')}`),
       setup.env,
     );
-    expect(await embedded.text()).toBe('<h1>private</h1>');
+    expect(await embedded.text()).toBe(routeLinks('<h1>private</h1>'));
 
     expect((await worker.fetch(
       new Request(location.replace('/private-page?', '/another-page?')),
@@ -992,7 +981,7 @@ describe('owner share shell and menu', () => {
     const response = await worker.fetch(new Request(location.toString()), setup.env);
     expect(response.status).toBe(200);
     const body = await response.text();
-    expect(body).toContain('sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"');
+    expect(body).toContain('sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads"');
     expect(body).not.toContain('allow-same-origin');
     expect(body).toContain(`${ACCOUNT_URL}/dashboard#page-private-page`);
     // The manage token never appears in the shell body - the script reads it
@@ -1012,7 +1001,7 @@ describe('owner share shell and menu', () => {
       new Request(`${PAGES_URL}/private-page?embed=1&access=${location.searchParams.get('access')}`),
       setup.env,
     );
-    expect(await embed.text()).toBe(doc);
+    expect(await embed.text()).toBe(routeLinks(doc));
     const csp = embed.headers.get('content-security-policy')!;
     expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).not.toContain('connect-src');
