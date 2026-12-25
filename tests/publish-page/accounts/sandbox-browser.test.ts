@@ -428,22 +428,22 @@ parent.postMessage("ran", "*");</script>`, false);
       expect((await targets(launch)).filter((target) => target.type === 'page')).toHaveLength(1);
     }), 120_000);
 
-  for (const [name, stop] of [
-    ['a stop made through the prototype', 'Event.prototype.stopPropagation.call(event)'],
-    ['a stop in window capture', 'event.cancelBubble = true'],
-    ['an immediate stop', 'event.stopImmediatePropagation()'],
-    ['a page that replaces addEventListener and queueMicrotask', 'event.stopPropagation()'],
+  const LINK = 'document.getElementById("a")';
+  const REPLACE = 'window.addEventListener = EventTarget.prototype.addEventListener = function () {}; window.queueMicrotask = function () {};';
+  for (const [name, stop, where, capture, replace] of [
+    ['a stop made through the prototype', 'Event.prototype.stopPropagation.call(event)', LINK, false, ''],
+    ['a stop in window capture', 'event.cancelBubble = true', 'window', true, ''],
+    ['a stop in a capture listener above the link', 'event.stopPropagation()', 'document', true, ''],
+    ['an immediate stop', 'event.stopImmediatePropagation()', LINK, false, ''],
+    ['a page that replaces addEventListener', 'event.stopPropagation()', LINK, false, REPLACE],
+    ['a page that replaces queueMicrotask and stops in window capture', 'event.stopPropagation()', 'window', true, REPLACE],
   ] as const) {
     test(`${name} still gets a new tab`, () =>
       inBrowser(name, async (session, launch) => {
         const slug = `stop-${name.length}`;
-        const where = stop.startsWith('event.cancelBubble') ? 'window' : 'document.getElementById("a")';
-        const replace = name.includes('replaces')
-          ? 'window.addEventListener = EventTarget.prototype.addEventListener = function () {}; window.queueMicrotask = function () {};'
-          : '';
         addPage(slug, 'user-a', `<!doctype html><style>a{display:block;width:300px;height:80px}body{margin:0}</style>
 <a id="a" href="/human-private">go</a><script>
-${where}.addEventListener("click", function (event) { ${stop}; }, ${where === 'window'});
+${where}.addEventListener("click", function (event) { ${stop}; }, ${capture});
 ${replace}
 parent.postMessage("ran", "*");</script>`, false);
         await framed(session, slug);

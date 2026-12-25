@@ -153,6 +153,15 @@ test('a page published during the copy keeps its newer content, and no copy is l
   expect(s.pages.writes.has('pages/one/index.html')).toBe(false);
 });
 
+test('a page another run moved back first keeps its copy', async () => {
+  const s = await published();
+  const report = await run(s, {
+    beforeUpdate: () => s.database.sqlite.run("UPDATE pages SET content_key = NULL WHERE slug = 'one'"),
+  });
+  expect(report).toMatchObject({ failed: [], remaining: 0 });
+  expect(s.pages.writes.get('pages/one/index.html')?.body).toBe('first of one');
+});
+
 test('a page deleted during the copy leaves nothing and is not a failure', async () => {
   const s = await published();
   const report = await run(s, {
