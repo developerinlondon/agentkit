@@ -15,6 +15,10 @@ pin the diagrams module.
   review gate. Trust it once under `/hooks`: until then Codex skips it, and `codex exec` does so without saying so. An install that
   already has the review gate has to trust the gate again.
 - **The installer keeps the mode of a config file it rewrites**, and leaves a symlinked one linked.
+- **Claude Code loads four file-specific rules only when a matching file is touched**, which takes
+  about 15 KB out of every session's start. They declared their files with `globs:`, which Claude
+  Code ignores; they now carry `paths:` too. `writing-discipline.md` names the kinds of phrase to
+  avoid instead of listing them.
 - **`git push --all`, `--branches`, `--mirror`, `:` and wildcard refspecs are refused** from any
   branch when they go to origin, since each can update `main`.
 - **git-police refuses fewer valid commands.** `git checkout -b <branch> && git commit` passes from

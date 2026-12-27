@@ -156,6 +156,7 @@ fileGroups:
     - "tests/install-muse-plugin.test.ts"
     - "tests/install-platform.test.ts"
     - "tests/install-prompt.test.ts"
+    - "tests/rules-scope.test.ts"
     - "tests/install-shared-root.test.ts"
     - "tests/install-tools.test.ts"
     - "tests/install/**/*"

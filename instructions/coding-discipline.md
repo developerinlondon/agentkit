@@ -126,6 +126,19 @@ git worktree prune
 - Worktrees under a harness-managed directory (`.claude/worktrees/`, a scratch dir belonging to
   another session) are not yours to remove — another agent may be mid-turn inside one.
 
+## Worktrees, not branches, in a shared clone
+
+Assume another agent is working in any clone you did not just create. Creating a
+branch there swaps the working tree under them mid-edit. Use a worktree:
+
+```sh
+git worktree add ../<repo>-wt/<name> -b <branch> origin/<default>
+```
+
+`git-police` refuses branch creation in a clone that has other worktrees.
+Override with `AGENTKIT_ALLOW_SHARED_BRANCH=1` only when you know nobody else
+is in it.
+
 ## Source
 
 Adapted from Mnimiy's "12-rule CLAUDE.md template"

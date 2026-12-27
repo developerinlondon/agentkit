@@ -64,7 +64,8 @@ Copies change only on the next install run. `~/.claude/tools/` is a set of links
 
 {{< tabs >}}
 {{< tab name="Rules" >}}
-Markdown with a `globs` key in the frontmatter. The client decides how to load them.
+Markdown with a `globs` key in the frontmatter for OpenCode, and `paths` for Claude Code when the
+rule is for particular files. The client decides how to load them.
 
 {{< context-table kind="rules" >}}
 {{< /tab >}}

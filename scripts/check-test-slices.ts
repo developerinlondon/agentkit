@@ -89,6 +89,7 @@ export const TEST_SLICES = {
     'tests/install/uninstall.test.ts',
     'tests/install/update-notice.test.ts',
     'tests/install/wizard.test.ts',
+    'tests/rules-scope.test.ts',
   ],
   integrations: [
     'tests/infra-tools-mcp.test.ts',
