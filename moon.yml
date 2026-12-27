@@ -150,6 +150,7 @@ fileGroups:
     - "plugins-muse/**/*"
     - "rules/**/*"
     - "skills/**/*"
+    - "tests/codex-git-police.test.ts"
     - "tests/install-claude-plugin.test.ts"
     - "tests/install-hooks.test.ts"
     - "tests/install-muse-plugin.test.ts"

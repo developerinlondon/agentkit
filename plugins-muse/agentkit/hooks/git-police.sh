@@ -51,6 +51,12 @@ if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit
 
 [[ -z "$COMMAND" ]] && exit 0
 
+# Codex runs a hook in the session directory; the directory the command will run
+# in arrives only as the payload's cwd.
+if [[ "${AGENTKIT_HOOK_TARGET:-}" == codex ]]; then
+	cd "$(agentkit_workdir)" 2>/dev/null || true
+fi
+
 load_allowed_repos() {
 	# `return` alone propagates the failed test's status 1, and this runs as a
 	# plain command under `set -e`: with no config file the hook exited 1 with

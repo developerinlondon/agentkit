@@ -73,7 +73,7 @@ Reusable AI agent skills, rules, plugins, hooks, and tools for OpenCode, Claude 
 | **resource-police.ts** | Requires bounded heavy commands on Linux; blocks delegated and undecidable commands everywhere                                   |
 | **taste-police.ts**    | Refuses what your own `enforce: block` tastes match, with that taste's remedy and named override — it ships no rules             |
 
-### Runtime hooks (Claude Code; review gate is opt-in, also installed for Codex when selected)
+### Runtime hooks (Claude Code; `git-police` also runs in Codex, as does the opt-in review gate)
 
 | Hook                    | Type                     | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ----------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -119,13 +119,19 @@ conflict, and a discard after a commit joined by `;` or a new line. Where none o
 `gtimeout` and `perl` is found, the bash hooks put no time limit on their git reads and forge
 calls.
 
-Codex receives the fail-closed `review-police` route through its trusted
-`PreToolUse` hook interface. The installer preserves unrelated entries in
-`$CODEX_HOME/hooks.json` (falling back to `~/.codex/hooks.json`) or
-`<project>/.codex/hooks.json`; open `/hooks` in a new Codex session to review
-and trust the installed definition. Hook merging requires `jq`; without it the
-installer warns and leaves the optional Codex hook unwired. The other Codex
-protections below remain literal command-prefix policies.
+Codex runs `git-police` before every shell command, and the fail-closed `review-police` route when
+the review kit is selected, both through its `PreToolUse` hook interface. The installer preserves
+unrelated entries in `$CODEX_HOME/hooks.json` (falling back to `~/.codex/hooks.json`) or
+`<project>/.codex/hooks.json`. **Codex does not run a new or changed hook until you trust it, and
+says nothing when it skips one:** start `codex` and open `/hooks` after installing. The installer
+never writes trust state. Hook merging requires `jq`; without it `git-police` is left unwired with a
+warning, and an install with the review kit stops. `git-police` judges the directory the command
+will run in, which Codex reports even when it differs from the session's. Text typed into a shell
+that is already running (`write_stdin`) reaches no hook.
+
+The exec policies below also apply, and they are stricter than the hook: `git-police.rules` refuses
+`git reset --hard` and `git clean -f`/`-fd` on a clean tree or after a stash in the same command, and
+`git push origin main` in a repository listed under `allowed-repos`.
 
 ### Policies (Codex CLI -- exec policy)
 
@@ -252,12 +258,12 @@ git clone git@github.com:developerinlondon/agentkit.git
 `~/.agentkit/{skills,rules,instructions,hooks,tools}`. Each client then gets **per-name**
 symlinks into that root (never a second full copy):
 
-| Client      | Adapter                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------- |
-| OpenCode    | `~/.agents/skills\|rules\|instructions` → `~/.agentkit/…`                                           |
-| Claude Code | `~/.claude/skills\|hooks\|tools` → `~/.agentkit/…` (settings still point at `~/.claude/hooks`)      |
-| Grok CLI    | `~/.grok/skills\|rules` → `~/.agentkit/…`; instructions also as `~/.grok/rules/*.md` (always-on)    |
-| Codex CLI   | policies, prompts, review hooks, validator, and profile resolver under `$CODEX_HOME` or `~/.codex/` |
+| Client      | Adapter                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| OpenCode    | `~/.agents/skills\|rules\|instructions` → `~/.agentkit/…`                                        |
+| Claude Code | `~/.claude/skills\|hooks\|tools` → `~/.agentkit/…` (settings still point at `~/.claude/hooks`)   |
+| Grok CLI    | `~/.grok/skills\|rules` → `~/.agentkit/…`; instructions also as `~/.grok/rules/*.md` (always-on) |
+| Codex CLI   | policies, prompts, hooks, validator, and profile resolver under `$CODEX_HOME` or `~/.codex/`     |
 
 Per-name links mean non-agentkit siblings stay put — OMC skills under `~/.claude/skills/`,
 Grok builtins under `~/.grok/skills/`, etc. OpenCode plugins still install as real files under
@@ -354,7 +360,7 @@ Direct REST/GraphQL/MCP and compound or wrapped merges are denied because their 
 cannot be bound safely. Record schemas, bootstrap behavior, evidence obligations, trust limits,
 and consent boundaries:
 
-The same shell gate is wired into Claude Code, Grok's Claude-compatible hook path, and current
+The same review gate is wired into Claude Code, Grok's Claude-compatible hook path, and current
 Codex `PreToolUse` hooks. Codex requires an explicit trust review through `/hooks` after the
 definition is installed or changed.
 

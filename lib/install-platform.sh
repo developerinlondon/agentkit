@@ -53,20 +53,39 @@ tool_kit() {
 	return 0
 }
 
+link_target() {
+	local path="$1" link steps=0
+	while [[ -L "$path" ]]; do
+		if ((++steps > 40)); then
+			echo "link_target: too many levels of symbolic links: $1" >&2
+			return 1
+		fi
+		link="$(readlink "$path")"
+		[[ "$link" == /* ]] || link="$(dirname "$path")/$link"
+		path="$link"
+	done
+	printf '%s\n' "$path"
+}
+
+# Puts the rewritten text in $1 into the user's existing file $2. The copy made
+# with -p carries the file's mode over, and a symlinked $2 stays a link.
+rewrite_file() {
+	local src="$1" dest tmp
+	dest="$(link_target "$2")" || return 1
+	tmp="$dest.agentkit-new.$$"
+	if ! { cp -p "$dest" "$tmp" && cat "$src" >"$tmp" && mv -f "$tmp" "$dest"; }; then
+		rm -f "$tmp"
+		return 1
+	fi
+	rm -f "$src"
+}
+
 # Copies beside the destination and renames: a shell that is running the old file
 # keeps reading it, where writing in place would feed it the new bytes.
 replace_file() {
-	local src="$1" dest="$2" link steps=0
-	while [[ -L "$dest" ]]; do
-		if ((++steps > 40)); then
-			echo "replace_file: too many levels of symbolic links: $2" >&2
-			return 1
-		fi
-		link="$(readlink "$dest")"
-		[[ "$link" == /* ]] || link="$(dirname "$dest")/$link"
-		dest="$link"
-	done
-	local tmp="$dest.agentkit-new.$$"
+	local src="$1" dest tmp
+	dest="$(link_target "$2")" || return 1
+	tmp="$dest.agentkit-new.$$"
 	rm -f "$tmp"
 	if ! { cp -p "$src" "$tmp" && mv -f "$tmp" "$dest"; }; then
 		rm -f "$tmp"

@@ -61,10 +61,11 @@ function createFixture(): Fixture {
   writeFixtureFile(join(repo, 'hooks', 'claude', 'settings.json'), '{"hooks": {}}\n');
   writeFixtureFile(
     join(repo, 'hooks', 'codex', 'hooks.json'),
-    '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"__AGENTKIT_CODEX_HOOKS_ROOT__/fail-closed-hook.sh 45 __AGENTKIT_CODEX_HOOKS_ROOT__/review-police.sh","timeout":60}]}]}}\n',
+    '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"AGENTKIT_HOOK_TARGET=codex __AGENTKIT_CODEX_HOOKS_ROOT__/git-police.sh","timeout":20}]},{"matcher":"Bash","hooks":[{"type":"command","command":"__AGENTKIT_CODEX_HOOKS_ROOT__/fail-closed-hook.sh 45 __AGENTKIT_CODEX_HOOKS_ROOT__/review-police.sh","timeout":60}]}]}}\n',
   );
   writeFixtureFile(join(repo, 'hooks', 'claude', 'fail-closed-hook.sh'), '#!/bin/sh\n', true);
   writeFixtureFile(join(repo, 'hooks', 'claude', 'review-police.sh'), '#!/bin/sh\n', true);
+  writeFixtureFile(join(repo, 'hooks', 'claude', 'git-police.sh'), '#!/bin/sh\n', true);
   writeFixtureFile(join(repo, 'hooks', 'claude', 'lib', 'hook-input.sh'), '# helper\n');
   writeFixtureFile(
     join(repo, 'tools', 'bounded-run'),
@@ -295,7 +296,8 @@ describe('platform-aware artifact installation', () => {
         expect(existsSync(join(tools, 'portable-tool'))).toBe(true);
         const codexHooks = readFileSync(join(codex, 'hooks.json'), 'utf-8');
         expect(codexHooks).toContain('/tmp/unrelated-policy');
-        expect(codexHooks).not.toContain('AGENTKIT_HOOK_TARGET=codex');
+        expect(codexHooks).not.toContain('review-police.sh');
+        expect(codexHooks).toContain('git-police.sh');
       } finally {
         rmSync(fixture.root, { force: true, recursive: true });
       }

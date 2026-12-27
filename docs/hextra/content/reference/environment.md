@@ -68,8 +68,9 @@ unit deliberately has none.
 `AGENTKIT_UPDATE_REMOTE`, `AGENTKIT_REPO`, `AGENTKIT_RAW_INPUT`, `AGENTKIT_HOOK_TARGET`,
 `AGENTKIT_CODEX_HOOKS_ROOT__`.
 
-These belong to the suite and the installer's own bookkeeping. `AGENTKIT_HOOK_TARGET=codex` is the
-tag the uninstaller uses to recognise its own entries in Codex's `hooks.json`; `AGENTKIT_RAW_INPUT`
+These belong to the suite and the installer's own bookkeeping. `AGENTKIT_HOOK_TARGET=codex` with
+the script name is how the installer recognises its own entries in Codex's `hooks.json`, and it
+makes `git-police` judge the directory named in the payload; `AGENTKIT_RAW_INPUT`
 is the shared hook helper's internal buffer.
 
 {{< callout type="warning" >}}

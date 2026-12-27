@@ -18,23 +18,37 @@ function preToolUseEntries(manifest: any): any[] {
   return manifest.hooks.PreToolUse.flatMap((group: any) => group.hooks);
 }
 
-describe('Codex review hook wiring', () => {
-  test('contains only the Bash and merge-tool review gate routes', () => {
+function reviewEntries(manifest: any): any[] {
+  return preToolUseEntries(manifest).filter((entry) => entry.command.endsWith('/review-police.sh'));
+}
+
+describe('Codex hook wiring', () => {
+  test('contains git-police and the Bash and merge-tool review gate routes', () => {
     const manifest = readManifest();
 
     expect(Object.keys(manifest.hooks)).toEqual(['PreToolUse']);
-    expect(manifest.hooks.PreToolUse).toHaveLength(2);
-    expect(manifest.hooks.PreToolUse[0].matcher).toBe('Bash');
+    expect(manifest.hooks.PreToolUse).toHaveLength(3);
+    expect(manifest.hooks.PreToolUse[0]).toEqual({
+      matcher: 'Bash',
+      hooks: [
+        {
+          type: 'command',
+          command: `AGENTKIT_HOOK_TARGET=codex ${hooksRootToken}/git-police.sh`,
+          timeout: 20,
+        },
+      ],
+    });
+    expect(manifest.hooks.PreToolUse[1].matcher).toBe('Bash');
 
-    const mergeTools = new RegExp(manifest.hooks.PreToolUse[1].matcher);
+    const mergeTools = new RegExp(manifest.hooks.PreToolUse[2].matcher);
     expect(mergeTools.test('mcp__github__merge_pull_request')).toBe(true);
     expect(mergeTools.test('mcp__gitlab__merge_merge_request')).toBe(true);
     expect(mergeTools.test('Bash')).toBe(false);
     expect(mergeTools.test('Edit')).toBe(false);
   });
 
-  test('runs both routes through the fail-closed supervisor', () => {
-    const entries = preToolUseEntries(readManifest());
+  test('runs both review routes through the fail-closed supervisor', () => {
+    const entries = reviewEntries(readManifest());
 
     expect(entries).toHaveLength(2);
     for (const entry of entries) {
@@ -50,9 +64,9 @@ describe('Codex review hook wiring', () => {
 
   test('uses one deterministic token for shell-safe installer path rewriting', () => {
     const source = readFileSync(manifestPath, 'utf-8');
-    const commands = preToolUseEntries(readManifest()).map((entry) => entry.command);
+    const commands = reviewEntries(readManifest()).map((entry) => entry.command);
 
-    expect(source.match(new RegExp(hooksRootToken, 'g'))).toHaveLength(4);
+    expect(source.match(new RegExp(hooksRootToken, 'g'))).toHaveLength(5);
     expect(commands).toEqual([
       `AGENTKIT_HOOK_TARGET=codex ${hooksRootToken}/fail-closed-hook.sh 45 ${hooksRootToken}/review-police.sh`,
       `AGENTKIT_HOOK_TARGET=codex ${hooksRootToken}/fail-closed-hook.sh 45 ${hooksRootToken}/review-police.sh`,
