@@ -654,6 +654,7 @@ step.
 
 1. Skills follow the [skills.sh](https://skills.sh) / [agentskills.io](https://agentskills.io) standard
 2. Each skill lives in `skills/<name>/SKILL.md` with optional `references/` and `scripts/` subdirs
-3. Rules live in `rules/<name>.md` with frontmatter globs for auto-loading
+3. Rules live in `rules/<name>.md` with frontmatter `globs` (OpenCode) and, for file-specific
+   rules, `paths` (Claude Code) for auto-loading
 4. Plugins live in `plugins/<name>.ts` and implement the OpenCode plugin API
 5. Tools live in `tools/<name>` and are standalone executable scripts (Python/Bash)

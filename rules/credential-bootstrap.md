@@ -1,5 +1,7 @@
 ---
 globs: ["gitops/**/*.yaml", "gitops/**/*.yml"]
+paths:
+  - "**/gitops/**/*.{yaml,yml}"
 ---
 
 # Credential Bootstrap Pattern (MANDATORY)
