@@ -415,14 +415,13 @@ dg_top() {
 	DG_TOP=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
 }
 
-# A read of the repository at $1 that runs no repository program and, where
-# `timeout` exists, gives up after five seconds.
+# A read of the repository at $1 that runs no repository program and gives up
+# after five seconds.
 dg_read() {
 	local dir="$1"
 	shift
 	local -a run=(git -C "$dir" --no-optional-locks -c core.fsmonitor=false -c core.quotePath=false)
-	! command -v timeout >/dev/null 2>&1 || run=(timeout 5 "${run[@]}")
-	"${run[@]}" "$@" 2>/dev/null
+	agentkit_limit 5 "${run[@]}" "$@" 2>/dev/null
 }
 
 # mode "unstaged" counts worktree changes only, "staged" the index only and

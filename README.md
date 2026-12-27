@@ -115,8 +115,9 @@ an alias or `trap`, or behind a wrapper it does not know; paths that `xargs` sup
 expansion; `clean.requireForce=false`; `git rm -f`, `checkout-index` or `read-tree`; or a `g\it`
 spelling. Apart from `stash`, `add`, `commit` and unstaging, it does not
 model what earlier steps of the same command change. It refuses `checkout --theirs -- <dir>` during a
-conflict, and a discard after a commit joined by `;` or a new line. Where `timeout` is missing, as
-on macOS, the bash hook puts no time limit on its git reads.
+conflict, and a discard after a commit joined by `;` or a new line. Where none of `timeout`,
+`gtimeout` and `perl` is found, the bash hooks put no time limit on their git reads and forge
+calls.
 
 Codex receives the fail-closed `review-police` route through its trusted
 `PreToolUse` hook interface. The installer preserves unrelated entries in

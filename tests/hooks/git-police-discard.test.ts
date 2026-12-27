@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import gitPolice from '../../plugins/git-police';
+import { pathWithout } from '../fixtures/path-without';
 
 const HOOK = join(import.meta.dir, '..', '..', 'hooks', 'claude', 'git-police.sh');
 
@@ -826,6 +827,21 @@ describe.each([
 });
 
 describe('git-police discard guard: bash hook only', () => {
+  // macOS ships neither, so the limit on a git read falls to perl there.
+  test('gives up on a git that does not answer where timeout is missing', async () => {
+    const bin = join(outside, 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf-8' }).trim();
+    const tools = pathWithout(['timeout', 'gtimeout', 'git'], join(outside, 'tools'));
+    mkdirSync(bin);
+    const slow = `#!/bin/sh\ncase "$*" in *status*) exec sleep 20 ;; esac\nexec '${real}' "$@"\n`;
+    writeFileSync(join(bin, 'git'), slow, { mode: 0o755 });
+    unstaged();
+    const started = Date.now();
+    const v = await shell('git reset --hard', repo, { PATH: `${bin}:${tools}` });
+    expect({ denied: v.denied, unchecked: v.unchecked }).toEqual({ denied: false, unchecked: true });
+    expect(Date.now() - started).toBeLessThan(15_000);
+  }, 40_000);
+
   test('keeps the UNCHECKED advice when an exempt repository ends the run early', async () => {
     mkdirSync(join(home, '.config', 'agentkit'), { recursive: true });
     const config = join(home, '.config', 'agentkit', 'config.yaml');

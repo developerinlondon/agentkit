@@ -298,3 +298,20 @@ agentkit_lacks() {
 	if ((nocase == 0)); then shopt -u nocasematch; fi
 	return "$hit"
 }
+
+# Runs a command for at most $1 seconds where something here can stop it: macOS
+# has no timeout but ships perl, whose alarm outlives the exec. A command cut
+# off exits non-zero, 124 or 142.
+agentkit_limit() {
+	local seconds="$1"
+	shift
+	if command -v timeout >/dev/null 2>&1; then
+		timeout "$seconds" "$@"
+	elif command -v gtimeout >/dev/null 2>&1; then
+		gtimeout "$seconds" "$@"
+	elif command -v perl >/dev/null 2>&1; then
+		perl -e 'alarm shift; exec @ARGV or exit 127' "$seconds" "$@"
+	else
+		"$@"
+	fi
+}

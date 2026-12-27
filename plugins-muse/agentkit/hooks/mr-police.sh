@@ -129,14 +129,9 @@ MAX_OPEN="${AGENTKIT_MR_POLICE_MAX:-1}"
 INLINE_MAX=$(echo "$COMMAND" | grep -oE '(^|[[:space:];&|])AGENTKIT_MR_POLICE_MAX=[0-9]+' | head -1 | sed -E 's/.*=([0-9]+)/\1/' || true)
 [[ -n "$INLINE_MAX" ]] && MAX_OPEN="$INLINE_MAX"
 
-# A forge that hangs must not hold the session: ten seconds, where `timeout`
-# exists.
+# A forge that hangs must not hold the session.
 forge_run() {
-	if command -v timeout >/dev/null 2>&1; then
-		timeout 10 "$@"
-	else
-		"$@"
-	fi
+	agentkit_limit 10 "$@"
 }
 
 gh_here() { (cd "${TARGET_DIR:-.}" && forge_run gh "$@"); }

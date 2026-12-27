@@ -388,7 +388,7 @@ fi
 # 4. Block push when the targeted repo is on a protected branch (even without
 #    branch name in command) — same origin scoping as rule 3.
 if [[ ${#GP_PUSH_AT[@]} -gt 0 ]]; then
-	deny_on_protected "BLOCKED: You are on 'BRANCH'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_PUSH_AT[@]}"
+	deny_on_protected "BLOCKED: You are on 'BRANCH'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_PUSH_AT[@]+"${GP_PUSH_AT[@]}"}"
 fi
 
 # 4b. Freshness: a feature-branch push must carry the latest integration
@@ -430,7 +430,7 @@ fi
 
 # 6. Block direct commits to protected branches, each in its own directory.
 if [[ ${#GP_COMMIT_AT[@]} -gt 0 ]]; then
-	deny_on_protected "BLOCKED: Committing directly to 'BRANCH' is forbidden. You are on the BRANCH branch. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_COMMIT_AT[@]}"
+	deny_on_protected "BLOCKED: Committing directly to 'BRANCH' is forbidden. You are on the BRANCH branch. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_COMMIT_AT[@]+"${GP_COMMIT_AT[@]}"}"
 fi
 
 # 7. Branch hygiene at branch creation — the only reliable local chokepoint

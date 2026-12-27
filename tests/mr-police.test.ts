@@ -3,6 +3,7 @@ import { execSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathWithout } from './fixtures/path-without';
 
 // mr-police must resolve the repo from the COMMAND (an explicit --repo flag or
 // a `cd <path>` prefix), not the hook's cwd, and honor an inline
@@ -673,6 +674,17 @@ exit 1
     writeFileSync(join(slow, 'gh'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
     const started = Date.now();
     const r = gh(create, { PATH: `${slow}:${process.env.PATH}` });
+    expect(r.out).toContain('UNCHECKED');
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 40_000);
+
+  test('a forge that hangs is given up on where timeout is missing', () => {
+    const slow = join(root, 'slow-gh-bare');
+    mkdirSync(slow, { recursive: true });
+    writeFileSync(join(slow, 'gh'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const tools = pathWithout(['timeout', 'gtimeout', 'gh', 'glab'], join(root, 'tools-bare'));
+    const started = Date.now();
+    const r = gh(create, { PATH: `${slow}:${tools}` });
     expect(r.out).toContain('UNCHECKED');
     expect(Date.now() - started).toBeLessThan(20_000);
   }, 40_000);
