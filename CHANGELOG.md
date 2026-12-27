@@ -15,6 +15,9 @@ pin the diagrams module.
   no longer read as `main`, a `-f` from a later command is no longer a force push, and a commit or
   push is judged in the directory its own segment runs in (UNCHECKED where that cannot be read).
   A `+refspec` is refused as a force push.
+- **mr-police no longer exits silently on `gh pr create`.** It asks the forge the command uses,
+  counts open GitHub pull requests there, and reports UNCHECKED when a forge cannot answer or the
+  hook fails.
 - **git-police refuses commands that would discard uncommitted work**: `git reset --hard`, forced
   checkout or switch, `checkout`/`restore` of a directory, glob or `.` with tracked changes under
   it, and `git clean -f` over untracked files. A clean tree, files named one by one and a discard

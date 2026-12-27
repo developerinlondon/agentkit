@@ -9,11 +9,33 @@
 # be a different repo entirely): an explicit --repo/-R flag wins, then a
 # `cd <path>` prefix, then the cwd.
 #
+# GitHub and GitLab are each asked about their own requests; a forge that cannot
+# answer is reported UNCHECKED, never read as an empty list.
+#
 # Threshold is configurable: AGENTKIT_MR_POLICE_MAX (default 1) = how many open
 # MRs you may already have before opening another is blocked. Honored from the
 # hook's environment or inline in the command (`AGENTKIT_MR_POLICE_MAX=2 glab
 # mr create …`) — inline assignments never reach the hook process.
 set -euo pipefail
+
+# A non-zero exit other than 2 lets the command run with nothing said, so a
+# crash on a forge command reports itself. Written without jq, which may be what
+# failed. An unread command exits as it was: git-police already says so, and
+# police-batch.sh cannot combine two notices without jq.
+# shellcheck disable=SC2329 # invoked by name from the EXIT trap below.
+on_unexpected_exit() {
+	local code=$?
+	[[ $code -eq 0 ]] && return 0
+	case "${COMMAND:-}" in
+	*'gh '* | *'glab '* | *merge_request*) ;;
+	*) return "$code" ;;
+	esac
+	trap - EXIT
+	local msg="UNCHECKED: mr-police failed (exit $code), so the open-MR limit was not applied to this command."
+	printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\n' "$msg" "$msg"
+	exit 0
+}
+trap on_unexpected_exit EXIT
 
 # shellcheck source=lib/hook-input.sh
 # Pure bash dirname: external `dirname` is missing when PATH is empty (the
@@ -102,8 +124,12 @@ Write Addresses #<n> or Refs #<n> instead. Turn this off with mr-police.forbid-c
 	fi
 fi
 
-# Need glab to check; if it's unavailable, don't block (fail open).
-command -v glab >/dev/null 2>&1 || exit 0
+# The forge the command itself creates on.
+FORGE=glab SIGIL='!'
+if ! grep -qiE 'glab[[:space:]]+(mr|api)|merge_request\.create' < <(printf '%s\n' "$STRIPPED") &&
+	grep -qiE '(^|[^[:alnum:]_-])gh[[:space:]]+(pr|api)' < <(printf '%s\n' "$STRIPPED"); then
+	FORGE=gh SIGIL='#'
+fi
 
 # The repo the command targets, in priority order:
 # 1. explicit --repo/-R on the glab command (OWNER/REPO, HOST/OWNER/REPO, or URL)
@@ -121,22 +147,39 @@ ORIGIN_URL=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} remote get-url origin 2>/dev/nu
 # Target the GitLab instance this repo lives on (glab otherwise defaults to
 # gitlab.com, or to a stale GITLAB_HOST in the environment).
 HOST=$(echo "$ORIGIN_URL" | sed -E 's#^(git@|https?://)([^:/]+).*#\2#')
-[[ -n "$HOST" ]] && export GITLAB_HOST="$HOST"
+[[ "$FORGE" == glab && -n "$HOST" ]] && export GITLAB_HOST="$HOST"
+# gh reads the repository from its directory, ssh host aliases included.
+GH_REPO_FLAG=$(echo "$COMMAND" | sed -nE 's/.*(--repo[= ]|-R[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
 
 # Threshold: inline assignment in the command wins over the hook's environment.
 MAX_OPEN="${AGENTKIT_MR_POLICE_MAX:-1}"
 INLINE_MAX=$(echo "$COMMAND" | grep -oE '(^|[[:space:];&|])AGENTKIT_MR_POLICE_MAX=[0-9]+' | head -1 | sed -E 's/.*=([0-9]+)/\1/' || true)
 [[ -n "$INLINE_MAX" ]] && MAX_OPEN="$INLINE_MAX"
 
-# Who am I, and what open MRs have I authored on the targeted repo?
-ME=$(glab api /user 2>/dev/null | jq -r '.username // empty')
-[[ -z "$ME" ]] && exit 0
+gh_here() { (cd "${TARGET_DIR:-.}" && gh "$@"); }
 
-# Open MRs I authored on the targeted repo, as "<iid><TAB><source_branch>" lines.
-# `|| true`: zero matches must mean "no open MRs", not a pipefail crash that
-# silently fails the hook open.
-MINE=$(glab mr list --author "$ME" ${REPO_ARG:+--repo "$REPO_ARG"} -F json 2>/dev/null |
-	jq -r '.[] | "\(.iid)\t\(.source_branch)"' 2>/dev/null || true)
+# Sets MINE to my open requests on the targeted repo, one "<number><TAB><source
+# branch>" line each, or fails when the forge did not answer.
+list_open() {
+	local json me
+	command -v "$FORGE" >/dev/null 2>&1 || return 1
+	if [[ "$FORGE" == gh ]]; then
+		json=$(gh_here pr list --author @me --state open ${GH_REPO_FLAG:+--repo "$GH_REPO_FLAG"} --json number,headRefName 2>/dev/null) || return 1
+		MINE=$(printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.headRefName)"' 2>/dev/null) || return 1
+		return 0
+	fi
+	me=$(glab api /user 2>/dev/null | jq -r '.username // empty' 2>/dev/null) || return 1
+	[[ -n "$me" ]] || return 1
+	json=$(glab mr list --author "$me" ${REPO_ARG:+--repo "$REPO_ARG"} -F json 2>/dev/null) || return 1
+	# Some glab versions print a sentence instead of [] when there are none.
+	MINE=$(printf '%s' "$json" | jq -r '.[] | "\(.iid)\t\(.source_branch)"' 2>/dev/null || true)
+}
+
+MINE="" FORGE_NOTE=""
+if ! list_open; then
+	MINE=""
+	FORGE_NOTE="UNCHECKED: mr-police could not list your open requests with ${FORGE}, so the open-MR limit was not applied."
+fi
 
 # OWNER/REPO, whatever form (URL, scp-style, HOST/OWNER/REPO) named the repo.
 repo_key() {
@@ -159,12 +202,12 @@ if [[ -n "$SESSION_ID" ]]; then
 	while IFS=$'\t' read -r iid branch; do
 		[[ -z "$iid" ]] && continue
 		if grep -qxF -- "$branch" <<<"$OWN_BRANCHES"; then
-			OWN="${OWN}!${iid}"$'\n'
+			OWN="${OWN}${SIGIL}${iid}"$'\n'
 		fi
 	done < <(printf '%s\n' "$MINE")
 	MINE="$OWN"
 else
-	MINE=$(printf '%s\n' "$MINE" | cut -f1 | grep -v '^$' | sed 's/^/!/' || true)
+	MINE=$(printf '%s\n' "$MINE" | cut -f1 | grep -v '^$' | sed "s/^/${SIGIL}/" || true)
 fi
 COUNT=$(printf '%s\n' "$MINE" | grep -c . || true)
 
@@ -177,6 +220,7 @@ command_value() {
 diff_base() {
 	local target ref
 	target=$(command_value '--target-branch[= ]|target_branch=')
+	[[ -z "$target" && "$FORGE" == gh ]] && target=$(command_value '--base[= ]|[[:space:]]-B[[:space:]]+')
 	[[ -z "$target" ]] && target=$(git_in symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
 	local candidates=("origin/${target:-main}")
 	[[ -z "$target" ]] && candidates+=("origin/master")
@@ -200,9 +244,19 @@ project_path() {
 # deleted, renamed, empty, collapsed or too-large diff cannot be placed, so it
 # counts as the whole file (ALL) and fails closed.
 mr_ranges() {
-	local filter out
-	# shellcheck disable=SC2016 # $f/$h/$a/$n are jq variables
-	filter='(if type == "object" then (.changes // []) else . end)[] | . as $f
+	local out
+	out=$(glab api "projects/$1/merge_requests/$2/diffs?per_page=100" --paginate 2>/dev/null |
+		jq -r "$RANGE_FILTER" 2>/dev/null) || out=""
+	if [[ -z "$out" ]]; then
+		out=$(glab api "projects/$1/merge_requests/$2/changes" 2>/dev/null |
+			jq -r "$RANGE_FILTER" 2>/dev/null) || out=""
+	fi
+	[[ -n "$out" ]] || return 1
+	printf '%s\n' "$out"
+}
+
+# shellcheck disable=SC2016 # $f/$h/$a/$n are jq variables
+RANGE_FILTER='(if type == "object" then (.changes // []) else . end)[] | . as $f
 		| if ($f.new_file or $f.deleted_file or $f.renamed_file or $f.too_large or $f.collapsed or (($f.diff // "") == ""))
 			then ([$f.old_path, $f.new_path] | unique[] | "M\t\(.)\tALL\tALL")
 			else ([($f.diff | scan("(?:^|\n)@@ -([0-9]+)(?:,([0-9]+))? "))]) as $h
@@ -210,15 +264,6 @@ mr_ranges() {
 				else $h[] | (.[0] | tonumber) as $a | (if .[1] == null then 1 else (.[1] | tonumber) end) as $n
 					| "M\t\($f.old_path)\t\($a)\t\(if $n == 0 then $a else $a + $n - 1 end)" end
 			end'
-	out=$(glab api "projects/$1/merge_requests/$2/diffs?per_page=100" --paginate 2>/dev/null |
-		jq -r "$filter" 2>/dev/null) || out=""
-	if [[ -z "$out" ]]; then
-		out=$(glab api "projects/$1/merge_requests/$2/changes" 2>/dev/null |
-			jq -r "$filter" 2>/dev/null) || out=""
-	fi
-	[[ -n "$out" ]] || return 1
-	printf '%s\n' "$out"
-}
 
 # New branch changes as "B<TAB>path<TAB>start<TAB>end" (base-side lines). Pure
 # insertions count as the single line they follow; renames, and files with no
@@ -242,6 +287,19 @@ branch_ranges() {
 	done <<<"$new_files"
 }
 
+# The same ranges for a GitHub pull request, reshaped to what mr_ranges reads.
+pr_ranges() {
+	local out repo="{owner}/{repo}"
+	[[ -z "$GH_REPO_FLAG" ]] || repo=$(printf '%s' "$GH_REPO_FLAG" | sed -E 's#\.git$##; s#^.*[/:]([^/:]+/[^/:]+)$#\1#')
+	out=$(gh_here api "repos/$repo/pulls/$1/files?per_page=100" --paginate 2>/dev/null |
+		jq -c '[.[] | {old_path: (.previous_filename // .filename), new_path: .filename,
+			new_file: (.status == "added"), deleted_file: (.status == "removed"),
+			renamed_file: (.status == "renamed"), diff: (.patch // "")}]' 2>/dev/null |
+		jq -r "$RANGE_FILTER" 2>/dev/null) || return 1
+	[[ -n "$out" ]] || return 1
+	printf '%s\n' "$out"
+}
+
 # Reads B and M range lines on stdin; prints the first pair on one file whose
 # ranges lie within the margin of each other, as "path<TAB>branch<TAB>mr".
 first_hunk_overlap() {
@@ -262,6 +320,8 @@ first_hunk_overlap() {
 small_change_verdict() {
 	local small="${AGENTKIT_MR_POLICE_SMALL_LINES:-50}" head_ref base project new_files lines mr overlap file mine theirs
 	head_ref=$(command_value '--source-branch[= ]|source_branch=')
+	[[ -z "$head_ref" && "$FORGE" == gh ]] && head_ref=$(command_value '--head[= ]|[[:space:]]-H[[:space:]]+')
+	head_ref="${head_ref##*:}"
 	head_ref="${head_ref:-HEAD}"
 	if ! base=$(diff_base) || ! new_files=$(git_in diff --name-only "$base...$head_ref" 2>/dev/null) || [[ -z "$new_files" ]]; then
 		WHY="the automatic small-change check could not read this branch's diff against the target branch."
@@ -274,7 +334,8 @@ small_change_verdict() {
 		return 1
 	fi
 	new_files=$(printf '%s\n' "$new_files" | sort -u)
-	if ! project=$(project_path); then
+	project=""
+	if [[ "$FORGE" == glab ]] && ! project=$(project_path); then
 		WHY="the automatic small-change check could not resolve the target project."
 		return 1
 	fi
@@ -282,7 +343,12 @@ small_change_verdict() {
 	[[ "$margin" =~ ^[0-9]+$ ]] || margin=20
 	branch=$(branch_ranges "$base" "$head_ref" "$new_files")
 	for mr in $MINE; do
-		if ! mr_lines=$(mr_ranges "$project" "${mr#!}"); then
+		if [[ "$FORGE" == gh ]]; then
+			mr_lines=$(pr_ranges "${mr#?}") || mr_lines=""
+		else
+			mr_lines=$(mr_ranges "$project" "${mr#?}") || mr_lines=""
+		fi
+		if [[ -z "$mr_lines" ]]; then
 			WHY="the automatic small-change check could not read the changed files of ${mr}."
 			return 1
 		fi
@@ -310,6 +376,8 @@ fi
 # Remember what this session opened, so its next creation counts only its own MRs.
 if [[ -n "$SESSION_ID" ]]; then
 	SOURCE_BRANCH=$(echo "$COMMAND" | sed -nE 's/.*(--source-branch[= ]|-s[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
+	[[ -z "$SOURCE_BRANCH" && "$FORGE" == gh ]] && SOURCE_BRANCH=$(command_value '--head[= ]|[[:space:]]-H[[:space:]]+')
+	SOURCE_BRANCH="${SOURCE_BRANCH##*:}"
 	[[ -z "$SOURCE_BRANCH" ]] && SOURCE_BRANCH=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} branch --show-current 2>/dev/null || true)
 	if [[ -n "$SOURCE_BRANCH" ]]; then
 		if mkdir -p "${REGISTRY%/*}" 2>/dev/null; then
@@ -318,5 +386,7 @@ if [[ -n "$SESSION_ID" ]]; then
 		fi
 	fi
 fi
+
+[[ -z "$FORGE_NOTE" ]] || agentkit_advise_json "$FORGE_NOTE"
 
 exit 0

@@ -483,3 +483,122 @@ describe('mr-police: the small, non-overlapping exception is decided by the hook
     },
   );
 });
+
+describe('mr-police asks the forge the command uses', () => {
+  let bin: string;
+  let repo: string;
+  let log: string;
+
+  const ghShim = `#!/usr/bin/env bash
+echo "gh $*" >> "$SHIM_LOG"
+[[ -z "\${GH_FAILS:-}" ]] || exit 1
+case "$1 $2" in
+  "pr list") echo "\${GH_PRS:-[]}" ;;
+  "api repos/"*) echo "\${GH_FILES:-[]}" ;;
+esac
+`;
+  const glabShim = `#!/usr/bin/env bash
+echo "glab $*" >> "$SHIM_LOG"
+exit 1
+`;
+
+  beforeAll(() => {
+    bin = join(root, 'gh-bin');
+    log = join(root, 'gh.log');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'gh'), ghShim, { mode: 0o755 });
+    writeFileSync(join(bin, 'glab'), glabShim, { mode: 0o755 });
+    repo = join(root, 'gh-repo');
+    makeRepo(repo, 'git@github.com:acme/widgets.git');
+    const git = (args: string) =>
+      execSync(`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`, { cwd: repo, stdio: 'pipe' });
+    writeFileSync(join(repo, 'base.txt'), 'base\n');
+    git('add -A');
+    git('commit -q -m base');
+    git('update-ref refs/remotes/origin/main HEAD');
+    git('checkout -q -b feat');
+    writeFileSync(join(repo, 'new.txt'), 'a\n');
+    git('add -A');
+    git('commit -q -m change');
+  });
+
+  beforeEach(() => rmSync(log, { force: true }));
+
+  function gh(command: string, env: Record<string, string> = {}) {
+    const res = spawnSync('bash', [HOOK], {
+      cwd: repo,
+      input: JSON.stringify({ tool_input: { command } }),
+      encoding: 'utf-8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SHIM_LOG: log, AGENTKIT_MR_POLICE_MAX: '', ...env },
+    });
+    return { code: res.status, out: res.stdout ?? '', calls: (() => { try { return readFileSync(log, 'utf-8'); } catch { return ''; } })() };
+  }
+
+  const create = 'gh pr create --title x --body y --assignee me';
+  const one = '[{"number":7,"headRefName":"feat/mine"}]';
+  const files = (name: string) => `[{"filename":"${name}","status":"modified","patch":"@@ -1 +1 @@\\n-a\\n+b"}]`;
+
+  test('a gh creation never asks glab, and passes with nothing open', () => {
+    const r = gh(create);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe('');
+    expect(r.calls).toContain('gh pr list --author @me');
+    expect(r.calls).not.toContain('glab');
+  });
+
+  test('an open pull request on the same lines refuses the next one', () => {
+    const r = gh(create, { GH_PRS: one, GH_FILES: files('new.txt') });
+    expect(r.out).toContain('"deny"');
+    expect(r.out).toContain('#7');
+  });
+
+  test('a small change beside an unrelated pull request is allowed, naming it', () => {
+    const r = gh(create, { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.out).not.toContain('"deny"');
+    expect(r.out).toContain('allowed beside open MR(s) #7');
+    expect(r.calls).toContain('api repos/{owner}/{repo}/pulls/7/files');
+  });
+
+  test('an unreadable pull request diff refuses', () => {
+    const r = gh(create, { GH_PRS: one });
+    expect(r.out).toContain('"deny"');
+    expect(r.out).toContain('could not read the changed files of #7');
+  });
+
+  test('an explicit --repo reaches both the list and the files call', () => {
+    const r = gh(`${create} --repo other/place`, { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.calls).toContain('--repo other/place');
+    expect(r.calls).toContain('api repos/other/place/pulls/7/files');
+  });
+
+  test('a failing gh is reported UNCHECKED, not passed in silence', () => {
+    const r = gh(create, { GH_FAILS: '1' });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('UNCHECKED: mr-police could not list your open requests with gh');
+    expect(r.out).not.toContain('"deny"');
+  });
+
+  test('a failing glab is reported UNCHECKED too', () => {
+    const r = gh('glab mr create --assignee me --title x');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('UNCHECKED: mr-police could not list your open requests with glab');
+  });
+
+  test('a crash reports itself instead of exiting non-zero', () => {
+    const broken = join(root, 'broken-sed');
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, 'sed'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    const r = gh('gh pr create --title "x" --assignee me', { PATH: `${broken}:${process.env.PATH}` });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('UNCHECKED: mr-police failed');
+  });
+
+  test('an unread command keeps its exit status, leaving the notice to git-police', () => {
+    const broken = join(root, 'unread-jq');
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, 'jq'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    const r = gh(create, { PATH: `${broken}:${process.env.PATH}` });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe('');
+  });
+});

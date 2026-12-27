@@ -21,6 +21,7 @@ import { baseRef, bashes, extractTree, pool, type Result, runScript, utf8Locale 
 const ACCEPTED_DIFFS: Record<string, string> = {
   'git-police.sh':
     'push and commit are judged per shell segment: the directory is the one that segment runs in (unread: UNCHECKED), and spellings bash would not run (long s, xpg_echo escapes) are no longer pushes',
+  'mr-police.sh': 'a forge CLI that fails is reported UNCHECKED instead of exiting 1 with no output',
 };
 
 interface Scenario {
