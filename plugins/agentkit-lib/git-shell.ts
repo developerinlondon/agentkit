@@ -6,7 +6,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-type Item = { words: string[] } | { op: string } | { text: string[] };
+type Item = { words: string[] } | { op: string } | { text: string[]; away: boolean };
 
 // dir is null once it cannot be known. stash is what an &&-joined step has
 // saved: 0 nothing, 1 tracked, 2 untracked as well. Like addAll, committed and
@@ -85,7 +85,21 @@ function resolveDir(base: string | null, path: string): string | null {
 }
 
 const SHELL_READER = /(^|[;&|(){} \t/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/;
-const SCRIPT_TARGET = /\.(sh|bash|zsh)([ \t;&|<>)"']|$)/;
+const SCRIPT_RUN = /(^|[;&|(])[ \t]*[^ \t;&|<>"'=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/;
+// A .sh name counts where the body is written to it, not where another command
+// on the line merely mentions it.
+const SCRIPT_TARGET = /(?:>|(?:^|[ \t;&|])tee(?:[ \t]+-a)?)[ \t]*["']?([^ \t;&|<>"']*\.(?:sh|bash|zsh))(?:[ \t;&|<>)"']|$)/;
+
+// The git-naming parts of a heredoc body. only: the body is written to a script
+// nothing here runs, so a directory named inside a quoted string is unknown.
+function bodyText(lines: string[], only: boolean): Item[] {
+  return lines
+    .filter((line) => !/^[ \t]*#/.test(line))
+    .flatMap((line) => {
+      const away = only && /["']([^"']*[ \t;&|(])?cd[ \t]/.test(line);
+      return line.split(/[;&|()`]+/).map((part) => ({ text: part.split(/[ \t]+/).filter(Boolean), away }));
+    });
+}
 
 // Reads the heredoc bodies that open on the line ending at `newline`. Returns
 // where they end, or null when an end line never comes.
@@ -185,10 +199,10 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
       // With no line ending it this was no heredoc: read on as commands.
       if (bodies === null) continue;
       i = bodies.end;
-      if (SHELL_READER.test(opening) || SCRIPT_TARGET.test(opening)) {
-        for (const part of bodies.lines.flatMap((line) => line.split(/[;&|()`]+/))) {
-          items.push({ text: part.split(/[ \t]+/).filter(Boolean) });
-        }
+      const shell = SHELL_READER.test(opening) || SCRIPT_RUN.test(opening);
+      const file = SCRIPT_TARGET.exec(opening)?.[1]?.split('/').at(-1);
+      if (shell || file !== undefined) {
+        items.push(...bodyText(bodies.lines, !shell && !command.slice(i + 1).includes(file!)));
       }
     } else if (c === "'" || c === '"') {
       ansi = c === "'" && command[i - 1] === '$';
@@ -425,7 +439,7 @@ function walkScript(walk: Walk, script: Script): void {
     if (value !== null && last?.endsWith('$')) words[words.length - 1] = last.slice(0, -1) + value;
   };
   for (const item of tokenize(script.text, walk.warn)) {
-    if ('text' in item) findGit(walk, 'text', item.text, walk.scope.dir);
+    if ('text' in item) findGit(walk, 'text', item.text, item.away ? null : walk.scope.dir);
     else if ('words' in item) {
       // The rest of a quoted word resumes after its substitution.
       if (glue && item.words.length > 0) words.push((words.pop() ?? '') + item.words.shift());

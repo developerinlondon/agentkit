@@ -125,6 +125,16 @@ const ON_MAIN = [
   'pushd sub && git commit -m x',
   'GIT_DIR=.git git commit -m x',
   'cd sub && git commit -m x',
+  // A written script that a shell in the same command reads or runs.
+  'bash <<E\nsh -c "cd $W && git commit -m x"\nE',
+  'cat <<E | sh\nsh -c "cd $W && git commit -m x"\nE',
+  'cat > t.sh <<\'E\'\nsh -c "cd $W/clone && git commit -m x"\nE\nbash t.sh',
+  'cat > t.sh <<\'E\'\nsh -c "cd $W/clone && git commit -m x"\nE\nchmod +x t.sh && ./t.sh',
+  'cat > f <<E && bash f\ngit commit -m x\nE',
+  'cat > f <<E; ./run.sh f\ngit commit -m x\nE',
+  'tee t.sh <<E\ngit commit -m x\nE',
+  'cat <<E | tee copy.sh | sh\nsh -c "cd $W && git commit -m x"\nE',
+  'cat <<E >> "$D/t.sh"\ngit commit -m x\nE',
   // A file restored from a ref moves no branch.
   'git checkout other -- a && git commit -m x',
   'git checkout HEAD -- a && git commit -m x',

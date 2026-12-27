@@ -265,6 +265,23 @@ describe.each([
     await gives('none', 'git checkout "$B" && git commit -m x');
   });
 
+  test.each([
+    'cat > t.sh <<\'E\'\nsh -c "cd $W/clone && git commit -m x"\nE',
+    'cat > t.sh <<E\nbash -c \'cd "$W" && git push && echo ok\'\nE',
+  ])('a directory named inside a written script is not guessed: %s', async (command) => {
+    await gives('unchecked', command, main);
+  });
+
+  test.each([
+    'ls a.sh; cat > m1.py <<\'E\'\ngit commit -m t\nE',
+    'cat > notes.md <<E # see x.sh\ngit commit -m t\nE',
+    'cat > t.sh <<E\n# then `git push` by hand\nE',
+    'cat > t.sh <<E\n  # git push origin main is refused\nE',
+    'bash <<E\n# git commit -m x\necho done\nE',
+  ])('text that nothing runs is not judged: %s', async (command) => {
+    await gives('none', command, main);
+  });
+
   test('a commit sent to another host is unchecked', async () => {
     await gives('unchecked', "ssh host 'git commit -m x'", main);
   });

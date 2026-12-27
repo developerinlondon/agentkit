@@ -347,8 +347,11 @@ dg_ssh() {
 # A heredoc body line: nothing in it moves the directory.
 dg_text() {
 	local -a DG_WORDS
+	local away=0
 	dg_words "$1"
-	dg_find_git text 0 0
+	# The tokenizer leads a line with ? when its directory cannot be known.
+	[[ "${DG_WORDS[0]:-}" != '?' ]] || away=1
+	dg_find_git text "$away" 0
 }
 
 # Judges every git from word $3 on, since a word before the real one may also be

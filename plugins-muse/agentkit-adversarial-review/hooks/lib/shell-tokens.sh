@@ -28,12 +28,16 @@ agentkit_tokenize() {
 	function put(x) { buf[++nb] = x }
 	function endtok() { if (intok) { put("\003"); intok = 0 } }
 	function op(o) { if (ops) printf "\004%s\002", o }
-	function body(line, p, w, j, k, np, nw) {
+	# only: the body is written to a script nothing here runs, so a directory
+	# named inside a quoted string on the line is one that cannot be known.
+	function body(line, only, p, w, j, k, np, nw, away) {
+		if (line ~ /^[ \t]*#/) return
+		away = only && line ~ /["\047]([^"\047]*[ \t;&|(])?cd[ \t]/
 		np = split(line, p, /[;&|()`]+/)
 		for (j = 1; j <= np; j++) {
 			if (tolower(p[j]) !~ /git/) continue
 			nw = split(p[j], w, /[ \t]+/)
-			printf "\010"
+			printf "\010%s", (away ? "?\003" : "")
 			for (k = 1; k <= nw; k++) if (w[k] != "") printf "%s\003", w[k]
 			printf "\002"
 		}
@@ -68,7 +72,15 @@ agentkit_tokenize() {
 				# A body is data unless the line opening it names a shell or a script.
 				for (j = i - 1; j > 0 && ch[j] != "\n"; j--) ;
 				line = substr(s, j + 1, i - j - 1)
-				shell = line ~ /(^|[;&|(){} \t\/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/ || line ~ /\.(sh|bash|zsh)([ \t;&|<>)"\047]|$)/
+				shell = line ~ /(^|[;&|(){} \t\/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/ || line ~ /(^|[;&|(])[ \t]*[^ \t;&|<>"\047=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/
+				# Otherwise a .sh name counts where the body is written to it, not
+				# where another command on the line merely mentions it.
+				file = ""
+				if (match(line, /(>|(^|[ \t;&|])tee([ \t]+-a)?)[ \t]*["\047]?[^ \t;&|<>"\047]*\.(sh|bash|zsh)([ \t;&|<>)"\047]|$)/)) {
+					file = substr(line, RSTART, RLENGTH)
+					sub(/[ \t;&|<>)"\047]$/, "", file)
+					sub(/^.*[ \t>\/"\047]/, "", file)
+				}
 				start = i; nl = 0; unended = 0
 				for (h = 1; h <= nhd; h++) {
 					found = 0
@@ -83,7 +95,10 @@ agentkit_tokenize() {
 				}
 				# With no line ending it this was no heredoc: read on as commands.
 				if (ops && unended) i = start
-				else if (ops && shell) for (k = 1; k <= nl; k++) body(held[k])
+				else if (ops && (shell || file != "")) {
+					only = !shell && !index(substr(s, i + 1), file)
+					for (k = 1; k <= nl; k++) body(held[k], only)
+				}
 				nhd = 0; i--; continue
 			}
 			if (q != "") {
