@@ -396,6 +396,22 @@ describe('the user is told which of their hooks moved', () => {
     }
   }, 5 * installTimeoutMs);
 
+  test('one command under two matchers is named for each', () => {
+    const home = temp();
+    try {
+      const stale = 'AGENTKIT_HOOK_TARGET=codex /old/git-police.sh';
+      const theirs = (matcher: string) => ({ ...hook('/theirs/both'), matcher });
+      seedHooks(home, JSON.stringify({ hooks: { PreToolUse: [hook(stale), theirs('Bash'), theirs('Edit')] } }));
+
+      const removed = installer(home, '--uninstall');
+
+      expect(removed).toContain('"/theirs/both" (matcher Bash)');
+      expect(removed).toContain('"/theirs/both" (matcher Edit)');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, installTimeoutMs);
+
   test('and not when none did', () => {
     const home = temp();
     try {
@@ -506,6 +522,24 @@ describe('a hooks.json that cannot be merged', () => {
         expect(existsSync(join(home, '.codex', 'hooks', file)), file).toBe(true);
       }
       expect(leftovers(join(home, '.codex'))).toEqual([]);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * installTimeoutMs);
+});
+
+describe('a malformed hooks.json naming only a hook of theirs', () => {
+  test('does not fail the uninstall', () => {
+    const home = temp();
+    try {
+      const text = '{ nope "command": "/theirs/git-police.sh"';
+      installer(home);
+      writeFileSync(hooksJson(home), text);
+
+      const result = run(home, '--uninstall');
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(read(hooksJson(home))).toBe(text);
     } finally {
       rmSync(home, { force: true, recursive: true });
     }

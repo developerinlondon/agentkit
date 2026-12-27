@@ -1367,14 +1367,15 @@ codex_hooks_usable() {
 		"$1" >/dev/null 2>&1
 }
 
-# One line per hook that is not ours: "group:handler<TAB>command".
+# One line per hook that is not ours: "group:handler<TAB>command (matcher)".
 codex_user_hooks() {
 	[[ -f "$1" ]] && command -v jq >/dev/null 2>&1 || return 0
 	jq -r --arg script "" "$CODEX_HOOK_JQ"'
     (.hooks.PreToolUse // []) | to_entries[] | .key as $group
+    | (.value.matcher // "*") as $matcher
     | .value.hooks // [] | to_entries[] | .key as $handler
     | .value | select(agentkit | not)
-    | "\($group):\($handler)\t\(.command // .type | tojson)"' "$1" 2>/dev/null || true
+    | "\($group):\($handler)\t\(.command // .type | tojson) (matcher \($matcher))"' "$1" 2>/dev/null || true
 }
 
 # $2 is codex_user_hooks from before a change to $1.
@@ -1462,7 +1463,7 @@ unwire_codex_hook() {
 	local script="$2"
 	[[ -f "$hooks_file" ]] || return 1
 	if ! codex_hooks_usable "$hooks_file"; then
-		grep -Fq "/$script" "$hooks_file" || return 1
+		grep -Eq "AGENTKIT_HOOK_TARGET=codex [^\"]*/${script//./\\.}" "$hooks_file" || return 1
 		return 2
 	fi
 	jq -e --arg script "$script" "$CODEX_HOOK_JQ"'
