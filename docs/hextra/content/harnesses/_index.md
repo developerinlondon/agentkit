@@ -45,8 +45,8 @@ in one place.
 {{< /callout >}}
 
 **Codex hooks need your trust.** `git-police` runs before every Codex shell command, and the review
-gate when its kit is selected. Codex skips a new or changed hook without a warning until you approve
-it under `/hooks`. Text typed into an already running shell reaches no hook.
+gate when its kit is selected. Codex skips a new or changed hook until you approve it under
+`/hooks`, and `codex exec` does not say that it did. Text typed into an already running shell reaches no hook.
 
 ## Platform differences
 

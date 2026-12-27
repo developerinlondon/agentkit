@@ -122,9 +122,13 @@ calls.
 Codex runs `git-police` before every shell command, and the fail-closed `review-police` route when
 the review kit is selected, both through its `PreToolUse` hook interface. The installer preserves
 unrelated entries in `$CODEX_HOME/hooks.json` (falling back to `~/.codex/hooks.json`) or
-`<project>/.codex/hooks.json`. **Codex does not run a new or changed hook until you trust it, and
-says nothing when it skips one:** start `codex` and open `/hooks` after installing. The installer
-never writes trust state. Hook merging requires `jq`; without it `git-police` is left unwired with a
+`<project>/.codex/hooks.json`. **Codex does not run a new or changed hook until you trust it:** start
+`codex` and open `/hooks` after installing. `codex exec` skips an untrusted hook without saying so;
+the interactive TUI should show a "Hooks need review" dialog at startup (read from the 0.180.0 binary
+and upstream source, not observed). The installer never writes trust state. It names any hook of
+yours that an install or uninstall moves, since trust is tied to position. A project install writes
+this machine's absolute path into `.codex/hooks.json`, so do not commit that file. A malformed
+`hooks.json` is left untouched with a warning that `git-police` is not active. Hook merging requires `jq`; without it `git-police` is left unwired with a
 warning, and an install with the review kit stops. `git-police` judges the directory the command
 will run in, which Codex reports even when it differs from the session's. Text typed into a shell
 that is already running (`write_stdin`) reaches no hook. `git-police` is placed ahead of the review

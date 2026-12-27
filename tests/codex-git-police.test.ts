@@ -35,12 +35,16 @@ function environment(home: string): Record<string, string> {
   };
 }
 
-function installer(home: string, ...args: string[]): string {
-  const result = spawnSync(
+function run(home: string, ...args: string[]) {
+  return spawnSync(
     'bash',
     [join(repoRoot, 'install.sh'), '--global', '--no-session-scope', '--no-prompt', ...args],
     { cwd: repoRoot, env: environment(home), encoding: 'utf-8', timeout: installTimeoutMs },
   );
+}
+
+function installer(home: string, ...args: string[]): string {
+  const result = run(home, ...args);
   expect(result.status, result.stderr).toBe(0);
   return result.stdout;
 }
@@ -86,10 +90,10 @@ function dirtyRepo(home: string): string {
 
 // The payload Codex 0.180 sends: no workdir field, the command's directory in
 // cwd, while the hook process itself runs in the session directory.
-function runHook(home: string, command: string, commandDir: string): string {
+function runHook(home: string, command: string, commandDir: unknown, sessionDir = home): string {
   const result = spawnSync('bash', ['-c', gitPolice(home)[0]!], {
-    cwd: home,
-    env: environment(home),
+    cwd: sessionDir,
+    env: { ...environment(home), OLDPWD: home },
     encoding: 'utf-8',
     input: JSON.stringify({
       session_id: 's',
@@ -127,6 +131,17 @@ describe('git-police in Codex', () => {
       expect(refused.reason).toContain('a.txt');
       expect(runHook(home, 'git status', repo)).toBe('');
       expect(runHook(home, 'git stash push -u && git reset --hard', repo)).toBe('');
+
+      // A directory it cannot use is said out loud, never judged in silence.
+      for (const cwd of [undefined, '', 7, {}, '-', 'repo', join(home, 'gone')]) {
+        const said = JSON.parse(runHook(home, 'git status', cwd));
+        expect(said.hookSpecificOutput.additionalContext, String(cwd)).toContain('UNCHECKED');
+      }
+      // The session directory is still judged, and the denial stays readable JSON.
+      for (const cwd of ['-', join(home, 'gone')]) {
+        const denied = JSON.parse(runHook(home, 'git reset --hard', cwd, repo));
+        expect(denied.hookSpecificOutput.permissionDecision, cwd).toBe('deny');
+      }
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
@@ -342,4 +357,218 @@ describe('configs the installer rewrites', () => {
       rmSync(home, { force: true, recursive: true });
     }
   }, 2 * installTimeoutMs);
+});
+
+const hook = (command: string) => ({ matcher: 'Bash', hooks: [{ type: 'command', command }] });
+const GATE = 'AGENTKIT_HOOK_TARGET=codex /old/fail-closed-hook.sh 45 /old/review-police.sh';
+
+function seedHooks(home: string, text: string): void {
+  mkdirSync(join(home, '.codex'), { recursive: true });
+  writeFileSync(hooksJson(home), text);
+}
+
+const leftovers = (dir: string) => readdirSync(dir).filter((name) => /\.tmp$|agentkit-new/.test(name));
+
+describe('the user is told which of their hooks moved', () => {
+  test('on upgrade, on switching the gate off, and on uninstall', () => {
+    const home = temp();
+    try {
+      // What an install that had only the gate looks like, with one of theirs after it.
+      installer(home, '--with', 'adversarial-review');
+      const parsed = JSON.parse(read(hooksJson(home)));
+      parsed.hooks.PreToolUse = [...parsed.hooks.PreToolUse.slice(1), hook('/theirs/late')];
+      writeFileSync(hooksJson(home), JSON.stringify(parsed));
+
+      const upgraded = installer(home, '--with', 'adversarial-review');
+      expect(upgraded).toContain('hooks of yours moved');
+      expect(upgraded).toContain('"/theirs/late"');
+      expect(installer(home)).not.toContain('hooks of yours moved');
+
+      const off = installer(home, '--without', 'adversarial-review');
+      expect(off).toContain('hooks of yours moved');
+      expect(off).toContain('"/theirs/late"');
+
+      const removed = installer(home, '--uninstall');
+      expect(removed).toContain('"/theirs/late"');
+      expect(commands(home)).toEqual(['/theirs/late']);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 5 * installTimeoutMs);
+
+  test('and not when none did', () => {
+    const home = temp();
+    try {
+      seedHooks(home, JSON.stringify({ hooks: { PreToolUse: [hook('/theirs/early')] } }));
+      for (const args of [[], ['--with', 'adversarial-review'], ['--uninstall']]) {
+        expect(installer(home, ...args)).not.toContain('hooks of yours moved');
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 3 * installTimeoutMs);
+});
+
+describe('a project install', () => {
+  test('names the hooks it moved too', () => {
+    const home = temp();
+    try {
+      const project = join(home, 'project');
+      mkdirSync(join(project, '.codex'), { recursive: true });
+      const file = join(project, '.codex', 'hooks.json');
+      const stale = 'AGENTKIT_HOOK_TARGET=codex /old/git-police.sh';
+      writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [hook(stale), hook(stale), hook('/theirs/late')] } }));
+
+      const result = spawnSync('bash', [join(repoRoot, 'install.sh'), '--no-prompt', project], {
+        cwd: repoRoot,
+        env: environment(home),
+        encoding: 'utf-8',
+        timeout: installTimeoutMs,
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toContain('"/theirs/late"');
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, installTimeoutMs);
+});
+
+describe('a config jq cannot read', () => {
+  test('fails without leaving a scratch file', () => {
+    for (const name of ['.claude/settings.json', '.config/opencode/opencode.json']) {
+      const home = temp();
+      try {
+        mkdirSync(dirname(join(home, name)), { recursive: true });
+        mkdirSync(join(home, '.config', 'opencode'), { recursive: true });
+        writeFileSync(join(home, '.config', 'opencode', 'AGENTS.md'), '# mine\n');
+        writeFileSync(join(home, name), '{ nope');
+
+        expect(run(home).status, name).not.toBe(0);
+        expect(leftovers(dirname(join(home, name))), name).toEqual([]);
+        expect(read(join(home, name))).toBe('{ nope');
+      } finally {
+        rmSync(home, { force: true, recursive: true });
+      }
+    }
+  }, 2 * installTimeoutMs);
+});
+
+describe('a hooks.json that cannot be merged', () => {
+  test('empty counts as {} and keeps its mode', () => {
+    for (const text of ['', ' \n']) {
+      const home = temp();
+      try {
+        seedHooks(home, text);
+        chmodSync(hooksJson(home), 0o660);
+        installer(home);
+        expect(gitPolice(home)).toHaveLength(1);
+        expect(statSync(hooksJson(home)).mode & 0o777).toBe(0o660);
+      } finally {
+        rmSync(home, { force: true, recursive: true });
+      }
+    }
+  }, 2 * installTimeoutMs);
+
+  test('malformed is left alone with a warning and the install finishes', () => {
+    for (const text of ['{ nope', '[]', '{"hooks":{"PreToolUse":{}}}', '{"hooks":{"PreToolUse":[1]}}', '{ nope /review-police.sh']) {
+      const home = temp();
+      try {
+        seedHooks(home, text);
+        const result = run(home);
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain('git-police is NOT active in Codex');
+        expect(result.stdout).toContain('Done. Installed globally');
+        expect(read(hooksJson(home))).toBe(text);
+        expect(existsSync(join(home, '.codex', 'rules', 'git-police.rules'))).toBe(true);
+        expect(leftovers(join(home, '.codex'))).toEqual([]);
+      } finally {
+        rmSync(home, { force: true, recursive: true });
+      }
+    }
+  }, 5 * installTimeoutMs);
+
+  test('uninstall keeps the scripts its entries still name, and fails', () => {
+    const home = temp();
+    try {
+      installer(home, '--with', 'adversarial-review');
+      writeFileSync(hooksJson(home), `${read(hooksJson(home))}nope`);
+      const before = read(hooksJson(home));
+
+      const result = run(home, '--uninstall');
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain('could not strip git-police');
+      expect(result.stderr).toContain('could not strip the review gate');
+      expect(result.stderr).toContain('Uninstall incomplete');
+      expect(read(hooksJson(home))).toBe(before);
+      for (const file of ['git-police.sh', 'review-police.sh', 'fail-closed-hook.sh', 'lib/hook-input.sh']) {
+        expect(existsSync(join(home, '.codex', 'hooks', file)), file).toBe(true);
+      }
+      expect(leftovers(join(home, '.codex'))).toEqual([]);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * installTimeoutMs);
+});
+
+describe('read-only configs', () => {
+  test('are rewritten and stay read-only through install and uninstall', () => {
+    for (const mode of [0o444, 0o400]) {
+      const home = temp();
+      try {
+        const files = {
+          '.claude/settings.json': '{"model":"opus"}\n',
+          '.codex/hooks.json': `${JSON.stringify({ hooks: { PreToolUse: [hook('/theirs/own')] } })}\n`,
+          '.codex/config.toml': 'model = "x"\n',
+          '.config/opencode/opencode.json': '{"theme":"x"}\n',
+        };
+        for (const [name, text] of Object.entries(files)) {
+          mkdirSync(dirname(join(home, name)), { recursive: true });
+          writeFileSync(join(home, name), text);
+          chmodSync(join(home, name), mode);
+        }
+        writeFileSync(join(home, '.config', 'opencode', 'AGENTS.md'), '# mine\n');
+        const check = () => {
+          for (const name of Object.keys(files)) {
+            expect(statSync(join(home, name)).mode & 0o777, name).toBe(mode);
+            expect(leftovers(dirname(join(home, name))), name).toEqual([]);
+          }
+        };
+
+        installer(home, '--with', 'adversarial-review');
+        check();
+        expect(commands(home)).toHaveLength(4);
+        installer(home, '--uninstall');
+        check();
+        expect(commands(home)).toEqual(['/theirs/own']);
+        expect(read(join(home, '.claude', 'settings.json'))).not.toContain('hooks');
+      } finally {
+        rmSync(home, { force: true, recursive: true });
+      }
+    }
+  }, 4 * installTimeoutMs);
+});
+
+describe('rewrite_file', () => {
+  test('leaves neither scratch file behind when it cannot write', () => {
+    const dir = temp();
+    try {
+      const target = join(dir, 'config');
+      writeFileSync(target, 'old\n');
+      const source = join(dir, 'config.tmp');
+      writeFileSync(source, 'new\n');
+      const result = spawnSync(
+        'bash',
+        ['-euc', 'source "$1"; mv() { return 1; }; rewrite_file "$2" "$3"', 'bash',
+          join(repoRoot, 'lib', 'install-platform.sh'), source, target],
+        { encoding: 'utf-8' },
+      );
+      expect(result.status).toBe(1);
+      expect(readdirSync(dir)).toEqual(['config']);
+      expect(read(target)).toBe('old\n');
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
+  });
 });

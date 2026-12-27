@@ -119,6 +119,7 @@ CLAUDE_PLUGIN=false
 MUSE_PLUGIN=false
 SESSION_SCOPE=true
 UNINSTALL=false
+CODEX_LEFTOVERS=false
 PURGE_CONFIG=false
 EXTRA_KITS=""
 DROP_KITS=""
@@ -912,7 +913,7 @@ install_opencode_prompt() {
 				if index($entry) then . else . + [$entry] end
 			)
 		)
-	' "$config_file" >"$tmp"
+	' "$config_file" >"$tmp" || { rm -f "$tmp"; return 1; }
 	rewrite_file "$tmp" "$config_file"
 	echo "[opencode] Wired global prompt: $config_file"
 }
@@ -982,7 +983,7 @@ remove_opencode_prompt() {
 
 	jq --arg prompt "$prompt_file" \
 		'.instructions = ((.instructions // []) | map(select(. != $prompt)))' \
-		"$config_file" >"$tmp"
+		"$config_file" >"$tmp" || { rm -f "$tmp"; return 1; }
 	rewrite_file "$tmp" "$config_file"
 	echo "[opencode] Removed global prompt: $config_file"
 }
@@ -1333,7 +1334,7 @@ merge_claude_settings() {
             ((($before[$e] // []) | without_agentkit) + ($new_hooks.hooks[$e] // [])) as $merged
             | if ($merged | length) == 0 then . else .[$e] = $merged end)
         )
-    ' >"${settings_file}.tmp"
+    ' >"${settings_file}.tmp" || { rm -f "${settings_file}.tmp"; return 1; }
 		rewrite_file "${settings_file}.tmp" "$settings_file"
 	else
 		# Create new settings file with just hooks
@@ -1355,6 +1356,38 @@ CODEX_HOOK_JQ='def ours: (.command // "")
       | select((.hooks | length) > 0));
   def agentkit: (.command // "") | contains("AGENTKIT_HOOK_TARGET=codex")
     and (endswith("/git-police.sh") or endswith("/review-police.sh"));'
+
+# A file the jq programs here can walk. An empty one counts as {}.
+codex_hooks_usable() {
+	[[ -f "$1" ]] && grep -q '[^[:space:]]' "$1" || return 0
+	jq -e 'type == "object" and ((.hooks // {}) | type == "object"
+      and ((.PreToolUse // []) | type == "array" and all(.[]; type == "object"
+        and ((.hooks // []) | type == "array" and all(.[];
+          type == "object" and ((.command // "") | type == "string"))))))' \
+		"$1" >/dev/null 2>&1
+}
+
+# One line per hook that is not ours: "group:handler<TAB>command".
+codex_user_hooks() {
+	[[ -f "$1" ]] && command -v jq >/dev/null 2>&1 || return 0
+	jq -r --arg script "" "$CODEX_HOOK_JQ"'
+    (.hooks.PreToolUse // []) | to_entries[] | .key as $group
+    | .value.hooks // [] | to_entries[] | .key as $handler
+    | .value | select(agentkit | not)
+    | "\($group):\($handler)\t\(.command // .type | tojson)"' "$1" 2>/dev/null || true
+}
+
+# $2 is codex_user_hooks from before a change to $1.
+report_moved_codex_hooks() {
+	local file="$1" before="$2" moved line
+	[[ -n "$before" ]] || return 0
+	moved="$(printf '%s\n' "$before" | grep -Fxv -f <(codex_user_hooks "$file") || true)"
+	[[ -n "$moved" ]] || return 0
+	echo "[codex] These hooks of yours moved in $file. Codex ties trust to position: trust them again in /hooks."
+	while IFS= read -r line; do
+		echo "[codex]   ${line#*$'\t'}"
+	done <<<"$moved"
+}
 
 merge_codex_hooks() {
 	local hooks_file="$1"
@@ -1380,12 +1413,11 @@ merge_codex_hooks() {
   ' "$canonical") || return 1
 
 	mkdir -p "$(dirname "$hooks_file")"
-	if [[ -f "$hooks_file" ]]; then
-		jq -e 'type == "object" and ((.hooks // {}) | type == "object")' \
-			"$hooks_file" >/dev/null 2>&1 || {
-			echo "[codex] ERROR: existing hooks file is malformed: $hooks_file" >&2
-			return 1
-		}
+	if ! codex_hooks_usable "$hooks_file"; then
+		echo "[codex] ERROR: existing hooks file is malformed: $hooks_file" >&2
+		return 1
+	fi
+	if [[ -f "$hooks_file" ]] && grep -q '[^[:space:]]' "$hooks_file"; then
 		# Codex ties its trust in a hook to the hook's position, so entries that
 		# are already current stay where they are, and git-police goes ahead of the
 		# review gate so that switching the gate never moves it.
@@ -1401,9 +1433,13 @@ merge_codex_hooks() {
               else null end // ($rest | length)) as $at
           | .hooks.PreToolUse = $rest[:$at] + $agentkit.hooks.PreToolUse + $rest[$at:]
         end
-    ' "$hooks_file" >"${hooks_file}.tmp" || return 1
+    ' "$hooks_file" >"${hooks_file}.tmp" || { rm -f "${hooks_file}.tmp"; return 1; }
 		rewrite_file "${hooks_file}.tmp" "$hooks_file"
 		echo "[codex] Updated hooks ($script): $hooks_file"
+	elif [[ -f "$hooks_file" ]]; then
+		printf '%s\n' "$rendered" >"${hooks_file}.tmp"
+		rewrite_file "${hooks_file}.tmp" "$hooks_file"
+		echo "[codex] Filled empty hooks file ($script): $hooks_file"
 	else
 		printf '%s\n' "$rendered" >"$hooks_file"
 		echo "[codex] Created hooks ($script): $hooks_file"
@@ -1420,16 +1456,21 @@ codex_hook_positions() {
     | .value | select(ours) | "\($group):\($handler)"' "$1" 2>/dev/null || true
 }
 
-# Succeeds only when an entry was there to strip.
+# 0: stripped. 1: nothing of ours there. 2: an entry is there and stays.
 unwire_codex_hook() {
 	local hooks_file="$1"
 	local script="$2"
 	[[ -f "$hooks_file" ]] || return 1
+	if ! codex_hooks_usable "$hooks_file"; then
+		grep -Fq "/$script" "$hooks_file" || return 1
+		return 2
+	fi
 	jq -e --arg script "$script" "$CODEX_HOOK_JQ"'
     any((.hooks.PreToolUse // [])[].hooks[]?; ours)' "$hooks_file" >/dev/null 2>&1 || return 1
 	jq --arg script "$script" "$CODEX_HOOK_JQ"'
-    .hooks.PreToolUse |= without_ours' "$hooks_file" >"${hooks_file}.tmp" || return 1
-	rewrite_file "${hooks_file}.tmp" "$hooks_file"
+    .hooks.PreToolUse |= without_ours' "$hooks_file" >"${hooks_file}.tmp" ||
+		{ rm -f "${hooks_file}.tmp"; return 2; }
+	rewrite_file "${hooks_file}.tmp" "$hooks_file" || return 2
 }
 
 install_codex_git_police() {
@@ -1439,6 +1480,12 @@ install_codex_git_police() {
 
 	if ! command -v jq >/dev/null 2>&1; then
 		echo "[codex] WARNING: jq not found — git-police is NOT wired into Codex." >&2
+		return 0
+	fi
+
+	if ! codex_hooks_usable "$codex_dir/hooks.json"; then
+		echo "[codex] WARNING: $codex_dir/hooks.json is malformed and was left untouched." >&2
+		echo "[codex]   git-police is NOT active in Codex. Fix the file and run the installer again." >&2
 		return 0
 	fi
 
@@ -1456,7 +1503,7 @@ install_codex_git_police() {
 		"$gate_before" != "$(codex_hook_positions "$codex_dir/hooks.json" review-police.sh)" ]]; then
 		echo "[codex] The review gate moved behind git-police, once. Codex skips it until you trust it again in /hooks."
 	fi
-	echo "[codex] ACTION NEEDED: Codex skips a new or changed hook, without a warning, until you trust it."
+	echo "[codex] ACTION NEEDED: Codex skips a new or changed hook until you trust it; codex exec does not say so."
 	echo "[codex]   Start codex and open /hooks. Until then git-police does NOT run in Codex."
 }
 
@@ -1468,8 +1515,14 @@ remove_codex_git_police() {
 		echo "[codex] WARNING: jq missing — leaving git-police installed so hooks.json stays functional." >&2
 		return 0
 	fi
+	local status=0
+	unwire_codex_hook "$hooks_file" git-police.sh || status=$?
+	if ((status == 2)); then
+		echo "[codex] ERROR: could not strip git-police from $hooks_file — leaving the script in place." >&2
+		return 1
+	fi
 	rm -f "$codex_dir/hooks/git-police.sh"
-	if unwire_codex_hook "$hooks_file" git-police.sh; then
+	if ((status == 0)); then
 		echo "[codex] Removed git-police hook."
 	fi
 }
@@ -1521,7 +1574,7 @@ remove_codex_review_hooks() {
 	local codex_dir="$1"
 	local reason="${2:-adversarial-review kit not selected}"
 	local hooks_file="$codex_dir/hooks.json"
-	local name removed=false
+	local name removed=false status=0
 
 	# Scripts and their hooks.json entries live and die together; without jq
 	# the entries cannot be stripped, so nothing may be deleted.
@@ -1529,6 +1582,13 @@ remove_codex_review_hooks() {
 		echo "[codex] WARNING: jq missing — leaving review hooks installed so hooks.json stays functional." >&2
 		return 0
 	fi
+
+	unwire_codex_hook "$hooks_file" review-police.sh || status=$?
+	if ((status == 2)); then
+		echo "[codex] ERROR: could not strip the review gate from $hooks_file — leaving its scripts in place." >&2
+		return 1
+	fi
+	((status != 0)) || removed=true
 
 	for name in fail-closed-hook.sh review-police.sh; do
 		if [[ -e "$codex_dir/hooks/$name" ]]; then
@@ -1542,10 +1602,6 @@ remove_codex_review_hooks() {
 			removed=true
 		fi
 	done
-
-	if unwire_codex_hook "$hooks_file" review-police.sh; then
-		removed=true
-	fi
 
 	if [[ "$removed" == true ]]; then
 		echo "[codex] Removed review gate hooks ($reason)."
@@ -2251,8 +2307,11 @@ uninstall_codex() {
 	local with_prompts="$2"
 	local name
 
-	remove_codex_review_hooks "$codex_dir" "uninstall"
-	remove_codex_git_police "$codex_dir"
+	local user_hooks
+	user_hooks="$(codex_user_hooks "$codex_dir/hooks.json")"
+	remove_codex_review_hooks "$codex_dir" "uninstall" || CODEX_LEFTOVERS=true
+	remove_codex_git_police "$codex_dir" || CODEX_LEFTOVERS=true
+	report_moved_codex_hooks "$codex_dir/hooks.json" "$user_hooks"
 	# The lib files serve both hooks, so they leave only once both have.
 	if [[ ! -e "$codex_dir/hooks/git-police.sh" && ! -e "$codex_dir/hooks/review-police.sh" ]]; then
 		for name in "$REPO_DIR"/hooks/claude/lib/*; do
@@ -2497,6 +2556,10 @@ if [[ "$UNINSTALL" == true ]]; then
 	else
 		uninstall_project "${TARGET_DIR:-.}"
 	fi
+	if [[ "$CODEX_LEFTOVERS" == true ]]; then
+		echo "Uninstall incomplete: see the [codex] errors above." >&2
+		exit 1
+	fi
 	exit 0
 fi
 
@@ -2629,6 +2692,7 @@ if [[ "$GLOBAL" == true ]]; then
 	CODEX_ROOT="${CODEX_HOME:-$HOME/.codex}"
 	CODEX_RULES="$CODEX_ROOT/rules"
 	CODEX_PROMPTS="$CODEX_ROOT/prompts"
+	CODEX_USER_HOOKS="$(codex_user_hooks "$CODEX_ROOT/hooks.json")"
 	echo "--- Codex CLI (git-police hook) ---"
 	install_codex_git_police "$CODEX_ROOT"
 	echo ""
@@ -2636,8 +2700,9 @@ if [[ "$GLOBAL" == true ]]; then
 	if kit_selected adversarial-review; then
 		install_codex_review_hooks "$CODEX_ROOT"
 	else
-		remove_codex_review_hooks "$CODEX_ROOT"
+		remove_codex_review_hooks "$CODEX_ROOT" || true
 	fi
+	report_moved_codex_hooks "$CODEX_ROOT/hooks.json" "$CODEX_USER_HOOKS"
 	echo ""
 	echo "--- Codex CLI (Starlark policies) ---"
 	install_codex_policies "$CODEX_RULES"
@@ -2709,6 +2774,7 @@ else
 	# ── Codex CLI ──
 	CODEX_ROOT="$TARGET_DIR/.codex"
 	CODEX_RULES="$CODEX_ROOT/rules"
+	CODEX_USER_HOOKS="$(codex_user_hooks "$CODEX_ROOT/hooks.json")"
 	echo "--- Codex CLI (git-police hook) ---"
 	install_codex_git_police "$CODEX_ROOT"
 	echo ""
@@ -2716,8 +2782,9 @@ else
 	if kit_selected adversarial-review; then
 		install_codex_review_hooks "$CODEX_ROOT"
 	else
-		remove_codex_review_hooks "$CODEX_ROOT"
+		remove_codex_review_hooks "$CODEX_ROOT" || true
 	fi
+	report_moved_codex_hooks "$CODEX_ROOT/hooks.json" "$CODEX_USER_HOOKS"
 	echo ""
 	echo "--- Codex CLI (Starlark policies) ---"
 	install_codex_policies "$CODEX_RULES"

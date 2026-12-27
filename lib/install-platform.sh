@@ -67,14 +67,17 @@ link_target() {
 	printf '%s\n' "$path"
 }
 
-# Puts the rewritten text in $1 into the user's existing file $2. The copy made
-# with -p carries the file's mode over, and a symlinked $2 stays a link.
+# Puts the rewritten text in $1 into the user's existing file $2, consuming $1
+# whether or not it succeeds. The copy made with -p carries the file's mode
+# over, and a symlinked $2 stays a link. A read-only file is opened up on the
+# copy only, and closed again before it takes the original's place.
 rewrite_file() {
-	local src="$1" dest tmp
-	dest="$(link_target "$2")" || return 1
-	tmp="$dest.agentkit-new.$$"
-	if ! { cp -p "$dest" "$tmp" && cat "$src" >"$tmp" && mv -f "$tmp" "$dest"; }; then
-		rm -f "$tmp"
+	local src="$1" dest tmp="" mode
+	if ! { dest="$(link_target "$2")" && tmp="$dest.agentkit-new.$$" &&
+		mode="$(ls -ld "$dest")" && cp -p "$dest" "$tmp" && chmod u+w "$tmp" &&
+		cat "$src" >"$tmp" && { [[ "${mode:2:1}" == w ]] || chmod u-w "$tmp"; } &&
+		mv -f "$tmp" "$dest"; }; then
+		rm -f "$src" ${tmp:+"$tmp"}
 		return 1
 	fi
 	rm -f "$src"
