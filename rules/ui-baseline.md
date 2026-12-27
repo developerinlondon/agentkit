@@ -1,5 +1,9 @@
 ---
 globs: ["**/*.{tsx,jsx,vue,svelte,html,css}", "**/*dashboard*/assets/**/*.js", "**/*console*/assets/**/*.js"]
+paths:
+  - "**/*.{tsx,jsx,vue,svelte,html,css}"
+  - "**/*dashboard*/assets/**/*.js"
+  - "**/*console*/assets/**/*.js"
 ---
 
 # UI Baseline

@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **Claude Code loads four file-specific rules only when a matching file is touched**, which takes
+  about 15 KB out of every session's start. They declared their files with `globs:`, which Claude
+  Code ignores; they now carry `paths:` too. `writing-discipline.md` no longer repeats the phrase
+  list that the `prose-police` hook checks.
 - **`git push --all`, `--branches`, `--mirror`, `:` and wildcard refspecs are refused** from any
   branch when they go to origin, since each can update `main`.
 - **git-police refuses fewer valid commands.** `git checkout -b <branch> && git commit` passes from

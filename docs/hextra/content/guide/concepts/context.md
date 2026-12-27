@@ -19,10 +19,9 @@ agent has before it decides anything.
 {{< context-table kind="rules" >}}
 
 {{< callout type="warning" >}}
-**The client reads the glob, not agentkit.** Glob auto-loading is documented OpenCode behaviour; no
-script in the kit parses the frontmatter key. The installer links the same rules into the Claude and
-Grok rule directories, where the client decides how to load them — Grok's rules directory loads
-always-on rather than glob-gated. Confirm your client scopes a rule before relying on that scoping.
+**The client reads the scope, not agentkit.** OpenCode reads `globs`. Claude Code reads only `paths`
+and loads a rule without it at session start, so a rule meant for particular files carries both
+keys. Grok's rules directory loads always-on rather than scoped. Confirm your client scopes a rule before relying on that scoping.
 {{< /callout >}}
 
 `credential-bootstrap.md` is the one rule that is not generic advice: it mandates a specific OpenBao

@@ -75,7 +75,7 @@ wiring — presence without a recorded selection is not consent. `adversarial-re
 ## Rule
 
 A markdown file in `rules/` with a `globs:` frontmatter key. OpenCode auto-loads it when the agent
-edits a matching file, so it is context the agent already has rather than something it must choose
+edits a matching file, and Claude Code does the same from a `paths:` key, so it is context the agent already has rather than something it must choose
 to load. Nothing enforces a rule; it is advice, always-on.
 
 ## Instruction
