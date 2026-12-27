@@ -4,10 +4,14 @@
 # after lib/git-segments.sh.
 
 # Sets GP_FORCE, GP_PROTECTED (a protected branch named as a destination),
-# GP_PUSH_DIRS (where each push to origin runs) and GP_COMMIT_DIRS.
+# GP_ALL (a push of many refs, protected ones included), GP_ORIGIN (something is
+# pushed to origin), and the places to check for a protected branch:
+# GP_PUSH_AT and GP_COMMIT_AT, each "<branch><TAB><dir>" where <branch> is what
+# an earlier switch leaves checked out, or empty to ask the repository.
 agentkit_push_facts() {
-	GP_FORCE=0 GP_PROTECTED=""
-	GP_PUSH_DIRS=() GP_COMMIT_DIRS=()
+	GP_FORCE=0 GP_PROTECTED="" GP_ALL=0 GP_ORIGIN=0 GP_SWITCHED=0
+	GP_STICKY="" GP_STICKY_TOP=""
+	GP_PUSH_AT=() GP_COMMIT_AT=()
 	agentkit_git_segments gp_visit "$1"
 }
 
@@ -15,12 +19,101 @@ agentkit_push_facts() {
 gp_visit() {
 	local dir="$2"
 	case "$3" in
-	[cC][oO][mM][mM][iI][tT]) GP_COMMIT_DIRS[${#GP_COMMIT_DIRS[@]}]="$dir" ;;
+	[cC][oO][mM][mM][iI][tT])
+		gp_on "$dir"
+		GP_COMMIT_AT[${#GP_COMMIT_AT[@]}]="$GP_ON"$'\t'"$dir"
+		;;
 	[pP][uU][sS][hH])
 		shift 3
 		gp_push "$dir" "$@"
 		;;
+	checkout | switch)
+		shift 2
+		gp_switch "$dir" "$@"
+		;;
 	esac
+	return 0
+}
+
+gp_protected() {
+	local branch hit=1
+	shopt -s nocasematch
+	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
+		if [[ "$1" == "$branch" ]]; then
+			GP_PROTECTED_NAME="$branch"
+			hit=0
+		fi
+	done
+	shopt -u nocasematch
+	return "$hit"
+}
+
+# Sets GP_ON to the branch earlier steps leave at $1, or empty.
+gp_on() {
+	local top
+	GP_ON=""
+	[[ "$1" != "?" && "$GP_SWITCHED" == 1 ]] || return 0
+	top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
+	if [[ -n "$DG_SAFE" && "$DG_SAFE_TOP" == "$top" ]]; then
+		GP_ON="$DG_SAFE"
+	elif [[ "$GP_STICKY_TOP" == "$top" ]]; then
+		GP_ON="$GP_STICKY"
+	fi
+	return 0
+}
+
+# Notes where a checkout or switch leaves the repository. A move to a protected
+# branch is remembered whatever follows; a move away from one counts only along
+# the && chain, since it can fail.
+gp_switch() {
+	local dir="$1" sub="$2" target="" created=0 names=0 top
+	shift 2
+	while [[ $# -gt 0 ]]; do
+		case "$sub $1" in
+		'checkout -b' | 'checkout -B' | 'checkout --orphan' | 'switch -c' | 'switch -C' | 'switch --create' | 'switch --force-create' | 'switch --orphan')
+			target="${2:-}" created=1
+			break
+			;;
+		*' --detach') target="(detached)" created=1 && break ;;
+		*' --') break ;;
+		'checkout -p' | 'checkout --patch') return 0 ;;
+		*' -') target="-" names=$((names + 1)) ;;
+		*' -'*) ;;
+		*)
+			[[ -n "$target" ]] || target="$1"
+			names=$((names + 1))
+			;;
+		esac
+		shift
+	done
+	[[ -n "$target" && "$dir" != "?" && ( "$created" == 1 || "$names" == 1 ) ]] || return 0
+	top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
+	# -b fails on a name that exists, so a variable there names a new branch.
+	if [[ "$created" == 0 ]]; then
+		# After a switch earlier in the chain, - leads back to where it started.
+		if [[ "$target" == - && -n "$DG_SAFE" && "$DG_SAFE_TOP" == "$top" ]]; then
+			DG_SAFE="" DG_SAFE_TOP=""
+			return 0
+		fi
+		[[ "$target" != - ]] || target=$(git -C "$dir" rev-parse --abbrev-ref '@{-1}' 2>/dev/null || echo "?")
+		case "$target" in
+		*'$'* | *'`'*) target="?" ;;
+		*)
+			# A word git knows as a file, and not as a commit, restores it.
+			if [[ "$sub" == checkout ]] && ! gp_protected "$target" &&
+				! git -C "$dir" rev-parse --verify --quiet "$target^{commit}" >/dev/null 2>&1 &&
+				git -C "$dir" ls-files --error-unmatch -- "$target" >/dev/null 2>&1; then
+				return 0
+			fi
+			;;
+		esac
+	fi
+	GP_SWITCHED=1
+	if gp_protected "$target"; then
+		GP_STICKY="$GP_PROTECTED_NAME" GP_STICKY_TOP="$top" DG_SAFE="" DG_SAFE_TOP=""
+	else
+		DG_SAFE="$target" DG_SAFE_TOP="$top"
+	fi
 	return 0
 }
 
@@ -35,7 +128,7 @@ gp_word() {
 RE_EXPANSION='^\$\{[A-Za-z_][A-Za-z0-9_]*:?[-+=](.*)\}$'
 
 gp_push() {
-	local dir="$1" flags literal=0
+	local dir="$1" flags literal=0 force=0 many=0 mirror=0
 	local -a positional=()
 	shift
 	while [[ $# -gt 0 ]]; do
@@ -51,13 +144,17 @@ gp_push() {
 		--recurse-submodules)
 			case "${2:-}" in check | on-demand | only | no) shift ;; esac
 			;;
-		--[fF][oO][rR][cC][eE] | --force=* | --force-with-lease* | --force-if-includes) GP_FORCE=1 ;;
+		--dry-run) return 0 ;;
+		--[fF][oO][rR][cC][eE] | --force=* | --force-w*) force=1 ;;
+		--mirror) many=1 mirror=1 ;;
+		--all | --branches) many=1 ;;
 		--*) ;;
 		-?*)
 			flags="${GP_WORD#-}"
 			while [[ -n "$flags" ]]; do
 				case "${flags:0:1}" in
-				[fF]) GP_FORCE=1 ;;
+				n) return 0 ;;
+				[fF]) force=1 ;;
 				o)
 					[[ -n "${flags:1}" || $# -lt 2 ]] || shift
 					break
@@ -67,7 +164,7 @@ gp_push() {
 			done
 			;;
 		+*)
-			GP_FORCE=1
+			force=1
 			positional[${#positional[@]}]="${GP_WORD#+}"
 			;;
 		'') ;;
@@ -75,25 +172,56 @@ gp_push() {
 		esac
 		shift
 	done
-	gp_destinations "$dir" "${positional[@]+"${positional[@]}"}"
+	[[ "$force" == 0 ]] || GP_FORCE=1
+	gp_destinations "$dir" "$many" "$mirror" "${positional[@]+"${positional[@]}"}"
 }
 
 # Branch protection guards origin; a push naming another remote is a mirror sync.
 gp_destinations() {
-	local dir="$1" spec branch
-	shift
+	local dir="$1" many="$2" mirror="$3" spec dst current=1 tag=0
+	shift 3
 	[[ $# -eq 0 || "$1" == origin ]] || return 0
-	GP_PUSH_DIRS[${#GP_PUSH_DIRS[@]}]="$dir"
+	GP_ORIGIN=1
+	[[ "$mirror" == 0 ]] || GP_FORCE=1
 	[[ $# -eq 0 ]] || shift
+	[[ $# -eq 0 ]] || current=0
 	for spec in "$@"; do
-		spec="${spec##*:}"
-		spec="${spec#refs/}"
-		spec="${spec#heads/}"
-		for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
-			shopt -s nocasematch
-			[[ "$spec" != "$branch" ]] || GP_PROTECTED="$branch"
-			shopt -u nocasematch
-		done
+		if [[ "$tag" == 1 ]]; then
+			tag=0
+			continue
+		fi
+		dst="${spec##*:}"
+		dst="${dst#refs/}"
+		dst="${dst#heads/}"
+		case "$spec" in
+		tag) tag=1 ;;
+		:) many=1 ;;
+		# Where this goes is what is checked out, or what a variable holds.
+		HEAD | @ | *:HEAD) current=1 ;;
+		*)
+			case "$dst" in
+			*'*'*) many=1 ;;
+			*'$'* | *'`'*) current=1 ;;
+			*'{'*','*'}'*) gp_braces "$dst" ;;
+			*) ! gp_protected "$dst" || GP_PROTECTED="$GP_PROTECTED_NAME" ;;
+			esac
+			;;
+		esac
 	done
+	[[ "$many" == 0 ]] || GP_ALL=1
+	[[ "$current" == 0 ]] || {
+		gp_on "$dir"
+		GP_PUSH_AT[${#GP_PUSH_AT[@]}]="$GP_ON"$'\t'"$dir"
+	}
 	return 0
+}
+
+# {a,b} expands in the shell, so each part is a name of its own.
+gp_braces() {
+	local part IFS='{},'
+	set -f
+	for part in $1; do
+		! gp_protected "$part" || GP_PROTECTED="$GP_PROTECTED_NAME"
+	done
+	set +f
 }

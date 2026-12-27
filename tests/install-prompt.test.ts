@@ -292,7 +292,7 @@ describe('opencode is not given what it already loads from Claude Code', () => {
   }
 
   function installedPlugins(opencodeDir: string): string[] {
-    return readdirSync(join(opencodeDir, 'plugins')).sort();
+    return readdirSync(join(opencodeDir, 'plugins')).filter((f) => f.endsWith('.ts')).sort();
   }
 
   function wiredClaudeHooks(home: string): string {
@@ -327,6 +327,19 @@ describe('opencode is not given what it already loads from Claude Code', () => {
       expect(installedPlugins(opencodeDir)).toEqual(
         readdirSync(join(repoRoot, 'plugins')).filter((f) => f.endsWith('.ts')).sort(),
       );
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, globalInstallTimeoutMs);
+
+  test('the module git-police imports is installed with it and removed with it', () => {
+    const { home, opencodeDir } = opencodeHome({ plugin: [] });
+    const module = join(opencodeDir, 'plugins', 'agentkit-lib', 'git-shell.ts');
+    try {
+      expect(runGlobalInstall(home).status).toBe(0);
+      expect(readFileSync(module, 'utf-8')).toContain('walkGit');
+      expect(runGlobalInstall(home, ['--uninstall']).status).toBe(0);
+      expect(() => readFileSync(module)).toThrow();
     } finally {
       rmSync(home, { force: true, recursive: true });
     }

@@ -20,13 +20,14 @@
 # segments, as \004<operator> records ("(q" and ")q" for a substitution inside
 # double quotes), and keeps a brace inside a word and the & or | of a
 # redirection as part of that word, and reads $\047...\047 with its escapes.
-# It reports each git-naming part of a heredoc body line as a \010 record, unless the body is the message of a git or forge command.
+# It reports each git-naming part of a heredoc body line as a \010 record when
+# a shell reads the body or it is written to a script; a heredoc whose end line
+# never comes is read as commands.
 agentkit_tokenize() {
 	LC_ALL=C awk -v maxsep="$1" -v ops="${2:-0}" '
 	function put(x) { buf[++nb] = x }
 	function endtok() { if (intok) { put("\003"); intok = 0 } }
 	function op(o) { if (ops) printf "\004%s\002", o }
-	function first(k, w) { for (k = 1; k <= nb && buf[k] != "\003"; k++) w = w buf[k]; return w }
 	function body(line, p, w, j, k, np, nw) {
 		np = split(line, p, /[;&|()`]+/)
 		for (j = 1; j <= np; j++) {
@@ -40,7 +41,7 @@ agentkit_tokenize() {
 	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
 	BEGIN { RS = "\001" }
 	{
-		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0; sp = 0
+		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; sp = 0
 		if (gsub(/[;&|(){}`\n]|<</, "&", s) > maxsep) { printf "\006\002"; exit }
 		for (i = 1; i <= n; i++) {
 			c = ch[i]
@@ -60,29 +61,37 @@ agentkit_tokenize() {
 					if (c == " " || c == "\t" || c == "\n" || c == ";" || c == "|" || c == "&" || c == ")") break
 				}
 				d = substr(s, i, j - i); gsub(/[\047"\\]/, "", d)
-				hd[++nhd] = d; w = first()
-				text[nhd] = ops && !(w == "git" || w == "gh" || w == "glab" || ((reopen || sp) && w == "cat"))
-				i = j - 1; continue
+				hd[++nhd] = d; i = j - 1; continue
 			}
 			if (q == "" && c == "\n" && nhd > 0) {
 				endtok(); flush("")
+				# A body is data unless the line opening it names a shell or a script.
+				for (j = i - 1; j > 0 && ch[j] != "\n"; j--) ;
+				line = substr(s, j + 1, i - j - 1)
+				shell = line ~ /(^|[;&|(){} \t\/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/ || line ~ /\.(sh|bash|zsh)([ \t;&|<>)"\047]|$)/
+				start = i; nl = 0; unended = 0
 				for (h = 1; h <= nhd; h++) {
+					found = 0
 					while (i <= n) {
 						for (j = i + 1; j <= n && ch[j] != "\n"; j++) ;
 						line = substr(s, i + 1, j - i - 1); i = j
 						t = line; sub(/^\t+/, "", t)
-						if (t == hd[h]) break
-						if (text[h]) body(line)
+						if (t == hd[h]) { found = 1; break }
+						held[++nl] = line
 					}
+					if (!found) unended = 1
 				}
+				# With no line ending it this was no heredoc: read on as commands.
+				if (ops && unended) i = start
+				else if (ops && shell) for (k = 1; k <= nl; k++) body(held[k])
 				nhd = 0; i--; continue
 			}
 			if (q != "") {
 				if (c == q) { q = ""; ansi = 0 }
 				else if (ansi && c == "\\") { i++; put(ch[i]) }
 				else if (q == "\"" && (c == "`" || (c == "$" && ch[i + 1] == "("))) {
-					endtok(); flush(""); op("(q"); q = ""; reopen = 1
-					if (ops) st[++sp] = c == "`" ? "t" : "q"
+					endtok(); flush(""); op("(q"); q = ""
+					st[++sp] = c == "`" ? "t" : "q"
 					if (c == "$") i++
 				}
 				else if (q == "\"" && c == "\\" && ch[i + 1] == "\n") { i++ }
@@ -99,14 +108,14 @@ agentkit_tokenize() {
 			if (ops && c == "|" && ch[i - 1] == ">") { put(c); intok = 1; continue }
 			if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}" || c == "`" || c == "\n") {
 				endtok(); flush("")
-				# With ops, substitutions nest: the stack says which ) ends a quoted one.
-				back = !ops && reopen && (c == "`" || c == ")")
-				if (ops && sp) {
+				# Substitutions nest: the stack says which ) ends a quoted one.
+				back = 0
+				if (sp) {
 					if (c == "(") st[++sp] = "p"
 					else if (c == ")" && st[sp] != "t") back = st[sp--] == "q"
 					else if (c == "`" && st[sp] == "t") { sp--; back = 1 }
 				}
-				if (back) { op(")q"); q = "\""; reopen = 0; intok = 1; continue }
+				if (back) { op(")q"); q = "\""; intok = 1; continue }
 				d = ch[i + 1]
 				if ((c == "&" && d == "&") || (c == "|" && d == "|")) { i++; op(c d) }
 				else op(c)

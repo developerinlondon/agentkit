@@ -308,6 +308,7 @@ describe.each([
   test('cd is judged against that repository', async () => {
     unstaged(other);
     await denies(`cd "${other}" && git reset --hard`);
+    await denies(`pushd "${other}" && git reset --hard`);
     await denies(`cd '${other}' && git checkout -- src`);
     await allows(`cd "${other}" && git status`);
     unstaged();
@@ -364,9 +365,31 @@ describe.each([
     'timeout 60 git reset --hard',
     'timeout -k 5 --preserve-status 60 git reset --hard',
     'coproc git reset --hard',
+    'xargs git reset --hard',
+    'nohup git reset --hard',
+    'setsid git reset --hard',
+    'stdbuf -oL git reset --hard',
+    'ionice -c 3 git reset --hard',
+    'flock /tmp/lock git reset --hard',
+    'agentkit-run --profile default -- git reset --hard',
+    'bounded-run -- git reset --hard',
+    'command git reset --hard',
+    'exec git reset --hard',
     'git reset --har',
+    'pushd src && git reset --hard',
     "x=$'it\\'s'\ngit reset --hard",
   ])('finds a discard that really runs: %s', async (command) => {
+    unstaged();
+    await denies(command);
+  });
+
+  test.each([
+    'git -C $(pwd) reset --hard',
+    'git -C "$(pwd)" reset --hard',
+    'git -C `pwd` checkout -- .',
+    'cd "$PWD" && git reset --hard',
+    'cd $(git rev-parse --show-toplevel) && git checkout .',
+  ])('reads the directory a substitution of the current one names: %s', async (command) => {
     unstaged();
     await denies(command);
   });
@@ -437,9 +460,6 @@ describe.each([
   test.each([
     'cd "$WORK" && git reset --hard',
     'git -C "$WORK" reset --hard',
-    'git -C $(pwd) reset --hard',
-    'git -C "$(pwd)" reset --hard',
-    'git -C `pwd` checkout -- .',
     'cd /no/such/directory && git clean -fd',
     'git clone x fresh && cd fresh && git checkout .',
     'git --git-dir=/tmp/x/.git reset --hard',
@@ -683,7 +703,7 @@ describe.each([
     },
   );
 
-  test.each(['pushd src && git reset --hard', 'popd && git checkout .', 'cd - && git reset --hard'])(
+  test.each(['popd && git checkout .', 'cd - && git reset --hard'])(
     'does not guess where pushd and cd - land: %s',
     async (command) => {
       unstaged();

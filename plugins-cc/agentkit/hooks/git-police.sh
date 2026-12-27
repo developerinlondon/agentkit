@@ -290,8 +290,8 @@ load_segments() {
 	done
 }
 
-GP_FORCE=0 GP_PROTECTED=""
-GP_PUSH_DIRS=() GP_COMMIT_DIRS=()
+GP_FORCE=0 GP_PROTECTED="" GP_ALL=0 GP_ORIGIN=0 GP_SWITCHED=0
+GP_PUSH_AT=() GP_COMMIT_AT=()
 if ! agentkit_lacks "$COMMAND" git && ! agentkit_lacks "$COMMAND" push commit; then
 	load_segments push-rules
 	agentkit_push_facts "$COMMAND"
@@ -332,17 +332,27 @@ if [[ -n "$GP_PROTECTED" ]]; then
 	deny "BLOCKED: Pushing directly to '${GP_PROTECTED}' is forbidden. Create a feature branch and raise a PR instead."
 fi
 
-# Refuses with $1 when any directory in $2... has a protected branch checked
-# out, naming the branch where $1 says BRANCH.
+if [[ "$GP_ALL" == 1 ]]; then
+	deny "BLOCKED: this push sends many refs at once (--all, --mirror, ':' or a wildcard), a protected branch among them. Name the branch you mean to push."
+fi
+
+# Refuses with $1, naming the branch where it says BRANCH, when any place in
+# $2... ("<branch><TAB><dir>") is on a protected branch.
 deny_on_protected() {
-	local message="$1" dir current branch
+	local message="$1" at current dir branch
 	shift
-	for dir in "$@"; do
-		if [[ "$dir" == "?" ]]; then
-			dg_unchecked "its directory is a variable or does not exist yet"
+	for at in "$@"; do
+		current="${at%%$'\t'*}"
+		dir="${at#*$'\t'}"
+		if [[ "$dir" == "?" || "$current" == "?" ]]; then
+			dg_unchecked "its directory or branch is a variable or does not exist yet"
 			continue
 		fi
-		current=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || echo "")
+		# A switch that && does not join can fail and leave the old branch.
+		if [[ -z "$current" ]]; then
+			current=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || echo "")
+			[[ "$GP_SWITCHED" == 0 ]] || message="$message If the command switches branch first, join the steps with && so nothing runs after a failed switch."
+		fi
 		for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
 			[[ "$current" != "$branch" ]] || deny "${message//BRANCH/$branch}"
 		done
@@ -378,8 +388,8 @@ Intentional (nobody else is in this clone): prefix with AGENTKIT_ALLOW_SHARED_BR
 	fi
 fi
 #    branch name in command) — same origin scoping as rule 3.
-if [[ ${#GP_PUSH_DIRS[@]} -gt 0 ]]; then
-	deny_on_protected "BLOCKED: You are on 'BRANCH'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_PUSH_DIRS[@]}"
+if [[ ${#GP_PUSH_AT[@]} -gt 0 ]]; then
+	deny_on_protected "BLOCKED: You are on 'BRANCH'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_PUSH_AT[@]}"
 fi
 
 # 4b. Freshness: a feature-branch push must carry the latest integration
@@ -396,7 +406,7 @@ STALE_PUSH_OK="${AGENTKIT_ALLOW_STALE_PUSH:-0}"
 if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_STALE_PUSH=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_STALE_PUSH=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
 	STALE_PUSH_OK=1
 fi
-if [[ ${#GP_PUSH_DIRS[@]} -gt 0 && "$STALE_PUSH_OK" != "1" ]]; then
+if [[ "$GP_ORIGIN" == 1 && "$STALE_PUSH_OK" != "1" ]]; then
 	INTEGRATION_BRANCH=$(tgit config --get agentkit.integration-branch 2>/dev/null || true)
 	DEFAULT_BRANCH="$INTEGRATION_BRANCH"
 	if [[ -z "$DEFAULT_BRANCH" ]]; then
@@ -420,8 +430,8 @@ if [[ ${#GP_PUSH_DIRS[@]} -gt 0 && "$STALE_PUSH_OK" != "1" ]]; then
 fi
 
 # 6. Block direct commits to protected branches, each in its own directory.
-if [[ ${#GP_COMMIT_DIRS[@]} -gt 0 ]]; then
-	deny_on_protected "BLOCKED: Committing directly to 'BRANCH' is forbidden. You are on the BRANCH branch. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_COMMIT_DIRS[@]}"
+if [[ ${#GP_COMMIT_AT[@]} -gt 0 ]]; then
+	deny_on_protected "BLOCKED: Committing directly to 'BRANCH' is forbidden. You are on the BRANCH branch. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_COMMIT_AT[@]}"
 fi
 
 # 7. Branch hygiene at branch creation — the only reliable local chokepoint

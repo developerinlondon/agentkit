@@ -1,8 +1,9 @@
 import type { PluginInput } from '@opencode-ai/plugin';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { type Git, gitOut, isDirectory, walkGit } from './agentkit-lib/git-shell';
 
 const PROTECTED_BRANCHES = ['main', 'master'];
 
@@ -166,165 +167,6 @@ function isStaleProtectedBranch(cwd: string, branch: string): { stale: boolean; 
 
 function isNewBranchCommand(command: string): boolean {
   return /\bgit\b.*(checkout\s+-b|switch\s+-c)\b/i.test(command);
-}
-
-type Item = { words: string[] } | { op: string } | { text: string[] };
-
-// Segments and what joins them, split the way hooks/claude/lib/shell-tokens.sh
-// does it: quoting honoured, nothing expanded. "(q" and ")q" mark a substitution
-// inside double quotes. A heredoc body is data, reported as text lines unless it
-// is the message of a git or forge command.
-function tokenize(command: string): Item[] {
-  const items: Item[] = [];
-  const heredocs: { tag: string; text: boolean }[] = [];
-  let words: string[] = [];
-  let word: string | null = null;
-  let quote = '';
-  // Open substitutions and parens, so the right one ends a quoted substitution.
-  const open: ('quoted' | 'tick' | 'paren')[] = [];
-  let ansi = false;
-  const put = (c: string) => void (word = (word ?? '') + c);
-  const endWord = () => {
-    if (word !== null) words.push(word);
-    word = null;
-  };
-  const flush = (op: string) => {
-    endWord();
-    items.push({ words }, { op });
-    words = [];
-  };
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]!;
-    const next = command[i + 1] ?? '';
-    if (quote) {
-      if (c === quote) {
-        quote = '';
-        ansi = false;
-      } else if (ansi && c === '\\') {
-        i++;
-        put(next);
-      } else if (quote === '"' && (c === '`' || (c === '$' && next === '('))) {
-        flush('(q');
-        quote = '';
-        open.push(c === '`' ? 'tick' : 'quoted');
-        if (c === '$') i++;
-      } else if (quote === '"' && c === '\\') {
-        i++;
-        if (next !== '\n') put(next);
-      } else put(c);
-      continue;
-    }
-    if (c === '#' && word === null) {
-      while (i + 1 < command.length && command[i + 1] !== '\n') i++;
-    } else if (c === '<' && next === '<') {
-      endWord();
-      if (command[i + 2] === '<') {
-        i += 2;
-        continue;
-      }
-      const tag = /^-?[ \t]*([^ \t\n;|&)]*)/.exec(command.slice(i + 2))!;
-      const first = words[0] ?? '';
-      const message = ['git', 'gh', 'glab'].includes(first) || (open.length > 0 && first === 'cat');
-      heredocs.push({ tag: tag[1]!.replace(/['"\\]/g, ''), text: !message });
-      i += 1 + tag[0].length;
-    } else if (c === '\n' && heredocs.length > 0) {
-      flush('\n');
-      for (const { tag, text } of heredocs.splice(0)) {
-        while (i < command.length) {
-          const end = command.indexOf('\n', i + 1);
-          const line = command.slice(i + 1, end < 0 ? command.length : end);
-          i = end < 0 ? command.length : end;
-          if (line.replace(/^\t+/, '') === tag) break;
-          if (text) {
-            for (const part of line.split(/[;&|()`]+/)) items.push({ text: part.split(/[ \t]+/).filter(Boolean) });
-          }
-        }
-      }
-    } else if (c === "'" || c === '"') {
-      ansi = c === "'" && command[i - 1] === '$';
-      quote = c;
-      put('');
-    } else if (c === '\\') {
-      i++;
-      if (next !== '\n') put(next);
-    } else if (c === ' ' || c === '\t') {
-      endWord();
-    } else if (
-      ((c === '{' || c === '}') && (word !== null || (c === '{' && !/[ \t\n]/.test(next)))) ||
-      (c === '&' && (command[i - 1] === '>' || command[i - 1] === '<' || next === '>')) ||
-      (c === '|' && command[i - 1] === '>')
-    ) {
-      put(c);
-    } else if (';|&(){}`\n'.includes(c)) {
-      const top = open.at(-1);
-      let back = false;
-      if (top !== undefined) {
-        if (c === '(') open.push('paren');
-        else if (c === ')' && top !== 'tick') back = open.pop() === 'quoted';
-        else if (c === '`' && top === 'tick') back = open.pop() !== undefined;
-      }
-      if (back) {
-        flush(')q');
-        quote = '"';
-        put('');
-      } else if ((c === '&' || c === '|') && next === c) {
-        i++;
-        flush(c + c);
-      } else flush(c);
-    } else put(c);
-  }
-  endWord();
-  if (!quote) items.push({ words });
-  return items;
-}
-
-// dir is null once it cannot be known. stash is what an &&-joined `git stash`
-// has saved: 0 nothing, 1 tracked, 2 untracked as well. Like addAll and
-// committed it lasts along an && chain.
-type Scope = { dir: string | null; stash: number; top: string; addAll: string; committed: string[] };
-// What earlier steps did to a repository, whatever joined them.
-type Repo = { unstaged: Set<string>; added: [top: string, path: string][] };
-type Git = {
-  scope: Scope;
-  repo: Repo;
-  dir: string | null;
-  args: string[];
-  // `-c submodule.recurse`, when the command sets it.
-  recurse?: boolean;
-  warn: (why: string) => void;
-};
-// "run" git leads its segment, "loose" it follows another word (sudo, xargs),
-// "text" it is a line of a heredoc body.
-type Visit = (kind: 'run' | 'loose' | 'text', sub: string, git: Git) => void;
-
-// Reads that run no repository program.
-function gitOut(dir: string, args: string[]): string | null {
-  const result = spawnSync('git', ['-C', dir, '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
-    timeout: 5000,
-    encoding: 'utf-8',
-    env: { ...process.env, LC_ALL: 'C' },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  return result.status === 0 ? result.stdout : null;
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-// What the shell expands ~ to; homedir() is fixed when the process starts.
-const shellHome = () => process.env.HOME || homedir();
-
-function resolveDir(base: string | null, path: string): string | null {
-  if (!path || /[$`]/.test(path) || /^~[^/]/.test(path)) return null;
-  const expanded = path.replace(/^~(?=\/|$)/, shellHome());
-  if (!isAbsolute(expanded) && base === null) return null;
-  const full = isAbsolute(expanded) ? expanded : join(base!, expanded);
-  return isDirectory(full) ? full : null;
 }
 
 // Options before `--`, with bundled short flags split apart. A letter in
@@ -609,139 +451,6 @@ const DISCARD_JUDGES: Record<string, (git: Git) => void> = {
   clean: judgeClean,
 };
 
-const PREFIX_WORD = /^([A-Za-z_]\w*=.*|command|builtin|exec|nohup|coproc|then|do|else|if|elif|while|until|!)$/s;
-
-// Wrappers, each with the options that take a separate value.
-const WRAPPERS: Record<string, RegExp> = {
-  sudo: /^-[ugChprtUD]$/,
-  env: /^-[uC]$/,
-  time: /^$/,
-  nice: /^-n$/,
-  timeout: /^-[ks]$/,
-};
-
-// Past a wrapper's options, and past the duration timeout takes.
-function skipOptions(wrapper: string, words: string[], from: number): number {
-  let at = from;
-  while (words[at]?.startsWith('-')) at += WRAPPERS[wrapper]!.test(words[at]!) ? 2 : 1;
-  return wrapper === 'timeout' ? at + 1 : at;
-}
-
-const isGit = (word: string) => /(^|\/)git$/i.test(word);
-
-function withoutRedirects(raw: string[]): string[] {
-  const words: string[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    if (/^([0-9]?>>?|<|&>>?|>\|)$/.test(raw[i]!)) i++;
-    else if (!/^([0-9]?>|<|&>)/.test(raw[i]!)) words.push(raw[i]!);
-  }
-  return words;
-}
-
-// One segment: follow `cd`, and hand every git call to the visitor.
-function readSegment(raw: string[], base: Omit<Git, 'dir' | 'args'>, visit: Visit): void {
-  const { scope } = base;
-  const words = withoutRedirects(raw);
-  let at = 0;
-  let envDir = false;
-  while (at < words.length) {
-    const word = words[at]!;
-    if (Object.hasOwn(WRAPPERS, word)) at = skipOptions(word, words, at + 1);
-    else if (PREFIX_WORD.test(word)) {
-      envDir ||= /^GIT_(DIR|WORK_TREE)=/.test(word);
-      at++;
-    } else break;
-  }
-  const [head, ...args] = words.slice(at);
-  const from = envDir ? null : scope.dir;
-  if (head === 'cd') {
-    while (['-L', '-P', '-e', '--'].includes(args[0]!)) args.shift();
-    scope.dir = resolveDir(scope.dir, args[0] ?? shellHome());
-  } else if (head === 'pushd' || head === 'popd') {
-    scope.dir = null;
-  } else if (head !== undefined && isGit(head)) {
-    readGit('run', args, { ...base, dir: from, args: [] }, visit);
-  } else {
-    const found = args.findIndex(isGit);
-    if (found >= 0) readGit('loose', args.slice(found + 1), { ...base, dir: from, args: [] }, visit);
-  }
-}
-
-function readGit(kind: 'run' | 'loose' | 'text', args: string[], git: Git, visit: Visit): void {
-  let { dir, recurse } = git;
-  let at = 0;
-  for (; at < args.length && args[at]!.startsWith('-'); at++) {
-    const arg = args[at]!;
-    if (arg === '-C') dir = resolveDir(dir, args[++at] ?? '');
-    else if (arg === '-c') {
-      const set = /^submodule\.recurse(?:=(true|false))?$/.exec(args[++at] ?? '');
-      if (set) recurse = set[1] !== 'false';
-    } else if (['--namespace', '--config-env'].includes(arg)) at++;
-    else if (arg === '--git-dir' || arg === '--work-tree') {
-      dir = null;
-      at++;
-    } else if (/^--(git-dir|work-tree)=/.test(arg)) dir = null;
-  }
-  visit(kind, args[at] ?? '', { ...git, dir, recurse, args: args.slice(at + 1) });
-}
-
-// Walks the command segment by segment, following `cd` and `git -C`. Returns why
-// something could not be judged, or ''.
-function walkGit(command: string, cwd: string, visit: Visit): string {
-  let note = '';
-  const warn = (why: string) => void (note = why);
-  let scope: Scope = { dir: cwd, stash: 0, top: '', addAll: '', committed: [] };
-  const repo: Repo = { unstaged: new Set(), added: [] };
-  const frames: { words: string[]; scope: Scope }[] = [];
-  let words: string[] = [];
-  let glue = false;
-  let tick = false;
-  const run = () => {
-    readSegment(words, { scope, repo, warn }, visit);
-    words = [];
-  };
-  const push = () => {
-    frames.push({ words, scope: { ...scope } });
-    words = [];
-  };
-  const pop = () => {
-    run();
-    const frame = frames.pop();
-    if (frame) ({ words, scope } = frame);
-  };
-  for (const item of tokenize(command)) {
-    if ('text' in item) {
-      const found = item.text.findIndex(isGit);
-      if (found >= 0) readGit('text', item.text.slice(found + 1), { scope, repo, dir: scope.dir, args: [], warn }, visit);
-    } else if ('words' in item) {
-      // The rest of a quoted word resumes after its substitution.
-      if (glue && item.words.length > 0) words.push((words.pop() ?? '') + item.words.shift());
-      glue = false;
-      words.push(...item.words);
-    } else if (item.op === '(' || item.op === '(q') {
-      if (item.op === '(q') words.push(`${words.pop() ?? ''}$`);
-      push();
-    } else if (item.op === ')' || item.op === ')q') {
-      pop();
-      glue = item.op === ')q';
-    } else if (item.op === '`') {
-      tick = !tick;
-      if (tick) {
-        words.push('$');
-        push();
-      } else pop();
-    } else if (item.op === '&&') {
-      run();
-    } else if (words.length > 0 || !['\n', '{', '}'].includes(item.op)) {
-      // A line break or brace with no words before it joins nothing.
-      run();
-      Object.assign(scope, { stash: 0, addAll: '', committed: [] });
-    }
-  }
-  run();
-  return note;
-}
-
 function warnUnchecked(why: string): void {
   if (!why) return;
   console.warn(
@@ -750,7 +459,16 @@ function warnUnchecked(why: string): void {
   );
 }
 
-type PushFacts = { force: boolean; target: string; pushDirs: (string | null)[]; commitDirs: (string | null)[] };
+// Where a push or commit runs, and the branch an earlier switch leaves there.
+type Place = { dir: string | null; on: string };
+type PushFacts = {
+  force: boolean;
+  target: string;
+  many: boolean;
+  pushAt: Place[];
+  commitAt: Place[];
+  switched: boolean;
+};
 
 // A word without its redirection, ${x:-word} and ${x:+word} read as word.
 function plainWord(word: string): string {
@@ -758,10 +476,94 @@ function plainWord(word: string): string {
   return /^\$\{[A-Za-z_]\w*:?[-+=]([\s\S]*)\}$/.exec(cut)?.[1] ?? cut;
 }
 
-function readPush(raw: string[], dir: string | null, facts: PushFacts): void {
-  const words = raw.map(plainWord);
+const protectedName = (name: string) => PROTECTED_BRANCHES.find((b) => b === name.toLowerCase());
+
+// The branch earlier steps leave checked out at dir, or ''.
+function branchLeft({ scope, repo, dir }: Git): string {
+  const top = repo.switched ? repoTop(dir) : undefined;
+  if (!top) return '';
+  if (scope.safe?.top === top) return scope.safe.name;
+  return repo.sticky?.top === top ? repo.sticky.name : '';
+}
+
+function switchTarget(sub: string, args: string[]): { target: string; created: boolean } | null {
+  const creating = sub === 'checkout' ? ['-b', '-B', '--orphan'] : ['-c', '-C', '--create', '--force-create', '--orphan'];
+  const names: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (creating.includes(arg)) return { target: args[i + 1] ?? '', created: true };
+    if (arg === '--detach') return { target: '(detached)', created: true };
+    if (arg === '--') break;
+    if (sub === 'checkout' && (arg === '-p' || arg === '--patch')) return null;
+    if (arg === '-' || !arg.startsWith('-')) names.push(arg);
+  }
+  return names.length === 1 ? { target: names[0]!, created: false } : null;
+}
+
+// A word git knows as a file, and not as a commit, restores it.
+function restoresFile(dir: string, target: string): boolean {
+  if (protectedName(target) || gitOut(dir, ['rev-parse', '--verify', '--quiet', `${target}^{commit}`]) !== null) return false;
+  return gitOut(dir, ['ls-files', '--error-unmatch', '--', target]) !== null;
+}
+
+// Notes where a checkout or switch leaves the repository. A move to a protected
+// branch is remembered whatever follows; a move away from one counts only along
+// the && chain, since it can fail.
+function noteSwitch(sub: string, git: Git): void {
+  const found = switchTarget(sub, git.args);
+  const top = found?.target ? repoTop(git.dir) : undefined;
+  if (!found || !top) return;
+  let { target } = found;
+  // -b fails on a name that exists, so a variable there names a new branch.
+  if (!found.created && target === '-') {
+    // After a switch earlier in the chain, - leads back to where it started.
+    if (git.scope.safe?.top === top) {
+      git.scope.safe = undefined;
+      return;
+    }
+    target = gitOut(git.dir!, ['rev-parse', '--abbrev-ref', '@{-1}'])?.trim() || '?';
+  } else if (!found.created && /[$`]/.test(target)) target = '?';
+  else if (!found.created && sub === 'checkout' && restoresFile(git.dir!, target)) return;
+  git.repo.switched = true;
+  const name = protectedName(target);
+  if (name) {
+    git.repo.sticky = { top, name };
+    git.scope.safe = undefined;
+  } else git.scope.safe = { top, name: target };
+}
+
+// {a,b} expands in the shell, so each part is a name of its own.
+function judgeDestination(name: string, facts: PushFacts): void {
+  const parts = /\{.*,.*\}/.test(name) ? name.split(/[{},]/) : [name];
+  for (const part of parts) facts.target = protectedName(part) ?? facts.target;
+}
+
+// Branch protection guards origin; a push naming another remote is a mirror sync.
+function judgeRefs(positional: string[], many: boolean, mirror: boolean, git: Git, facts: PushFacts): void {
+  const [remote, ...specs] = positional;
+  if (remote !== undefined && remote !== 'origin') return;
+  facts.force ||= mirror;
+  let current = specs.length === 0;
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i]!;
+    const dst = spec.slice(spec.lastIndexOf(':') + 1).replace(/^refs\//, '').replace(/^heads\//, '');
+    // Where these go is what is checked out, or what a variable holds.
+    if (spec === 'tag') i++;
+    else if (spec === ':' || (dst.includes('*') && !/^(HEAD|@)$/.test(spec))) many = true;
+    else if (/^(HEAD|@)$/.test(spec) || spec.endsWith(':HEAD') || /[$`]/.test(dst)) current = true;
+    else judgeDestination(dst, facts);
+  }
+  facts.many ||= many;
+  if (current) facts.pushAt.push({ dir: git.dir, on: branchLeft(git) });
+}
+
+function readPush(git: Git, facts: PushFacts): void {
+  const words = git.args.map(plainWord);
   const positional: string[] = [];
   let literal = false;
+  let force = false;
+  let many = false;
+  let mirror = false;
   for (let i = 0; i < words.length; i++) {
     const word = words[i]!;
     if (literal) positional.push(word);
@@ -769,53 +571,56 @@ function readPush(raw: string[], dir: string | null, facts: PushFacts): void {
     else if (['-o', '--push-option', '--repo', '--receive-pack', '--exec'].includes(word)) i++;
     else if (word === '--recurse-submodules') {
       if (/^(check|on-demand|only|no)$/.test(words[i + 1] ?? '')) i++;
-    } else if (/^--(force$|force=|force-with-lease|force-if-includes$)/i.test(word)) facts.force = true;
+    } else if (word === '--dry-run') return;
+    else if (/^--(force$|force=|force-w)/i.test(word)) force = true;
+    else if (word === '--mirror') many = mirror = true;
+    else if (word === '--all' || word === '--branches') many = true;
     else if (word.startsWith('--')) continue;
     else if (word.length > 1 && word.startsWith('-')) {
       const flags = /^-([^o]*)(o(.*))?/.exec(word)!;
-      facts.force ||= /f/i.test(flags[1]!);
+      if (flags[1]!.includes('n')) return;
+      force ||= /f/i.test(flags[1]!);
       if (flags[2] !== undefined && !flags[3]) i++;
     } else if (word.startsWith('+')) {
-      facts.force = true;
+      force = true;
       positional.push(word.slice(1));
     } else if (word) positional.push(word);
   }
-  // Branch protection guards origin; a push naming another remote is a mirror sync.
-  const [remote, ...specs] = positional;
-  if (remote !== undefined && remote !== 'origin') return;
-  facts.pushDirs.push(dir);
-  for (const spec of specs) {
-    const name = spec.slice(spec.lastIndexOf(':') + 1).replace(/^refs\//, '').replace(/^heads\//, '');
-    if (PROTECTED_BRANCHES.includes(name.toLowerCase())) facts.target = name.toLowerCase();
-  }
+  facts.force ||= force;
+  judgeRefs(positional, many, mirror, git, facts);
 }
 
 function pushFacts(command: string, cwd: string): PushFacts {
-  const facts: PushFacts = { force: false, target: '', pushDirs: [], commitDirs: [] };
-  if (/git/i.test(command) && /push|commit/i.test(command)) {
+  const facts: PushFacts = { force: false, target: '', many: false, pushAt: [], commitAt: [], switched: false };
+  if (!/git/i.test(command) || !/push|commit/i.test(command)) return facts;
+  warnUnchecked(
     walkGit(command, cwd, (_kind, sub, git) => {
-      if (sub.toLowerCase() === 'commit') facts.commitDirs.push(git.dir);
-      else if (sub.toLowerCase() === 'push') readPush(git.args, git.dir, facts);
-    });
-  }
+      const verb = sub.toLowerCase();
+      if (verb === 'commit') facts.commitAt.push({ dir: git.dir, on: branchLeft(git) });
+      else if (verb === 'push') readPush(git, facts);
+      else if (verb === 'checkout' || verb === 'switch') noteSwitch(verb, git);
+      facts.switched ||= git.repo.switched;
+    }),
+  );
   return facts;
 }
 
-// Throws when any of these directories has a protected branch checked out.
-function refuseOnProtected(dirs: (string | null)[], message: (branch: string) => string): void {
-  for (const dir of dirs) {
-    if (dir === null) {
-      warnUnchecked('its directory is a variable or does not exist yet');
+// Throws when any of these places is on a protected branch.
+function refuseOnProtected(places: Place[], switched: boolean, message: (branch: string) => string): void {
+  for (const { dir, on } of places) {
+    if (dir === null || on === '?') {
+      warnUnchecked('its directory or branch is a variable or does not exist yet');
       continue;
     }
-    const branch = getCurrentBranch(dir);
-    if (branch && PROTECTED_BRANCHES.includes(branch)) throw new Error(message(branch));
+    // A switch that && does not join can fail and leave the old branch.
+    const branch = on || getCurrentBranch(dir);
+    if (branch && PROTECTED_BRANCHES.includes(branch)) {
+      const hint = !on && switched ? '\nIf the command switches branch first, join the steps with && so nothing runs after a failed switch.' : '';
+      throw new Error(message(branch) + hint);
+    }
   }
 }
 
-// Refuses a git command that would throw away uncommitted work. A directory or
-// path that cannot be known from the text is never refused: that would be a
-// verdict about some other repository.
 function guardDiscards(command: string, cwd: string): void {
   warnUnchecked(
     walkGit(command, cwd, (kind, sub, git) => {
@@ -892,8 +697,16 @@ export default async function gitPolice(ctx: PluginInput) {
         );
       }
 
+      if (facts.many) {
+        throw new Error(
+          `BLOCKED: this push sends many refs at once (--all, --mirror, ':' or a wildcard), a protected ` +
+            `branch among them. Name the branch you mean to push.`,
+        );
+      }
+
       refuseOnProtected(
-        facts.pushDirs,
+        facts.pushAt,
+        facts.switched,
         (branch) =>
           `BLOCKED: You are on '${branch}'. Pushing from a protected branch is forbidden.\n` +
           `Create a feature branch first:\n` +
@@ -902,7 +715,8 @@ export default async function gitPolice(ctx: PluginInput) {
       );
 
       refuseOnProtected(
-        facts.commitDirs,
+        facts.commitAt,
+        facts.switched,
         (branch) =>
           `BLOCKED: Committing directly to '${branch}' is forbidden.\n` +
           `You are on the ${branch} branch. Create a feature branch first:\n` +

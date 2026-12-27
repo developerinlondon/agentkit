@@ -1117,6 +1117,13 @@ install_opencode_plugins() {
 
 		cp "$plugin_file" "$plugins_dir/$name"
 	done
+
+	# Modules the plugins import. A directory with no index is not a plugin.
+	for plugin_file in "$REPO_DIR"/plugins/agentkit-lib/*.ts; do
+		[[ -f "$plugin_file" ]] || continue
+		mkdir -p "$plugins_dir/agentkit-lib"
+		cp "$plugin_file" "$plugins_dir/agentkit-lib/"
+	done
 }
 
 # ─── Claude Code: Bash Hook Scripts ──────────────────────────────────────────
@@ -1941,6 +1948,13 @@ repo_hook_names() {
 	managed_names "$REPO_DIR"/hooks/claude/*.sh
 }
 
+# Removes the modules the plugins import, leaving anything else in there.
+drop_plugin_modules() {
+	# shellcheck disable=SC2046
+	drop_managed_names "$1/agentkit-lib" $(managed_names "$REPO_DIR"/plugins/agentkit-lib/*.ts)
+	drop_empty_dir "$1/agentkit-lib"
+}
+
 repo_plugin_names() {
 	managed_names "$REPO_DIR"/plugins/*.ts
 	printf '%s\n' "${DEPRECATED_PLUGINS[@]}"
@@ -2317,6 +2331,7 @@ uninstall_global() {
 	echo "--- OpenCode ---"
 	# shellcheck disable=SC2046
 	drop_managed_names "$HOME/.config/opencode/plugins" $(repo_plugin_names)
+	drop_plugin_modules "$HOME/.config/opencode/plugins"
 	drop_empty_dir "$HOME/.config/opencode/plugins"
 	echo ""
 
@@ -2378,6 +2393,7 @@ uninstall_project() {
 	echo "--- OpenCode ---"
 	# shellcheck disable=SC2046
 	drop_managed_names "$target_dir/.opencode/plugins" $(repo_plugin_names)
+	drop_plugin_modules "$target_dir/.opencode/plugins"
 	drop_empty_dir "$target_dir/.opencode/plugins"
 	drop_empty_dir "$target_dir/.opencode"
 	echo ""

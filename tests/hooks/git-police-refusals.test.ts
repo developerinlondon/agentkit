@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import gitPolice from '../../plugins/git-police';
 
 const HOOK = join(import.meta.dir, '..', '..', 'hooks', 'claude', 'git-police.sh');
 
-type Refusal = 'force' | 'target' | 'from' | 'commit' | 'unchecked' | 'none';
+type Refusal = 'many' | 'force' | 'target' | 'from' | 'commit' | 'unchecked' | 'none';
 
 let root: string;
 let feature: string;
@@ -16,6 +16,7 @@ let savedXdg: string | undefined;
 
 function classify(text: string): Refusal {
   if (text.includes('Force push is forbidden')) return 'force';
+  if (text.includes('many refs')) return 'many';
   if (text.includes('Pushing directly to')) return 'target';
   if (text.includes('Pushing from a protected branch')) return 'from';
   if (text.includes('Committing directly to')) return 'commit';
@@ -55,7 +56,10 @@ function makeRepo(name: string, branch: string): string {
   mkdirSync(dir);
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'pipe' });
   git('init', '-q', '-b', branch);
-  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init');
+  mkdirSync(join(dir, 'sub'));
+  writeFileSync(join(dir, 'sub', 'file'), 'x\n');
+  git('add', '-A');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
   return dir;
 }
 
@@ -104,6 +108,8 @@ describe.each([
 
   test.each([
     'git push -f origin feat/x',
+    'git push --mirror',
+    'git push --mirror origin',
     'git push origin feat/x -f',
     'git push -uf origin feat/x',
     'git push -fu origin feat/x',
@@ -143,20 +149,123 @@ describe.each([
     'git push origin ${B:-main}',
     'xargs git push origin main',
     'bash <<EOF\ngit push origin main\nEOF',
-    "cat > f <<'EOF'\ngit push origin main\nEOF",
     "echo $'it\\'s' && git push origin main",
     'git -C "$WORK" push origin main',
   ])('refuses a push to a protected branch: %s', async (command) => {
     await gives('target', command);
   });
 
-  test.each(['git push', 'git push origin', 'git push -u origin HEAD', 'git push origin feat/x'])(
+  test.each([
+    'git push',
+    'git push origin',
+    'git push -u origin HEAD',
+    'git push --tags',
+    'git push origin "$(git branch --show-current)"',
+    'git push origin feat/x HEAD',
+  ])(
     'refuses a push run on main: %s',
     async (command) => {
       await gives('from', command, main);
       await gives('none', command);
     },
   );
+
+  test.each(['git push origin feat/x', 'git push -u origin feat/x:feat/x', 'git push origin HEAD:feat/x', 'git push origin tag v1'])(
+    'judges the destination, not the branch checked out: %s',
+    async (command) => {
+      await gives('none', command, main);
+    },
+  );
+
+  test.each([
+    'git push --all',
+    'git push --all origin',
+    'git push --branches origin',
+    'git push --mirror',
+    'git push origin :',
+    "git push origin 'refs/heads/*:refs/heads/*'",
+  ])('refuses a push of many refs from any branch: %s', async (command) => {
+    const got = await run(command, feature);
+    expect(['many', 'force']).toContain(got);
+  });
+
+  test.each([
+    'git push --all mirror',
+    'git push --mirror backup',
+    'git push -n origin main',
+    'git push --dry-run -f origin feat/x',
+    'git push origin tag main',
+    'git push --force-if-includes origin feat/x',
+    "cat > d.md <<'EOF'\nRun git push origin main\nEOF",
+    "cat > d.md <<'EOF'\nRun git push --force\nEOF",
+    "cat <<EOF >> notes.md\nthen git commit -m x\nEOF",
+  ])('allows: %s', async (command) => {
+    await gives('none', command, command.includes('commit') ? main : feature);
+  });
+
+  test.each([
+    'git checkout -b feat/x && git commit -m x',
+    'git switch -c feat/x && git add -A && git commit -m "$(cat <<\'EOF\'\nm\nEOF\n)"',
+    'git fetch && git checkout -b feat/x origin/main && git commit -m x',
+    'git checkout -q -B feat/x && git commit -m x && git push -u origin HEAD',
+    'git checkout -b "$NAME" && git commit -m x',
+    'git switch other && git commit -m x',
+    'git switch --detach && git commit -m x',
+    'git checkout --detach && git commit -m x',
+    'git checkout -b feat/x && git commit -m x && git push',
+    'git checkout main; git checkout -b feat/x && git commit -m x',
+  ])('allows work on a branch an && chain switched to: %s', async (command) => {
+    await gives('none', command, main);
+  });
+
+  test.each([
+    'git checkout -b feat/x; git commit -m x',
+    'git checkout -b feat/x\ngit commit -m x',
+    'git switch -c feat/x || git commit -m x',
+    'git checkout -b feat/x 2>&1 | tail -1 && git commit -m x',
+    'git checkout -b feat/x && git checkout main && git commit -m x',
+    'git checkout -b feat/x && git switch - && git commit -m x',
+    'git checkout -- sub && git commit -m x',
+    'git checkout sub && git commit -m x',
+    '(git checkout -b feat/x) && git commit -m x',
+  ])('refuses a commit the switch does not cover: %s', async (command) => {
+    await gives('commit', command, main);
+  });
+
+  test('a refusal after an unjoined switch suggests &&', async () => {
+    const res = spawnSync('bash', [HOOK], {
+      cwd: main,
+      input: JSON.stringify({ tool_input: { command: 'git checkout -b feat/x; git commit -m x' } }),
+      encoding: 'utf-8',
+    });
+    expect(res.stdout).toContain('join the steps with &&');
+  });
+
+  test.each([
+    'git checkout main && git commit -m x',
+    'git switch main && git commit -m x',
+    'git checkout main; git commit -m x',
+    'git checkout master\ngit commit -m x',
+  ])('refuses a commit after a switch to a protected branch: %s', async (command) => {
+    await gives('commit', command);
+  });
+
+  test('a switch to a protected branch refuses a bare push too', async () => {
+    await gives('from', 'git checkout main && git push');
+  });
+
+  test('a variable branch leaves the commit unchecked', async () => {
+    await gives('unchecked', 'git checkout "$B" && git commit -m x', main);
+  });
+
+  test('a commit sent to another host is unchecked', async () => {
+    await gives('unchecked', "ssh host 'git commit -m x'", main);
+  });
+
+  test('a wrapper changes directory for its own command only', async () => {
+    await gives('none', `env -C ${feature} git commit -m x`, main);
+    await gives('commit', `env -C ${feature} git status && git commit -m x`, main);
+  });
 
   test('judges a push where its own segment runs', async () => {
     await gives('none', `cd ${feature} && git push`, main);

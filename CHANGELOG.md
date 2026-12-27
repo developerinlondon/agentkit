@@ -11,6 +11,17 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **`git push --all`, `--branches`, `--mirror`, `:` and wildcard refspecs are refused** from any
+  branch when they go to origin, since each can update `main`.
+- **git-police refuses fewer valid commands.** `git checkout -b <branch> && git commit` passes from
+  `main`, a push from `main` is judged by its destination, and a heredoc written to a file that is
+  not a script is data. A switch to `main` earlier in the command refuses the commit after it.
+- **git-police reads more of what runs.** Scripts given to `bash -c`, `sh -c`, `eval`, `ssh`,
+  `git submodule foreach` and `git rebase --exec`, commands behind `sudo -u` and other wrappers, and
+  what follows nested quoted substitutions. `$PWD` and `$(git rev-parse --show-toplevel)` are read
+  as the current directory.
+- **mr-police asks the forge of the command that creates**, reads quoted paths and values, uses one
+  registry key for `--repo` and the origin URL, and gives a forge ten seconds to answer.
 - **The discard rule refuses less and misses less.** It no longer counts submodules a command does
   not recurse into, or deletions. It now counts untracked files the target ref would overwrite, a
   staged change that an earlier `reset` or `add` in the same command exposes, `reset --merge`, and a

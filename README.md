@@ -95,11 +95,17 @@ Reusable AI agent skills, rules, plugins, hooks, and tools for OpenCode, Claude 
 | **session-police.sh**   | UserPromptSubmit         | Warns when the session transcript passes 40 MB (`warn_mb`), once per 10 MB band, so the agent tells the user to hand off to a fresh session before the client freezes. Reads the file size only. Same three off switches under the name `session-police`                                                                                                                                                                                                                                                                                                    |
 | **review-police.sh**    | PreToolUse               | Allows one standalone `gh pr merge`/`glab mr merge` only when evidence covers the forge's exact source and target; direct REST/GraphQL/MCP and compound/wrapped merges are refused. Strict policy comes from the target commit, risk comes from commit-bound paths, and critical records cannot use local consent. NOT security — forge protections are the trust boundary. Ships only with the explicit `adversarial-review` kit (`--with adversarial-review`); which severities block is configurable via `gate.blocking_severities` in the target policy |
 
+`git-police` reads pushes and commits from the command text too. It does not follow a script file, a
+`bash` script piped in, an alias, a branch or path held in a variable, or a script built by another
+program; a directory it cannot know is reported UNCHECKED. `echo git push origin main` is refused.
+The stale-branch check before a push and the rules at branch creation still use one directory for the
+whole command.
+
 The discard rule of `git-police` reads the command text and looks at the tree as it is before the
-command runs. It does not see git run through `bash -c`, `eval`, `xargs`, an alias, `trap` or
-another wrapper than `sudo`, `env`, `time`, `nice`, `timeout`, `nohup`, `command` and `exec`; brace
-expansion; `clean.requireForce=false`; `git rm -f`, `checkout-index` or `read-tree`; a discard after
-`$((1 << 2))`; or a `g\it` spelling. Apart from `stash`, `add`, `commit` and unstaging, it does not
+command runs. It does not see git run inside `bash -c`, `eval`, `ssh` or `submodule foreach`, through
+an alias or `trap`, or behind a wrapper it does not know; paths that `xargs` supplies; brace
+expansion; `clean.requireForce=false`; `git rm -f`, `checkout-index` or `read-tree`; or a `g\it`
+spelling. Apart from `stash`, `add`, `commit` and unstaging, it does not
 model what earlier steps of the same command change. It refuses `checkout --theirs -- <dir>` during a
 conflict, and a discard after a commit joined by `;` or a new line. Where `timeout` is missing, as
 on macOS, the bash hook puts no time limit on its git reads.

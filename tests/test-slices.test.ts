@@ -62,7 +62,7 @@ const CRITICAL_INPUTS = [
   'plugins-cc/agentkit/skills/autonomous-workflow/**/*',
   'plugins-cc/agentkit/skills/product-review/**/*',
   'plugins-cc/agentkit/skills/test-driven-development/**/*',
-  'plugins/*.ts',
+  'plugins/**/*.ts',
   'policies/**/*',
   'scripts/check-test-slices.ts',
   'scripts/product-command',

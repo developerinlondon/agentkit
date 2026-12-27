@@ -414,7 +414,6 @@ describe("git-police cannot be walked around", () => {
     "echo $((1<<X))\ngit push origin feat/x:main",
     "# see <<EOF\ngit push origin feat/x:main",
     "git push 2>&1 origin main",
-    "cat > f <<'EOF'\ngit push origin main\nEOF",
   ];
   for (const cmd of pushAllowed) {
     test(`push parsing allows: ${JSON.stringify(cmd)}`, () => {
