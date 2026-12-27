@@ -601,4 +601,90 @@ exit 1
     expect(r.code).not.toBe(0);
     expect(r.out).toBe('');
   });
+
+  test.each([
+    'glab mr list; gh pr create --title x --body y',
+    'glab api /user && gh pr create --title x --body y',
+    "gh pr create --title x --body-file - <<'E'\nran glab mr list\nE",
+  ])('the creating command picks the forge, not a mention: %s', (command) => {
+    const r = gh(command, { GH_PRS: one, GH_FILES: files('new.txt') });
+    expect(r.out).toContain('"deny"');
+    expect(r.out).toContain('#7');
+  });
+
+  test('both forges are asked when the command creates on both', () => {
+    const r = gh('gh pr create --title x && glab mr create --assignee me --title y', { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.calls).toContain('gh pr list');
+    expect(r.calls).toContain('glab api /user');
+    expect(r.out).toContain('could not list your open requests with glab');
+    expect(r.out).toContain('allowed beside open MR(s) #7');
+  });
+
+  test('a quoted cd path reaches the forge', () => {
+    const spaced = join(root, 'with space');
+    execSync(`cp -R '${repo}' '${spaced}'`);
+    const r = gh(`cd "${spaced}" && gh pr create --title x`, { GH_PRS: one, GH_FILES: files('new.txt') });
+    expect(r.calls).toContain('gh pr list');
+    expect(r.out).toContain('"deny"');
+  });
+
+  test('a quoted --repo value is read', () => {
+    const r = gh(`${create} --repo "other/place"`, { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.calls).toContain('--repo other/place');
+    expect(r.calls).toContain('api repos/other/place/pulls/7/files');
+  });
+
+  test('one registry key for --repo and for the origin URL', () => {
+    const state = join(root, 'gh-state');
+    rmSync(state, { force: true, recursive: true });
+    const run = (command: string) =>
+      spawnSync('bash', [HOOK], {
+        cwd: repo,
+        input: JSON.stringify({ session_id: 'sess-k', tool_input: { command } }),
+        encoding: 'utf-8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SHIM_LOG: log, XDG_STATE_HOME: state, GH_PRS: '[{"number":7,"headRefName":"feat"}]', GH_FILES: files('new.txt'), AGENTKIT_MR_POLICE_MAX: '' },
+      }).stdout ?? '';
+    const registry = () => readFileSync(join(state, 'agentkit', 'mr-police', 'opened.jsonl'), 'utf-8');
+    run('gh pr create --title x --head feat');
+    expect(JSON.parse(registry().trim()).repo).toBe('acme/widgets');
+    expect(run('gh pr create --title x --repo acme/widgets --head feat')).toContain('"deny"');
+    expect(run('gh pr create --title x --repo https://github.com/acme/widgets.git --head feat')).toContain('"deny"');
+    expect(run('gh pr create --title x --repo github.com/acme/widgets --head feat')).toContain('"deny"');
+  });
+
+  test('asking for help is not a creation', () => {
+    const r = gh('gh pr create --help', { GH_FAILS: '1' });
+    expect(r.out).toBe('');
+    expect(r.calls).toBe('');
+  });
+
+  test('glab output that is no list is UNCHECKED, its empty sentence is not', () => {
+    const answers = join(root, 'glab-says');
+    mkdirSync(answers, { recursive: true });
+    writeFileSync(join(answers, 'glab'), `#!/usr/bin/env bash\n[[ "$1" == api ]] && { echo '{"username":"t"}'; exit 0; }\necho "$SAYS"\n`, { mode: 0o755 });
+    const say = (SAYS: string) => gh('glab mr create --assignee me --title x', { PATH: `${answers}:${process.env.PATH}`, SAYS });
+    expect(say('ERROR: 502 Bad Gateway').out).toContain('UNCHECKED');
+    expect(say('No open merge requests available on group/x.').out).toBe('');
+  });
+
+  test('a forge that hangs is given up on', () => {
+    const slow = join(root, 'slow-gh');
+    mkdirSync(slow, { recursive: true });
+    writeFileSync(join(slow, 'gh'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const started = Date.now();
+    const r = gh(create, { PATH: `${slow}:${process.env.PATH}` });
+    expect(r.out).toContain('UNCHECKED');
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 40_000);
+
+  test('a directory held in a variable is UNCHECKED', () => {
+    const r = gh('cd "$WORK" && gh pr create --title x', { GH_PRS: one });
+    expect(r.out).toContain('cannot tell which directory');
+    expect(r.calls).toBe('');
+  });
+
+  test('the same creation twice asks once', () => {
+    const r = gh(`${create} && ${create}`);
+    expect(r.calls.match(/gh pr list/g)).toHaveLength(1);
+  });
 });

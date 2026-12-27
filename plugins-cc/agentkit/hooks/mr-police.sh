@@ -124,39 +124,22 @@ Write Addresses #<n> or Refs #<n> instead. Turn this off with mr-police.forbid-c
 	fi
 fi
 
-# The forge the command itself creates on.
-FORGE=glab SIGIL='!'
-if ! grep -qiE 'glab[[:space:]]+(mr|api)|merge_request\.create' < <(printf '%s\n' "$STRIPPED") &&
-	grep -qiE '(^|[^[:alnum:]_-])gh[[:space:]]+(pr|api)' < <(printf '%s\n' "$STRIPPED"); then
-	FORGE=gh SIGIL='#'
-fi
-
-# The repo the command targets, in priority order:
-# 1. explicit --repo/-R on the glab command (OWNER/REPO, HOST/OWNER/REPO, or URL)
-REPO_ARG=$(echo "$COMMAND" | sed -nE 's/.*(--repo[= ]|-R[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
-
-# 2. a `cd <path>` at the start or after a separator (; && |) — glab resolves
-#    the repo from that directory, so the check must too.
-TARGET_DIR=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1 || true)
-TARGET_DIR="${TARGET_DIR/#\~/$HOME}"
-
-# 3. the hook's cwd (previous behavior) via plain git below.
-ORIGIN_URL=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} remote get-url origin 2>/dev/null || echo "")
-[[ -z "$REPO_ARG" && -n "$ORIGIN_URL" ]] && REPO_ARG="$ORIGIN_URL"
-
-# Target the GitLab instance this repo lives on (glab otherwise defaults to
-# gitlab.com, or to a stale GITLAB_HOST in the environment).
-HOST=$(echo "$ORIGIN_URL" | sed -E 's#^(git@|https?://)([^:/]+).*#\2#')
-[[ "$FORGE" == glab && -n "$HOST" ]] && export GITLAB_HOST="$HOST"
-# gh reads the repository from its directory, ssh host aliases included.
-GH_REPO_FLAG=$(echo "$COMMAND" | sed -nE 's/.*(--repo[= ]|-R[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
-
 # Threshold: inline assignment in the command wins over the hook's environment.
 MAX_OPEN="${AGENTKIT_MR_POLICE_MAX:-1}"
 INLINE_MAX=$(echo "$COMMAND" | grep -oE '(^|[[:space:];&|])AGENTKIT_MR_POLICE_MAX=[0-9]+' | head -1 | sed -E 's/.*=([0-9]+)/\1/' || true)
 [[ -n "$INLINE_MAX" ]] && MAX_OPEN="$INLINE_MAX"
 
-gh_here() { (cd "${TARGET_DIR:-.}" && gh "$@"); }
+# A forge that hangs must not hold the session: ten seconds, where `timeout`
+# exists.
+forge_run() {
+	if command -v timeout >/dev/null 2>&1; then
+		timeout 10 "$@"
+	else
+		"$@"
+	fi
+}
+
+gh_here() { (cd "${TARGET_DIR:-.}" && forge_run gh "$@"); }
 
 # Sets MINE to my open requests on the targeted repo, one "<number><TAB><source
 # branch>" line each, or fails when the forge did not answer.
@@ -168,48 +151,46 @@ list_open() {
 		MINE=$(printf '%s' "$json" | jq -r '.[] | "\(.number)\t\(.headRefName)"' 2>/dev/null) || return 1
 		return 0
 	fi
-	me=$(glab api /user 2>/dev/null | jq -r '.username // empty' 2>/dev/null) || return 1
+	me=$(forge_run glab api /user 2>/dev/null | jq -r '.username // empty' 2>/dev/null) || return 1
 	[[ -n "$me" ]] || return 1
-	json=$(glab mr list --author "$me" ${REPO_ARG:+--repo "$REPO_ARG"} -F json 2>/dev/null) || return 1
-	# Some glab versions print a sentence instead of [] when there are none.
-	MINE=$(printf '%s' "$json" | jq -r '.[] | "\(.iid)\t\(.source_branch)"' 2>/dev/null || true)
+	json=$(forge_run glab mr list --author "$me" ${REPO_ARG:+--repo "$REPO_ARG"} -F json 2>/dev/null) || return 1
+	if ! MINE=$(printf '%s' "$json" | jq -r '.[] | "\(.iid)\t\(.source_branch)"' 2>/dev/null); then
+		# Some glab versions print a sentence instead of [] when there are none.
+		[[ "$json" == *[Nn]"o open merge requests"* ]] || return 1
+		MINE=""
+	fi
 }
-
-MINE="" FORGE_NOTE=""
-if ! list_open; then
-	MINE=""
-	FORGE_NOTE="UNCHECKED: mr-police could not list your open requests with ${FORGE}, so the open-MR limit was not applied."
-fi
 
 # OWNER/REPO, whatever form (URL, scp-style, HOST/OWNER/REPO) named the repo.
 repo_key() {
-	printf '%s' "$1" | sed -E 's#^(ssh://)?(git@|https?://)?[^/:@]+[:/]##; s#\.git$##'
+	printf '%s' "$1" | sed -E 's#\.git$##; s#^[a-z+]+://([^@/]*@)?[^/]+/##; s#^[^/@]+@[^:/]+[:/]##; s#^[^/@]+:##; s#^[^/]*\.[^/]*/([^/]+/.+)$#\1#'
 }
-REPO_KEY=$(repo_key "$REPO_ARG")
 if agentkit_input session_id; then SESSION_ID=$AGENTKIT_INPUT; else SESSION_ID=$(agentkit_session_id); fi
 [[ "$SESSION_ID" == "unknown" ]] && SESSION_ID=""
 REGISTRY="${XDG_STATE_HOME:-$HOME/.local/state}/agentkit/mr-police/opened.jsonl"
 
-SCOPE="you authored on this repo"
-if [[ -n "$SESSION_ID" ]]; then
-	SCOPE="opened by this session on this repo"
-	OWN_BRANCHES=""
-	if [[ -r "$REGISTRY" ]]; then
-		OWN_BRANCHES=$(jq -r --arg s "$SESSION_ID" --arg r "$REPO_KEY" \
-			'select(.session_id == $s and .repo == $r) | .source_branch' "$REGISTRY" 2>/dev/null || true)
-	fi
-	OWN=""
-	while IFS=$'\t' read -r iid branch; do
-		[[ -z "$iid" ]] && continue
-		if grep -qxF -- "$branch" <<<"$OWN_BRANCHES"; then
-			OWN="${OWN}${SIGIL}${iid}"$'\n'
+# Narrows MINE to the requests that count against this one, as "!<n>" or "#<n>".
+count_mine() {
+	local iid branch own="" branches=""
+	SCOPE="you authored on this repo"
+	if [[ -n "$SESSION_ID" ]]; then
+		SCOPE="opened by this session on this repo"
+		if [[ -r "$REGISTRY" ]]; then
+			branches=$(jq -r --arg s "$SESSION_ID" --arg r "$REPO_KEY" \
+				'select(.session_id == $s and .repo == $r) | .source_branch' "$REGISTRY" 2>/dev/null || true)
 		fi
-	done < <(printf '%s\n' "$MINE")
-	MINE="$OWN"
-else
-	MINE=$(printf '%s\n' "$MINE" | cut -f1 | grep -v '^$' | sed "s/^/${SIGIL}/" || true)
-fi
-COUNT=$(printf '%s\n' "$MINE" | grep -c . || true)
+		while IFS=$'\t' read -r iid branch; do
+			[[ -z "$iid" ]] && continue
+			if grep -qxF -- "$branch" <<<"$branches"; then
+				own="${own}${SIGIL}${iid}"$'\n'
+			fi
+		done < <(printf '%s\n' "$MINE")
+		MINE="$own"
+	else
+		MINE=$(printf '%s\n' "$MINE" | cut -f1 | grep -v '^$' | sed "s/^/${SIGIL}/" || true)
+	fi
+	COUNT=$(printf '%s\n' "$MINE" | grep -c . || true)
+}
 
 git_in() { git ${TARGET_DIR:+-C "$TARGET_DIR"} "$@"; }
 
@@ -218,9 +199,8 @@ command_value() {
 }
 
 diff_base() {
-	local target ref
-	target=$(command_value '--target-branch[= ]|target_branch=')
-	[[ -z "$target" && "$FORGE" == gh ]] && target=$(command_value '--base[= ]|[[:space:]]-B[[:space:]]+')
+	local target="$BASE" ref
+	[[ -n "$target" ]] || target=$(command_value 'target_branch=|merge_request\.target=')
 	[[ -z "$target" ]] && target=$(git_in symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
 	local candidates=("origin/${target:-main}")
 	[[ -z "$target" ]] && candidates+=("origin/master")
@@ -245,10 +225,10 @@ project_path() {
 # counts as the whole file (ALL) and fails closed.
 mr_ranges() {
 	local out
-	out=$(glab api "projects/$1/merge_requests/$2/diffs?per_page=100" --paginate 2>/dev/null |
+	out=$(forge_run glab api "projects/$1/merge_requests/$2/diffs?per_page=100" --paginate 2>/dev/null |
 		jq -r "$RANGE_FILTER" 2>/dev/null) || out=""
 	if [[ -z "$out" ]]; then
-		out=$(glab api "projects/$1/merge_requests/$2/changes" 2>/dev/null |
+		out=$(forge_run glab api "projects/$1/merge_requests/$2/changes" 2>/dev/null |
 			jq -r "$RANGE_FILTER" 2>/dev/null) || out=""
 	fi
 	[[ -n "$out" ]] || return 1
@@ -290,7 +270,7 @@ branch_ranges() {
 # The same ranges for a GitHub pull request, reshaped to what mr_ranges reads.
 pr_ranges() {
 	local out repo="{owner}/{repo}"
-	[[ -z "$GH_REPO_FLAG" ]] || repo=$(printf '%s' "$GH_REPO_FLAG" | sed -E 's#\.git$##; s#^.*[/:]([^/:]+/[^/:]+)$#\1#')
+	[[ -z "$GH_REPO_FLAG" ]] || repo="$REPO_KEY"
 	out=$(gh_here api "repos/$repo/pulls/$1/files?per_page=100" --paginate 2>/dev/null |
 		jq -c '[.[] | {old_path: (.previous_filename // .filename), new_path: .filename,
 			new_file: (.status == "added"), deleted_file: (.status == "removed"),
@@ -319,8 +299,8 @@ first_hunk_overlap() {
 # Sets SMALL_NOTE when the new change may sit beside the open MRs, WHY when it may not.
 small_change_verdict() {
 	local small="${AGENTKIT_MR_POLICE_SMALL_LINES:-50}" head_ref base project new_files lines mr overlap file mine theirs
-	head_ref=$(command_value '--source-branch[= ]|source_branch=')
-	[[ -z "$head_ref" && "$FORGE" == gh ]] && head_ref=$(command_value '--head[= ]|[[:space:]]-H[[:space:]]+')
+	head_ref="$HEAD_FLAG"
+	[[ -n "$head_ref" ]] || head_ref=$(command_value 'source_branch=')
 	head_ref="${head_ref##*:}"
 	head_ref="${head_ref:-HEAD}"
 	if ! base=$(diff_base) || ! new_files=$(git_in diff --name-only "$base...$head_ref" 2>/dev/null) || [[ -z "$new_files" ]]; then
@@ -362,31 +342,91 @@ small_change_verdict() {
 	SMALL_NOTE="mr-police: allowed beside open MR(s) $(printf '%s' "$MINE" | tr '\n' ' ')- this change is ${lines} changed line(s) (limit ${small}) and no changed lines within ${margin} lines of theirs. Name them in the MR description."
 }
 
-if [[ "$COUNT" -ge "$MAX_OPEN" ]]; then
-	LIST="${MINE//$'\n'/ }"
-	NOTE="" WHY=""
-	[[ -z "$SESSION_ID" ]] && NOTE=" The hook received no session id, so it counted every open MR on the account rather than only this session's."
-	if small_change_verdict; then
-		agentkit_advise_json "$SMALL_NOTE"
-	else
-		deny "BLOCKED: you already have ${COUNT} open MR(s) ${SCOPE} (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Why this was not allowed automatically: ${WHY} Exception you may take without asking when the automatic check cannot see the situation: if this change is small and cannot conflict with those open MRs, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict.${NOTE}"
-	fi
-fi
-
-# Remember what this session opened, so its next creation counts only its own MRs.
-if [[ -n "$SESSION_ID" ]]; then
-	SOURCE_BRANCH=$(echo "$COMMAND" | sed -nE 's/.*(--source-branch[= ]|-s[[:space:]]+)([^[:space:]"'"'"']+).*/\2/p' | head -1 || true)
-	[[ -z "$SOURCE_BRANCH" && "$FORGE" == gh ]] && SOURCE_BRANCH=$(command_value '--head[= ]|[[:space:]]-H[[:space:]]+')
-	SOURCE_BRANCH="${SOURCE_BRANCH##*:}"
-	[[ -z "$SOURCE_BRANCH" ]] && SOURCE_BRANCH=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} branch --show-current 2>/dev/null || true)
-	if [[ -n "$SOURCE_BRANCH" ]]; then
-		if mkdir -p "${REGISTRY%/*}" 2>/dev/null; then
-			jq -nc --arg s "$SESSION_ID" --arg r "$REPO_KEY" --arg b "$SOURCE_BRANCH" \
-				'{session_id: $s, repo: $r, source_branch: $b}' >>"$REGISTRY" 2>/dev/null || true
+# Denies when the limit is reached on the repository now in TARGET_DIR and
+# REPO_ARG, and otherwise records what this session opens there.
+judge_limit() {
+	local LIST NOTE="" WHY="" SMALL_NOTE="" source
+	if [[ "$COUNT" -ge "$MAX_OPEN" ]]; then
+		LIST="${MINE//$'\n'/ }"
+		[[ -z "$SESSION_ID" ]] && NOTE=" The hook received no session id, so it counted every open MR on the account rather than only this session's."
+		if small_change_verdict; then
+			mr_note "$SMALL_NOTE"
+		else
+			deny "BLOCKED: you already have ${COUNT} open MR(s) ${SCOPE} (${LIST}). Do not stack another unmerged MR on top — merge or close the existing one(s) first, then open the next. Why this was not allowed automatically: ${WHY} Exception you may take without asking when the automatic check cannot see the situation: if this change is small and cannot conflict with those open MRs, prefix the command with AGENTKIT_MR_POLICE_MAX=$((COUNT + 1)) and say in the MR description which open MRs it sits beside and why they cannot conflict.${NOTE}"
 		fi
 	fi
+	# Remember what this session opened, so its next creation counts only its own.
+	[[ -n "$SESSION_ID" ]] || return 0
+	source="${HEAD_FLAG##*:}"
+	[[ -n "$source" ]] || source=$(git_in branch --show-current 2>/dev/null || true)
+	if [[ -n "$source" ]] && mkdir -p "${REGISTRY%/*}" 2>/dev/null; then
+		jq -nc --arg s "$SESSION_ID" --arg r "$REPO_KEY" --arg b "$source" \
+			'{session_id: $s, repo: $r, source_branch: $b}' >>"$REGISTRY" 2>/dev/null || true
+	fi
+	return 0
+}
+
+mr_note() {
+	NOTES="${NOTES:+$NOTES }$1"
+}
+
+# Applies the limit to one creation: $1 forge, $2 directory, $3 --repo value,
+# $4 base branch, $5 head branch.
+check_creation() {
+	local FORGE="$1" SIGIL='!' TARGET_DIR="$2" REPO_ARG="$3" GH_REPO_FLAG="$3" BASE="$4" HEAD_FLAG="$5"
+	local ORIGIN_URL HOST REPO_KEY MINE="" COUNT=0 SCOPE=""
+	[[ "$FORGE" == glab ]] || SIGIL='#'
+	if [[ "$TARGET_DIR" == "?" ]]; then
+		mr_note "UNCHECKED: mr-police cannot tell which directory this creates from, so the open-MR limit was not applied."
+		return 0
+	fi
+	ORIGIN_URL=$(git ${TARGET_DIR:+-C "$TARGET_DIR"} remote get-url origin 2>/dev/null || echo "")
+	[[ -z "$REPO_ARG" && -n "$ORIGIN_URL" ]] && REPO_ARG="$ORIGIN_URL"
+	# Target the GitLab instance this repo lives on (glab otherwise defaults to
+	# gitlab.com, or to a stale GITLAB_HOST in the environment).
+	HOST=$(echo "$ORIGIN_URL" | sed -E 's#^(git@|https?://)([^:/]+).*#\2#')
+	[[ "$FORGE" == glab && -n "$HOST" ]] && export GITLAB_HOST="$HOST"
+	REPO_KEY=$(repo_key "$REPO_ARG")
+	if ! list_open; then
+		mr_note "UNCHECKED: mr-police could not list your open requests with ${FORGE}, so the open-MR limit was not applied."
+		MINE=""
+	fi
+	count_mine
+	judge_limit
+}
+
+# Each creation is read from its own segment, so a mention of the other forge
+# elsewhere in the command does not decide which one is asked.
+MR_FORGE=() MR_HELP=0
+for lib in shell-tokens git-segments mr-creations; do
+	[[ -r "${BASH_SOURCE[0]%/*}/lib/$lib.sh" ]] || exit 127
+	# shellcheck source=/dev/null
+	source "${BASH_SOURCE[0]%/*}/lib/$lib.sh"
+done
+agentkit_mr_creations "$COMMAND"
+
+# A shape the reader does not place still gets the limit, judged from the text.
+if [[ "${#MR_FORGE[@]}" -eq 0 ]]; then
+	[[ "$MR_HELP" == 0 ]] || exit 0
+	FORGE=glab
+	if ! grep -qiE 'glab[[:space:]]+(mr|api)|merge_request\.create' < <(printf '%s\n' "$STRIPPED") &&
+		grep -qiE '(^|[^[:alnum:]_-])gh[[:space:]]+(pr|api)' < <(printf '%s\n' "$STRIPPED"); then
+		FORGE=gh
+	fi
+	TARGET=$(echo "$COMMAND" | sed -nE 's/(^|.*[;&|])[[:space:]]*cd[[:space:]]+([^[:space:];&|]+).*/\2/p' | head -1 || true)
+	mr_add "$FORGE" "${TARGET/#\~/$HOME}" "" "" ""
 fi
 
-[[ -z "$FORGE_NOTE" ]] || agentkit_advise_json "$FORGE_NOTE"
+NOTES=""
+CHECKED="|"
+for ((n = 0; n < ${#MR_FORGE[@]}; n++)); do
+	# Two creations on one forge and repository are one question.
+	key="${MR_FORGE[n]}:${MR_DIR[n]}:${MR_REPO[n]}"
+	[[ "$CHECKED" != *"|$key|"* ]] || continue
+	CHECKED="$CHECKED$key|"
+	check_creation "${MR_FORGE[n]}" "${MR_DIR[n]}" "${MR_REPO[n]}" "${MR_BASE[n]}" "${MR_HEAD[n]}"
+done
+
+[[ -z "$NOTES" ]] || agentkit_advise_json "$NOTES"
 
 exit 0
