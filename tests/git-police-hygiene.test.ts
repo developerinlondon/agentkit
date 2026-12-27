@@ -303,3 +303,21 @@ describe('shared-clone branch guard', () => {
       .not.toContain('shared clone');
   });
 });
+
+describe('git-police freshness applies to origin pushes only', () => {
+  test('a stale branch may be mirrored elsewhere but not pushed to origin', () => {
+    const stale = join(root, 'clone-stale');
+    execSync(`git clone ${origin} ${stale}`, { stdio: 'pipe' });
+    git(stale, 'config user.email test@example.com');
+    git(stale, 'config user.name test');
+    git(stale, 'checkout -q -b feat/stale');
+    const ahead = join(root, 'clone-ahead');
+    execSync(`git clone ${origin} ${ahead}`, { stdio: 'pipe' });
+    git(ahead, 'config user.email test@example.com');
+    git(ahead, 'config user.name test');
+    git(ahead, '-c commit.gpgsign=false commit --allow-empty -m newer');
+    git(ahead, 'push -q origin main');
+    expect(runHook(stale, 'git push mirror feat/stale')).not.toContain('behind origin');
+    expect(runHook(stale, 'git push origin feat/stale')).toContain('behind origin');
+  });
+});

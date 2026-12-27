@@ -11,6 +11,37 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **`git push --all`, `--branches`, `--mirror`, `:` and wildcard refspecs are refused** from any
+  branch when they go to origin, since each can update `main`.
+- **git-police refuses fewer valid commands.** `git checkout -b <branch> && git commit` passes from
+  `main`, a push from `main` is judged by its destination, and a heredoc written to a file that is
+  not a script is data. A switch to `main` earlier in the command refuses the commit after it,
+  until a later move that cannot be followed; a switch a `||` may skip is not believed.
+- **git-police reads more of what runs.** Scripts given to `bash -c`, `sh -c`, `eval`, `ssh`,
+  `git submodule foreach` and `git rebase --exec`, commands behind `sudo -u` and other wrappers, and
+  what follows nested quoted substitutions. `$PWD` and `$(git rev-parse --show-toplevel)` are read
+  as the current directory.
+- **The stale-branch check now also sees a bare `git push` followed by a redirect or a pipe.**
+- **mr-police asks the forge of the command that creates**, reads quoted paths and values, uses one
+  registry key for `--repo` and the origin URL, and gives a forge ten seconds to answer.
+- **The discard rule refuses less and misses less.** It no longer counts submodules a command does
+  not recurse into, or deletions. It now counts untracked files the target ref would overwrite, a
+  staged change that an earlier `reset` or `add` in the same command exposes, `reset --merge`, and a
+  stash taken back with `pop`. A commit of everything chained with `&&` passes. See the README for
+  what it does not see.
+- **git-police stops refusing valid pushes and commits.** A branch whose name contains `main` is
+  no longer read as `main`, a `-f` from a later command is no longer a force push, and a commit or
+  push is judged in the directory its own segment runs in (UNCHECKED where that cannot be read).
+  A `+refspec` is refused as a force push.
+- **mr-police no longer exits silently on `gh pr create`.** It asks the forge the command uses,
+  counts open GitHub pull requests there, and reports UNCHECKED when a forge cannot answer or the
+  hook fails.
+- **git-police refuses commands that would discard uncommitted work**: `git reset --hard`, forced
+  checkout or switch, `checkout`/`restore` of a directory, glob or `.` with tracked changes under
+  it, and `git clean -f` over untracked files. A clean tree, files named one by one and a discard
+  chained with `&&` after `git stash` pass. Override with `AGENTKIT_ALLOW_DISCARD=1`. Claude, Muse
+  and OpenCode; the `allowed-repos` exemption does not lift it.
+
 ## v0.9.12 — 2026-12-25
 
 - **Muse runs one core hook before each tool call.** The launcher groups 12 checks, skips

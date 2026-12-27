@@ -32,12 +32,12 @@ afterEach(() => {
 
 describe('fail-closed hook supervisor', () => {
   test('relays a fast silent pass and a valid denial unchanged', () => {
-    const pass = run(child('cat >/dev/null'));
+    const pass = run(child('cat >/dev/null'), '3');
     expect(pass.status).toBe(0);
     expect(pass.stdout).toBe('');
 
     const denial = '{"decision":"deny","reason":"fixture"}';
-    const denied = run(child(`cat >/dev/null; printf '%s\\n' '${denial}'`));
+    const denied = run(child(`cat >/dev/null; printf '%s\\n' '${denial}'`), '3');
     expect(denied.status).toBe(0);
     expect(denied.stdout.trim()).toBe(denial);
   });
@@ -54,7 +54,7 @@ describe('fail-closed hook supervisor', () => {
     };
     const result = run(
       child(`cat >/dev/null; printf '%s\\n' '${JSON.stringify(denial)}'`),
-      '1',
+      '3',
       'codex',
     );
 

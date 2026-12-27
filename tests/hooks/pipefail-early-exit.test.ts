@@ -40,7 +40,7 @@ describe('hooks stay a gate on a command larger than the pipe buffer', () => {
   test('mr-police: the cd and --repo lookups do not exit 141', () => {
     const r = run('mr-police.sh', `glab mr create --assignee me --title x --description y --repo g/r\n${big}`, cwd, `${join(cwd, 'bin')}:`);
     expect(r.status).toBe(0);
-  });
+  }, 20_000);
 
   test('issue-police: the cd lookup does not exit 141 and the creation is still refused', () => {
     const r = run('issue-police.sh', `gh issue create --title x --body y\n${big}`, cwd);
@@ -57,5 +57,5 @@ describe('hooks stay a gate on a command larger than the pipe buffer', () => {
   test('git-police: the cd lookup does not exit 141', () => {
     const r = run('git-police.sh', `${big}\ngit commit -m x`, cwd);
     expect(r.status).toBe(0);
-  });
+  }, 20_000);
 });

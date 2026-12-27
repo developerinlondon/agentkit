@@ -3,6 +3,7 @@ import { execSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathWithout } from './fixtures/path-without';
 
 // mr-police must resolve the repo from the COMMAND (an explicit --repo flag or
 // a `cd <path>` prefix), not the hook's cwd, and honor an inline
@@ -482,4 +483,220 @@ describe('mr-police: the small, non-overlapping exception is decided by the hook
       expect(create(dir)).toContain('"deny"');
     },
   );
+});
+
+describe('mr-police asks the forge the command uses', () => {
+  let bin: string;
+  let repo: string;
+  let log: string;
+
+  const ghShim = `#!/usr/bin/env bash
+echo "gh $*" >> "$SHIM_LOG"
+[[ -z "\${GH_FAILS:-}" ]] || exit 1
+case "$1 $2" in
+  "pr list") echo "\${GH_PRS:-[]}" ;;
+  "api repos/"*) echo "\${GH_FILES:-[]}" ;;
+esac
+`;
+  const glabShim = `#!/usr/bin/env bash
+echo "glab $*" >> "$SHIM_LOG"
+exit 1
+`;
+
+  beforeAll(() => {
+    bin = join(root, 'gh-bin');
+    log = join(root, 'gh.log');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'gh'), ghShim, { mode: 0o755 });
+    writeFileSync(join(bin, 'glab'), glabShim, { mode: 0o755 });
+    repo = join(root, 'gh-repo');
+    makeRepo(repo, 'git@github.com:acme/widgets.git');
+    const git = (args: string) =>
+      execSync(`git -c user.name=t -c user.email=t@t -c commit.gpgsign=false ${args}`, { cwd: repo, stdio: 'pipe' });
+    writeFileSync(join(repo, 'base.txt'), 'base\n');
+    git('add -A');
+    git('commit -q -m base');
+    git('update-ref refs/remotes/origin/main HEAD');
+    git('checkout -q -b feat');
+    writeFileSync(join(repo, 'new.txt'), 'a\n');
+    git('add -A');
+    git('commit -q -m change');
+  });
+
+  beforeEach(() => rmSync(log, { force: true }));
+
+  function gh(command: string, env: Record<string, string> = {}) {
+    const res = spawnSync('bash', [HOOK], {
+      cwd: repo,
+      input: JSON.stringify({ tool_input: { command } }),
+      encoding: 'utf-8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SHIM_LOG: log, AGENTKIT_MR_POLICE_MAX: '', ...env },
+    });
+    return { code: res.status, out: res.stdout ?? '', calls: (() => { try { return readFileSync(log, 'utf-8'); } catch { return ''; } })() };
+  }
+
+  const create = 'gh pr create --title x --body y --assignee me';
+  const one = '[{"number":7,"headRefName":"feat/mine"}]';
+  const files = (name: string) => `[{"filename":"${name}","status":"modified","patch":"@@ -1 +1 @@\\n-a\\n+b"}]`;
+
+  test('a gh creation never asks glab, and passes with nothing open', () => {
+    const r = gh(create);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe('');
+    expect(r.calls).toContain('gh pr list --author @me');
+    expect(r.calls).not.toContain('glab');
+  });
+
+  test('an open pull request on the same lines refuses the next one', () => {
+    const r = gh(create, { GH_PRS: one, GH_FILES: files('new.txt') });
+    expect(r.out).toContain('"deny"');
+    expect(r.out).toContain('#7');
+  });
+
+  test('a small change beside an unrelated pull request is allowed, naming it', () => {
+    const r = gh(create, { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.out).not.toContain('"deny"');
+    expect(r.out).toContain('allowed beside open MR(s) #7');
+    expect(r.calls).toContain('api repos/{owner}/{repo}/pulls/7/files');
+  });
+
+  test('an unreadable pull request diff refuses', () => {
+    const r = gh(create, { GH_PRS: one });
+    expect(r.out).toContain('"deny"');
+    expect(r.out).toContain('could not read the changed files of #7');
+  });
+
+  test('an explicit --repo reaches both the list and the files call', () => {
+    const r = gh(`${create} --repo other/place`, { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.calls).toContain('--repo other/place');
+    expect(r.calls).toContain('api repos/other/place/pulls/7/files');
+  });
+
+  test('a failing gh is reported UNCHECKED, not passed in silence', () => {
+    const r = gh(create, { GH_FAILS: '1' });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('UNCHECKED: mr-police could not list your open requests with gh');
+    expect(r.out).not.toContain('"deny"');
+  });
+
+  test('a failing glab is reported UNCHECKED too', () => {
+    const r = gh('glab mr create --assignee me --title x');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('UNCHECKED: mr-police could not list your open requests with glab');
+  });
+
+  test('a crash reports itself instead of exiting non-zero', () => {
+    const broken = join(root, 'broken-sed');
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, 'sed'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    const r = gh('gh pr create --title "x" --assignee me', { PATH: `${broken}:${process.env.PATH}` });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('UNCHECKED: mr-police failed');
+  });
+
+  test('an unread command keeps its exit status, leaving the notice to git-police', () => {
+    const broken = join(root, 'unread-jq');
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, 'jq'), '#!/bin/sh\nexit 3\n', { mode: 0o755 });
+    const r = gh(create, { PATH: `${broken}:${process.env.PATH}` });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe('');
+  });
+
+  test.each([
+    'glab mr list; gh pr create --title x --body y',
+    'glab api /user && gh pr create --title x --body y',
+    "gh pr create --title x --body-file - <<'E'\nran glab mr list\nE",
+  ])('the creating command picks the forge, not a mention: %s', (command) => {
+    const r = gh(command, { GH_PRS: one, GH_FILES: files('new.txt') });
+    expect(r.out).toContain('"deny"');
+    expect(r.out).toContain('#7');
+  });
+
+  test('both forges are asked when the command creates on both', () => {
+    const r = gh('gh pr create --title x && glab mr create --assignee me --title y', { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.calls).toContain('gh pr list');
+    expect(r.calls).toContain('glab api /user');
+    expect(r.out).toContain('could not list your open requests with glab');
+    expect(r.out).toContain('allowed beside open MR(s) #7');
+  });
+
+  test('a quoted cd path reaches the forge', () => {
+    const spaced = join(root, 'with space');
+    execSync(`cp -R '${repo}' '${spaced}'`);
+    const r = gh(`cd "${spaced}" && gh pr create --title x`, { GH_PRS: one, GH_FILES: files('new.txt') });
+    expect(r.calls).toContain('gh pr list');
+    expect(r.out).toContain('"deny"');
+  });
+
+  test('a quoted --repo value is read', () => {
+    const r = gh(`${create} --repo "other/place"`, { GH_PRS: one, GH_FILES: files('other.txt') });
+    expect(r.calls).toContain('--repo other/place');
+    expect(r.calls).toContain('api repos/other/place/pulls/7/files');
+  });
+
+  test('one registry key for --repo and for the origin URL', () => {
+    const state = join(root, 'gh-state');
+    rmSync(state, { force: true, recursive: true });
+    const run = (command: string) =>
+      spawnSync('bash', [HOOK], {
+        cwd: repo,
+        input: JSON.stringify({ session_id: 'sess-k', tool_input: { command } }),
+        encoding: 'utf-8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SHIM_LOG: log, XDG_STATE_HOME: state, GH_PRS: '[{"number":7,"headRefName":"feat"}]', GH_FILES: files('new.txt'), AGENTKIT_MR_POLICE_MAX: '' },
+      }).stdout ?? '';
+    const registry = () => readFileSync(join(state, 'agentkit', 'mr-police', 'opened.jsonl'), 'utf-8');
+    run('gh pr create --title x --head feat');
+    expect(JSON.parse(registry().trim()).repo).toBe('acme/widgets');
+    expect(run('gh pr create --title x --repo acme/widgets --head feat')).toContain('"deny"');
+    expect(run('gh pr create --title x --repo https://github.com/acme/widgets.git --head feat')).toContain('"deny"');
+    expect(run('gh pr create --title x --repo github.com/acme/widgets --head feat')).toContain('"deny"');
+  });
+
+  test('asking for help is not a creation', () => {
+    const r = gh('gh pr create --help', { GH_FAILS: '1' });
+    expect(r.out).toBe('');
+    expect(r.calls).toBe('');
+  });
+
+  test('glab output that is no list is UNCHECKED, its empty sentence is not', () => {
+    const answers = join(root, 'glab-says');
+    mkdirSync(answers, { recursive: true });
+    writeFileSync(join(answers, 'glab'), `#!/usr/bin/env bash\n[[ "$1" == api ]] && { echo '{"username":"t"}'; exit 0; }\necho "$SAYS"\n`, { mode: 0o755 });
+    const say = (SAYS: string) => gh('glab mr create --assignee me --title x', { PATH: `${answers}:${process.env.PATH}`, SAYS });
+    expect(say('ERROR: 502 Bad Gateway').out).toContain('UNCHECKED');
+    expect(say('No open merge requests available on group/x.').out).toBe('');
+  });
+
+  test('a forge that hangs is given up on', () => {
+    const slow = join(root, 'slow-gh');
+    mkdirSync(slow, { recursive: true });
+    writeFileSync(join(slow, 'gh'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const started = Date.now();
+    const r = gh(create, { PATH: `${slow}:${process.env.PATH}` });
+    expect(r.out).toContain('UNCHECKED');
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 40_000);
+
+  test('a forge that hangs is given up on where timeout is missing', () => {
+    const slow = join(root, 'slow-gh-bare');
+    mkdirSync(slow, { recursive: true });
+    writeFileSync(join(slow, 'gh'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+    const tools = pathWithout(['timeout', 'gtimeout', 'gh', 'glab'], join(root, 'tools-bare'));
+    const started = Date.now();
+    const r = gh(create, { PATH: `${slow}:${tools}` });
+    expect(r.out).toContain('UNCHECKED');
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 40_000);
+
+  test('a directory held in a variable is UNCHECKED', () => {
+    const r = gh('cd "$WORK" && gh pr create --title x', { GH_PRS: one });
+    expect(r.out).toContain('cannot tell which directory');
+    expect(r.calls).toBe('');
+  });
+
+  test('the same creation twice asks once', () => {
+    const r = gh(`${create} && ${create}`);
+    expect(r.calls.match(/gh pr list/g)).toHaveLength(1);
+  });
 });

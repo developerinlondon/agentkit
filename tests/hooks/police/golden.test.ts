@@ -17,8 +17,42 @@ import { baseRef, bashes, extractTree, pool, type Result, runScript, utf8Locale 
 // Each police runs over the corpus from the tree this change started from and
 // from the working tree; stdout, stderr and exit code must match byte for byte,
 // and police-batch.sh must answer what the separate runs combine to. A change
-// meant to alter what a police says names that police here, with the reason.
-const ACCEPTED_DIFFS: Record<string, string> = {};
+// meant to alter what a police says names that police and case here, with the
+// reason; every other case stays compared.
+const ACCEPTED_DIFFS: Record<string, string> = Object.fromEntries(
+  (
+    [
+      [
+        'a push is judged by where it goes, not by the branch checked out',
+        ['git-police.sh on push option naming main', 'git-police.sh on stale push allowed inline'],
+      ],
+      [
+        'a heredoc read by no shell is data',
+        ['git-police.sh on heredoc, unquoted tag'],
+      ],
+      [
+        'a commit is judged where its own segment runs',
+        ['git-police.sh on commit after two cd'],
+      ],
+      [
+        'a directory that cannot be read is UNCHECKED, not judged elsewhere',
+        ['git-police.sh on commit after cd to an echo option', 'git-police.sh on wiki commit', 'git-police.sh on other commit'],
+      ],
+      [
+        'bash would run no push for this spelling',
+        ['git-police.sh on long s spelling push', 'git-police.sh on echo escapes under xpg_echo'],
+      ],
+      [
+        'a forge CLI that fails is reported UNCHECKED instead of exiting 1 in silence',
+        ['mr-police.sh on glab mr with assignee', 'mr-police.sh on gh pr create', 'mr-police.sh on prose in a PR body'],
+      ],
+      [
+        "bash's warning names the line the payload is read on, which moved",
+        ['mr-police.sh on NUL in the command'],
+      ],
+    ] as [string, string[]][]
+  ).flatMap(([reason, cases]) => cases.map((c) => [c, reason])),
+);
 
 interface Scenario {
   name: string;
@@ -172,7 +206,7 @@ function show(r: Result): string {
 function oldVersusNew(o: Outcome): string[] {
   const diffs: string[] = [];
   POLICE.forEach((name, i) => {
-    if (ACCEPTED_DIFFS[name]) return;
+    if (ACCEPTED_DIFFS[`${name} on ${o.c.name}`]) return;
     if (show(o.old[i]!) !== show(o.fresh[i]!)) {
       diffs.push(`${name} on ${label(o)}\n  old: ${show(o.old[i]!)}\n  new: ${show(o.fresh[i]!)}`);
     }

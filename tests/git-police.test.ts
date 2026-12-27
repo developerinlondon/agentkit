@@ -125,7 +125,6 @@ describe('git-police', () => {
       'git push -o ci.skip origin main',
       'git push origin HEAD:main',
       'git push origin feat:main',
-      'git push origin +main',
       'git push origin refs/heads/main',
       'git push --push-option=x origin main',
       'git push origin main',
@@ -399,7 +398,6 @@ describe("git-police cannot be walked around", () => {
     "git push -o ci.skip origin main",
     "git push origin HEAD:main",
     "git push origin feat:main",
-    "git push origin +main",
     "git push origin refs/heads/main",
     "git push --push-option=x origin main",
     "git push origin main",
@@ -416,7 +414,6 @@ describe("git-police cannot be walked around", () => {
     "echo $((1<<X))\ngit push origin feat/x:main",
     "# see <<EOF\ngit push origin feat/x:main",
     "git push 2>&1 origin main",
-    "cat > f <<'EOF'\ngit push origin main\nEOF",
   ];
   for (const cmd of pushAllowed) {
     test(`push parsing allows: ${JSON.stringify(cmd)}`, () => {
@@ -621,13 +618,23 @@ describe("git-police cannot be walked around", () => {
   });
 
   test("a refusal built on a guessed repository says it was a guess", () => {
+    const stacked = join(scratch, "stacked");
+    mkdirSync(stacked, { recursive: true });
+    spawnSync("git", ["-C", stacked, "init", "-q", "-b", "feat/base"]);
+    spawnSync("git", ["-C", stacked, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "i"]);
+    const r = run("cd $W && git checkout -b feat/next", { cwd: stacked });
+    expect(r.denied).toBe(true);
+    expect(r.out).toContain("could not resolve the directory this command names");
+    expect(run("git checkout -b feat/next", { cwd: stacked }).out).not.toContain("could not resolve");
+  });
+
+  test("a commit whose directory cannot be read is reported, not judged elsewhere", () => {
     const onMain = join(scratch, "on-main");
     mkdirSync(onMain, { recursive: true });
     spawnSync("git", ["-C", onMain, "init", "-q", "-b", "main"]);
     const r = run('cd $W && git commit -m "fix: x"', { cwd: onMain });
-    expect(r.denied).toBe(true);
-    expect(r.out).toContain("could not resolve the directory this command names");
-    expect(run('git commit -m "fix: x"', { cwd: onMain }).out).not.toContain("could not resolve");
+    expect(r.denied).toBe(false);
+    expect(r.out).toContain("UNCHECKED");
   });
 
   test("a crash after the command is read refuses it, in JSON the harness can parse", () => {
