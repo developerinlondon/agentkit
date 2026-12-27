@@ -20,6 +20,7 @@ pin the diagrams module.
   `git submodule foreach` and `git rebase --exec`, commands behind `sudo -u` and other wrappers, and
   what follows nested quoted substitutions. `$PWD` and `$(git rev-parse --show-toplevel)` are read
   as the current directory.
+- **The stale-branch check now also sees a bare `git push` followed by a redirect or a pipe.**
 - **mr-police asks the forge of the command that creates**, reads quoted paths and values, uses one
   registry key for `--repo` and the origin URL, and gives a forge ten seconds to answer.
 - **The discard rule refuses less and misses less.** It no longer counts submodules a command does

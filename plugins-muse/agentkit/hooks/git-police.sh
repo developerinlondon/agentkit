@@ -360,8 +360,6 @@ deny_on_protected() {
 	return 0
 }
 
-# 4. Block push when the targeted repo is on a protected branch (even without
-
 # 5. Block creating a branch in a clone that other worktrees share. Another
 #    agent may be working in it, and checkout swaps the tree under them.
 SHARED_BRANCH_OK="${AGENTKIT_ALLOW_SHARED_BRANCH:-}"
@@ -387,6 +385,7 @@ Intentional (nobody else is in this clone): prefix with AGENTKIT_ALLOW_SHARED_BR
 		fi
 	fi
 fi
+# 4. Block push when the targeted repo is on a protected branch (even without
 #    branch name in command) — same origin scoping as rule 3.
 if [[ ${#GP_PUSH_AT[@]} -gt 0 ]]; then
 	deny_on_protected "BLOCKED: You are on 'BRANCH'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_PUSH_AT[@]}"

@@ -479,55 +479,91 @@ function plainWord(word: string): string {
 const protectedName = (name: string) => PROTECTED_BRANCHES.find((b) => b === name.toLowerCase());
 
 // The branch earlier steps leave checked out at dir, or ''.
-function branchLeft({ scope, repo, dir }: Git): string {
+function branchLeft({ scope, repo, dir, walk }: Git): string {
   const top = repo.switched ? repoTop(dir) : undefined;
   if (!top) return '';
   if (scope.safe?.top === top) return scope.safe.name;
-  return repo.sticky?.top === top ? repo.sticky.name : '';
+  return repo.sticky?.top === top && repo.sticky.walk === walk ? repo.sticky.name : '';
 }
 
-function switchTarget(sub: string, args: string[]): { target: string; created: boolean } | null {
-  const creating = sub === 'checkout' ? ['-b', '-B', '--orphan'] : ['-c', '-C', '--create', '--force-create', '--orphan'];
+type Move = { target: string; flag: string; odd: boolean };
+
+const CREATES: Record<string, string[]> = {
+  checkout: ['-b', '-B'],
+  switch: ['-c', '-C', '--create', '--force-create'],
+};
+
+// What a checkout or switch does to the branch: null when it leaves it alone,
+// `odd` when it may move it in a way this cannot follow.
+function readMove(sub: string, args: string[]): Move | null {
   const names: string[] = [];
+  let flag = '';
+  let target = '';
+  let odd = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (creating.includes(arg)) return { target: args[i + 1] ?? '', created: true };
-    if (arg === '--detach') return { target: '(detached)', created: true };
-    if (arg === '--') break;
-    if (sub === 'checkout' && (arg === '-p' || arg === '--patch')) return null;
-    if (arg === '-' || !arg.startsWith('-')) names.push(arg);
+    if (arg === '--') {
+      // Paths after -- are restored, and the branch stays.
+      if (i + 1 < args.length) return null;
+      odd = true;
+    } else if (sub === 'checkout' && (arg === '-p' || arg === '--patch')) return null;
+    else if (CREATES[sub]!.includes(arg)) {
+      flag = arg;
+      target = args[++i] ?? '';
+    } else if (['-q', '--quiet', '-t', '--track', '--no-track'].includes(arg)) continue;
+    else if (arg.startsWith('-')) odd = true;
+    else names.push(arg);
   }
-  return names.length === 1 ? { target: names[0]!, created: false } : null;
+  if (flag) return { target, flag, odd };
+  // Two names to checkout are a source and a path.
+  if (sub === 'checkout' && names.length > 1) return null;
+  if (names.length === 0 && !odd) return null;
+  if (names[0] === 'HEAD') return null;
+  return { target: names[0] ?? '', flag, odd: odd || names.length !== 1 };
 }
 
-// A word git knows as a file, and not as a commit, restores it.
+// A word git has in its index restores that file.
 function restoresFile(dir: string, target: string): boolean {
   if (protectedName(target) || gitOut(dir, ['rev-parse', '--verify', '--quiet', `${target}^{commit}`]) !== null) return false;
   return gitOut(dir, ['ls-files', '--error-unmatch', '--', target]) !== null;
 }
 
-// Notes where a checkout or switch leaves the repository. A move to a protected
-// branch is remembered whatever follows; a move away from one counts only along
-// the && chain, since it can fail.
+// Forgets the branch the chain switched to, so the one checked out is judged.
+function loseBranch(git: Git): void {
+  git.scope.safe = undefined;
+  git.repo.broke = true;
+}
+
+// Other git commands that can leave a different branch checked out.
+function noteOtherMove(sub: string, git: Git): void {
+  const [first = ''] = git.args;
+  const moves =
+    (sub === 'branch' && /^(-[dDmM]|--delete$|--move$)/.test(first)) ||
+    (sub === 'stash' && first === 'branch') ||
+    sub === 'bisect' ||
+    sub === 'symbolic-ref' ||
+    (sub === 'rebase' && git.args.filter((a) => !a.startsWith('-')).length > 1);
+  if (moves) loseBranch(git);
+}
+
+// Notes where a checkout or switch leaves the repository. One form is believed:
+// a plain `git checkout` or `git switch`, in the current shell, to a branch
+// named outright. Anything else that may move the branch only drops what was
+// believed before, which leaves the branch checked out to be judged.
 function noteSwitch(sub: string, git: Git): void {
-  const found = switchTarget(sub, git.args);
-  const top = found?.target ? repoTop(git.dir) : undefined;
-  if (!found || !top) return;
-  let { target } = found;
-  // -b fails on a name that exists, so a variable there names a new branch.
-  if (!found.created && target === '-') {
-    // After a switch earlier in the chain, - leads back to where it started.
-    if (git.scope.safe?.top === top) {
-      git.scope.safe = undefined;
-      return;
-    }
-    target = gitOut(git.dir!, ['rev-parse', '--abbrev-ref', '@{-1}'])?.trim() || '?';
-  } else if (!found.created && /[$`]/.test(target)) target = '?';
-  else if (!found.created && sub === 'checkout' && restoresFile(git.dir!, target)) return;
+  const move = readMove(sub, git.args);
+  const top = move ? repoTop(git.dir) : undefined;
+  if (!move || !top) return;
+  const { target, flag } = move;
   git.repo.switched = true;
+  // -b and -c fail on a name that exists, so a variable there names a new branch.
+  const outright = ['-b', '-c', '--create'].includes(flag) || /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/.test(target);
+  if (move.odd || !git.plain || !outright) return loseBranch(git);
+  if (!flag && sub === 'checkout' && restoresFile(git.dir!, target)) return;
+  git.repo.broke = false;
   const name = protectedName(target);
   if (name) {
-    git.repo.sticky = { top, name };
+    git.repo.sticky = { top, name, walk: git.walk ?? 0 };
     git.scope.safe = undefined;
   } else git.scope.safe = { top, name: target };
 }
@@ -572,7 +608,7 @@ function readPush(git: Git, facts: PushFacts): void {
     else if (word === '--recurse-submodules') {
       if (/^(check|on-demand|only|no)$/.test(words[i + 1] ?? '')) i++;
     } else if (word === '--dry-run') return;
-    else if (/^--(force$|force=|force-w)/i.test(word)) force = true;
+    else if (/^--(forc$|force$|force=|force-w)/i.test(word)) force = true;
     else if (word === '--mirror') many = mirror = true;
     else if (word === '--all' || word === '--branches') many = true;
     else if (word.startsWith('--')) continue;
@@ -594,11 +630,14 @@ function pushFacts(command: string, cwd: string): PushFacts {
   const facts: PushFacts = { force: false, target: '', many: false, pushAt: [], commitAt: [], switched: false };
   if (!/git/i.test(command) || !/push|commit/i.test(command)) return facts;
   warnUnchecked(
-    walkGit(command, cwd, (_kind, sub, git) => {
+    walkGit(command, cwd, (kind, sub, git) => {
       const verb = sub.toLowerCase();
+      // Only what a shell really runs can move the branch.
+      const runs = kind === 'run' || kind === 'script';
       if (verb === 'commit') facts.commitAt.push({ dir: git.dir, on: branchLeft(git) });
       else if (verb === 'push') readPush(git, facts);
-      else if (verb === 'checkout' || verb === 'switch') noteSwitch(verb, git);
+      else if (runs && (verb === 'checkout' || verb === 'switch')) noteSwitch(verb, git);
+      else if (runs) noteOtherMove(verb, git);
       facts.switched ||= git.repo.switched;
     }),
   );

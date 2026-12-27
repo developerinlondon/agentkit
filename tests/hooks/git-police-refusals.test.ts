@@ -210,8 +210,11 @@ describe.each([
     'git checkout -q -B feat/x && git commit -m x && git push -u origin HEAD',
     'git checkout -b "$NAME" && git commit -m x',
     'git switch other && git commit -m x',
-    'git switch --detach && git commit -m x',
-    'git checkout --detach && git commit -m x',
+    'git checkout -b feat/x && git checkout -- sub && git commit -m x',
+    'git checkout -b feat/x && git checkout main sub && git commit -m x',
+    'git checkout -b feat/x && git checkout -p && git commit -m x',
+    'echo $(git checkout main) && git checkout -b feat/y && echo "$(date)" && git commit -m x',
+    'bash -c "git checkout -b feat/x && git commit -m x"',
     'git checkout -b feat/x && git commit -m x && git push',
     'git checkout main; git checkout -b feat/x && git commit -m x',
   ])('allows work on a branch an && chain switched to: %s', async (command) => {
@@ -227,6 +230,9 @@ describe.each([
     'git checkout -b feat/x && git switch - && git commit -m x',
     'git checkout -- sub && git commit -m x',
     'git checkout sub && git commit -m x',
+    'git switch other extra && git commit -m x',
+    'git switch --detach && git commit -m x',
+    'git checkout --detach && git commit -m x',
     '(git checkout -b feat/x) && git commit -m x',
   ])('refuses a commit the switch does not cover: %s', async (command) => {
     await gives('commit', command, main);
@@ -254,8 +260,9 @@ describe.each([
     await gives('from', 'git checkout main && git push');
   });
 
-  test('a variable branch leaves the commit unchecked', async () => {
-    await gives('unchecked', 'git checkout "$B" && git commit -m x', main);
+  test('a variable branch is not believed', async () => {
+    await gives('commit', 'git checkout "$B" && git commit -m x', main);
+    await gives('none', 'git checkout "$B" && git commit -m x');
   });
 
   test('a commit sent to another host is unchecked', async () => {

@@ -99,7 +99,10 @@ Reusable AI agent skills, rules, plugins, hooks, and tools for OpenCode, Claude 
 `bash` script piped in, an alias, a branch or path held in a variable, or a script built by another
 program; a directory it cannot know is reported UNCHECKED. `echo git push origin main` is refused.
 The stale-branch check before a push and the rules at branch creation still use one directory for the
-whole command.
+whole command. A switch to another branch counts only when it is a plain `git checkout` or
+`git switch` joined by `&&`, and a switch to `main` is remembered even after `;`, so
+`git checkout main; git log; git checkout feat/x; git commit` is refused. `git checkout <ref> --
+<file>` naming one untracked file overwrites it without refusal.
 
 The discard rule of `git-police` reads the command text and looks at the tree as it is before the
 command runs. It does not see git run inside `bash -c`, `eval`, `ssh` or `submodule foreach`, through

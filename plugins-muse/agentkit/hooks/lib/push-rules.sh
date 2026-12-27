@@ -10,7 +10,7 @@
 # an earlier switch leaves checked out, or empty to ask the repository.
 agentkit_push_facts() {
 	GP_FORCE=0 GP_PROTECTED="" GP_ALL=0 GP_ORIGIN=0 GP_SWITCHED=0
-	GP_STICKY="" GP_STICKY_TOP=""
+	GP_STICKY="" GP_STICKY_TOP="" GP_STICKY_WALK=""
 	GP_PUSH_AT=() GP_COMMIT_AT=()
 	agentkit_git_segments gp_visit "$1"
 }
@@ -27,9 +27,14 @@ gp_visit() {
 		shift 3
 		gp_push "$dir" "$@"
 		;;
-	checkout | switch)
+	checkout | switch | branch | stash | bisect | rebase | symbolic-ref)
+		# Only what a shell really runs can move the branch.
+		[[ "$1" == run || "$1" == script ]] || return 0
 		shift 2
-		gp_switch "$dir" "$@"
+		case "$1" in
+		checkout | switch) gp_switch "$dir" "$@" ;;
+		*) gp_other_move "$@" ;;
+		esac
 		;;
 	esac
 	return 0
@@ -56,66 +61,96 @@ gp_on() {
 	top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 0
 	if [[ -n "$DG_SAFE" && "$DG_SAFE_TOP" == "$top" ]]; then
 		GP_ON="$DG_SAFE"
-	elif [[ "$GP_STICKY_TOP" == "$top" ]]; then
+	elif [[ "$GP_STICKY_TOP" == "$top" && "$GP_STICKY_WALK" == "$DG_WALK" ]]; then
 		GP_ON="$GP_STICKY"
 	fi
 	return 0
 }
 
-# Notes where a checkout or switch leaves the repository. A move to a protected
-# branch is remembered whatever follows; a move away from one counts only along
-# the && chain, since it can fail.
+# Forgets the branch the chain switched to, so the one checked out is judged.
+gp_lose() {
+	DG_SAFE="" DG_SAFE_TOP="" DG_BROKE=1
+}
+
+# Other git commands that can leave a different branch checked out.
+gp_other_move() {
+	case "$1 ${2:-}" in
+	'branch -'[dDmM]* | 'branch --delete' | 'branch --move' | 'stash branch' | 'bisect '* | 'symbolic-ref '*) gp_lose ;;
+	'rebase '*)
+		local word names=0
+		shift
+		for word in "$@"; do
+			[[ "$word" == -* ]] || names=$((names + 1))
+		done
+		[[ "$names" -lt 2 ]] || gp_lose
+		;;
+	esac
+	return 0
+}
+
+# Notes where a checkout or switch leaves the repository. One form is believed:
+# a plain `git checkout` or `git switch`, in the current shell, to a branch
+# named outright. Anything else that may move the branch only drops what was
+# believed before, which leaves the branch checked out to be judged.
 gp_switch() {
-	local dir="$1" sub="$2" target="" created=0 names=0 top
+	local dir="$1" sub="$2" flag="" target="" odd=0 names=0 top
 	shift 2
 	while [[ $# -gt 0 ]]; do
 		case "$sub $1" in
-		'checkout -b' | 'checkout -B' | 'checkout --orphan' | 'switch -c' | 'switch -C' | 'switch --create' | 'switch --force-create' | 'switch --orphan')
-			target="${2:-}" created=1
-			break
+		*' --')
+			# Paths after -- are restored, and the branch stays.
+			[[ $# -eq 1 ]] || return 0
+			odd=1
 			;;
-		*' --detach') target="(detached)" created=1 && break ;;
-		*' --') break ;;
 		'checkout -p' | 'checkout --patch') return 0 ;;
-		*' -') target="-" names=$((names + 1)) ;;
-		*' -'*) ;;
+		'checkout -b' | 'checkout -B' | 'switch -c' | 'switch -C' | 'switch --create' | 'switch --force-create')
+			flag="$1" target="${2:-}"
+			[[ $# -lt 2 ]] || shift
+			;;
+		*' -q' | *' --quiet' | *' -t' | *' --track' | *' --no-track') ;;
+		*' -'*) odd=1 ;;
 		*)
-			[[ -n "$target" ]] || target="$1"
 			names=$((names + 1))
+			[[ -n "$flag" ]] || target="$1"
 			;;
 		esac
 		shift
 	done
-	[[ -n "$target" && "$dir" != "?" && ( "$created" == 1 || "$names" == 1 ) ]] || return 0
-	top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
-	# -b fails on a name that exists, so a variable there names a new branch.
-	if [[ "$created" == 0 ]]; then
-		# After a switch earlier in the chain, - leads back to where it started.
-		if [[ "$target" == - && -n "$DG_SAFE" && "$DG_SAFE_TOP" == "$top" ]]; then
-			DG_SAFE="" DG_SAFE_TOP=""
-			return 0
-		fi
-		[[ "$target" != - ]] || target=$(git -C "$dir" rev-parse --abbrev-ref '@{-1}' 2>/dev/null || echo "?")
-		case "$target" in
-		*'$'* | *'`'*) target="?" ;;
-		*)
-			# A word git knows as a file, and not as a commit, restores it.
-			if [[ "$sub" == checkout ]] && ! gp_protected "$target" &&
-				! git -C "$dir" rev-parse --verify --quiet "$target^{commit}" >/dev/null 2>&1 &&
-				git -C "$dir" ls-files --error-unmatch -- "$target" >/dev/null 2>&1; then
-				return 0
-			fi
-			;;
-		esac
+	if [[ -z "$flag" ]]; then
+		# Two names to checkout are a source and a path.
+		[[ "$sub" != checkout || "$names" -lt 2 ]] || return 0
+		[[ "$names" -gt 0 || "$odd" == 1 ]] || return 0
+		[[ "$target" != HEAD ]] || return 0
+		[[ "$names" == 1 ]] || odd=1
 	fi
+	[[ "$dir" != "?" ]] || return 0
+	top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
 	GP_SWITCHED=1
+	[[ "$DG_PLAIN" == 1 ]] || odd=1
+	case "$flag" in
+	# -b and -c fail on a name that exists, so a variable there names a new branch.
+	-b | -c | --create) ;;
+	*) [[ "$target" =~ $RE_PLAIN_NAME ]] || odd=1 ;;
+	esac
+	if [[ "$odd" == 1 ]]; then
+		gp_lose
+		return 0
+	fi
+	# A word git has in its index restores that file.
+	if [[ -z "$flag" && "$sub" == checkout ]] && ! gp_protected "$target" &&
+		! git -C "$dir" rev-parse --verify --quiet "$target^{commit}" >/dev/null 2>&1 &&
+		git -C "$dir" ls-files --error-unmatch -- "$target" >/dev/null 2>&1; then
+		return 0
+	fi
+	DG_BROKE=0
 	if gp_protected "$target"; then
-		GP_STICKY="$GP_PROTECTED_NAME" GP_STICKY_TOP="$top" DG_SAFE="" DG_SAFE_TOP=""
+		GP_STICKY="$GP_PROTECTED_NAME" GP_STICKY_TOP="$top" GP_STICKY_WALK="$DG_WALK" DG_SAFE="" DG_SAFE_TOP=""
 	else
 		DG_SAFE="$target" DG_SAFE_TOP="$top"
 	fi
 	return 0
 }
+RE_PLAIN_NAME='^[A-Za-z0-9._/][A-Za-z0-9._/-]*$'
 
 # Sets GP_WORD to $1 without a redirection, reading ${x:-word} and ${x:+word}
 # as word.
@@ -145,7 +180,7 @@ gp_push() {
 			case "${2:-}" in check | on-demand | only | no) shift ;; esac
 			;;
 		--dry-run) return 0 ;;
-		--[fF][oO][rR][cC][eE] | --force=* | --force-w*) force=1 ;;
+		--[fF][oO][rR][cC] | --[fF][oO][rR][cC][eE] | --force=* | --force-w*) force=1 ;;
 		--mirror) many=1 mirror=1 ;;
 		--all | --branches) many=1 ;;
 		--*) ;;

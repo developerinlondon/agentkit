@@ -19,12 +19,14 @@ export type Scope = {
   committed: string[];
   safe?: { top: string; name: string };
 };
-// What earlier steps did to a repository, whatever joined them.
+// What earlier steps did to a repository, whatever joined them. broke: a branch
+// moved where the chain cannot follow it.
 export type Repo = {
   unstaged: Set<string>;
   added: [top: string, path: string][];
-  sticky?: { top: string; name: string };
+  sticky?: { top: string; name: string; walk: number };
   switched: boolean;
+  broke: boolean;
 };
 export type Git = {
   scope: Scope;
@@ -33,12 +35,17 @@ export type Git = {
   args: string[];
   // `-c submodule.recurse`, when the command sets it.
   recurse?: boolean;
+  // git is the segment's first word, outside any subshell or substitution.
+  plain?: boolean;
+  // Which script this is: the command itself, or one handed to another shell.
+  walk?: number;
   warn: (why: string) => void;
 };
-// "run" git leads its segment, directly or behind a known wrapper; "loose" it
-// follows another word; "text" it is in a heredoc body or a script handed to a
-// shell.
-export type Visit = (kind: 'run' | 'loose' | 'text', sub: string, git: Git) => void;
+// "run" git leads its segment, directly or behind a known wrapper; "script" the
+// same inside a script handed to a shell; "loose" it follows another word;
+// "text" it is in a heredoc body.
+export type Kind = 'run' | 'script' | 'loose' | 'text';
+export type Visit = (kind: Kind, sub: string, git: Git) => void;
 
 // Reads that run no repository program.
 export function gitOut(dir: string, args: string[]): string | null {
@@ -233,7 +240,16 @@ const WRAPPERS: Record<string, RegExp> = {
 };
 
 type Script = { text: string; dir: string | null };
-type Walk = { scope: Scope; repo: Repo; warn: (why: string) => void; visit: Visit; queue: Script[]; nested: boolean };
+type Walk = {
+  scope: Scope;
+  repo: Repo;
+  warn: (why: string) => void;
+  visit: Visit;
+  queue: Script[];
+  at: number;
+  depth: number;
+  plain: boolean;
+};
 
 const isGit = (word: string) => /(^|\/)git$/i.test(word);
 const baseName = (word: string) => word.slice(word.lastIndexOf('/') + 1);
@@ -301,7 +317,7 @@ function queueGitRuns(walk: Walk, dir: string | null, sub: string, args: string[
   }
 }
 
-function readGit(walk: Walk, kind: 'run' | 'loose' | 'text', args: string[], from: string | null): void {
+function readGit(walk: Walk, kind: Kind, args: string[], from: string | null): void {
   let dir = from;
   let recurse: boolean | undefined;
   let at = 0;
@@ -320,7 +336,8 @@ function readGit(walk: Walk, kind: 'run' | 'loose' | 'text', args: string[], fro
   if (at >= args.length) return;
   const sub = args[at]!;
   const rest = args.slice(at + 1);
-  walk.visit(kind, sub, { scope: walk.scope, repo: walk.repo, warn: walk.warn, dir, recurse, args: rest });
+  const { scope, repo, warn, plain, at: script } = walk;
+  walk.visit(kind, sub, { scope, repo, warn, dir, recurse, args: rest, plain, walk: script });
   queueGitRuns(walk, dir, sub, rest);
 }
 
@@ -339,7 +356,7 @@ function readCommand(walk: Walk, head: string, args: string[], envDir: boolean):
     while (['-L', '-P', '-e', '--'].includes(args[0]!)) args.shift();
     scope.dir = resolveDir(scope.dir, args[0] ?? shellHome());
   } else if (head === 'popd') scope.dir = null;
-  else if (isGit(head)) readGit(walk, walk.nested ? 'text' : 'run', args, from);
+  else if (isGit(head)) readGit(walk, walk.at > 0 ? 'script' : 'run', args, from);
   else if (/^(bash|sh|zsh|dash|ksh|su|\/.*\/(bash|sh|zsh))$/.test(head)) queueShell(walk, args);
   else if (head === 'eval') {
     if (args.length > 0) walk.queue.push({ text: args.join(' '), dir: scope.dir });
@@ -362,6 +379,7 @@ function readSegment(walk: Walk, raw: string[]): void {
     else break;
   }
   const [head, ...args] = words.slice(at);
+  walk.plain = at === 0 && walk.depth === 0;
   if (head !== undefined) readCommand(walk, head, args, envDir);
   // A wrapper changes directory for its own command only; cd stays.
   if (!['cd', 'pushd', 'popd'].includes(head ?? '')) walk.scope.dir = here;
@@ -377,6 +395,8 @@ function substitution(words: string[], dir: string | null): string | null {
 
 function walkScript(walk: Walk, script: Script): void {
   walk.scope = { dir: script.dir, stash: 0, top: '', addAll: '', committed: [] };
+  walk.depth = 0;
+  walk.repo.broke = false;
   const frames: { words: string[]; scope: Scope }[] = [];
   let words: string[] = [];
   let glue = false;
@@ -388,6 +408,7 @@ function walkScript(walk: Walk, script: Script): void {
   const push = () => {
     frames.push({ words, scope: { ...walk.scope } });
     words = [];
+    walk.depth = frames.length;
   };
   const pop = () => {
     const value = substitution(words, walk.scope.dir);
@@ -396,6 +417,9 @@ function walkScript(walk: Walk, script: Script): void {
     if (!frame) return;
     ({ words } = frame);
     walk.scope = frame.scope;
+    walk.depth = frames.length;
+    // A branch moved inside stays moved, whatever the outer chain believed.
+    if (walk.repo.broke) walk.scope.safe = undefined;
     // The word the substitution stood in ends in the $ that marked it.
     const last = words.at(-1);
     if (value !== null && last?.endsWith('$')) words[words.length - 1] = last.slice(0, -1) + value;
@@ -425,6 +449,7 @@ function walkScript(walk: Walk, script: Script): void {
       // A line break or brace with no words before it joins nothing.
       run();
       Object.assign(walk.scope, { stash: 0, addAll: '', committed: [], safe: undefined });
+      walk.repo.broke = false;
     }
   }
   run();
@@ -436,15 +461,17 @@ export function walkGit(command: string, cwd: string, visit: Visit): string {
   let note = '';
   const walk: Walk = {
     scope: { dir: cwd, stash: 0, top: '', addAll: '', committed: [] },
-    repo: { unstaged: new Set(), added: [], switched: false },
+    repo: { unstaged: new Set(), added: [], switched: false, broke: false },
     warn: (why) => void (note = why),
     visit,
     queue: [{ text: command, dir: cwd }],
-    nested: false,
+    at: 0,
+    depth: 0,
+    plain: false,
   };
   // The queue grows as scripts handed to another shell are met.
   for (let at = 0; at < walk.queue.length; at++) {
-    walk.nested = at > 0;
+    walk.at = at;
     walkScript(walk, walk.queue[at]!);
   }
   return note;

@@ -3,8 +3,10 @@
 # Walks a command segment by segment, following `cd` and `git -C`, and calls a
 # visitor as `visitor <kind> <dir> <subcommand> <args...>` for every git call.
 # kind: "run" git leads the segment, directly or behind a known wrapper;
-# "loose" it follows another word; "text" it is in a heredoc body or a script
-# handed to a shell. dir is "?" once it cannot be known. When DG_OTHER is set it
+# "script" the same inside a script handed to a shell; "loose" it follows
+# another word; "text" it is in a heredoc body. dir is "?" once it cannot be
+# known. DG_PLAIN is 1 when git is the segment's first word, outside any
+# subshell or substitution. When DG_OTHER is set it
 # is called as `$DG_OTHER <name> <dir> <args...>` for gh and glab. Source after
 # lib/shell-tokens.sh.
 
@@ -17,6 +19,7 @@ agentkit_git_segments() {
 	DG_Q_TEXT=("$2") DG_Q_DIR=("$PWD") DG_NESTED=0
 	# The queue grows as scripts handed to another shell are met.
 	while [[ "$at" -lt "${#DG_Q_TEXT[@]}" ]]; do
+		DG_WALK="$at"
 		DG_DIR="${DG_Q_DIR[at]}"
 		dg_walk "${DG_Q_TEXT[at]}" || return 1
 		at=$((at + 1))
@@ -25,7 +28,7 @@ agentkit_git_segments() {
 }
 
 dg_chain_end() {
-	DG_STASH=0 DG_ADDALL="" DG_COMMITTED="" DG_SAFE="" DG_SAFE_TOP=""
+	DG_STASH=0 DG_ADDALL="" DG_COMMITTED="" DG_SAFE="" DG_SAFE_TOP="" DG_BROKE=0
 }
 
 dg_walk() {
@@ -137,6 +140,8 @@ dg_pop() {
 	DG_COMMITTED="${DG_F_COMMITTED[DG_DEPTH]}"
 	DG_SAFE="${DG_F_SAFE[DG_DEPTH]}"
 	DG_SAFE_TOP="${DG_F_SAFE_TOP[DG_DEPTH]}"
+	# A branch moved inside stays moved, whatever the outer chain believed.
+	[[ "$DG_BROKE" == 0 ]] || DG_SAFE="" DG_SAFE_TOP=""
 	# The word the substitution stood in ends in the $ that marked it.
 	if [[ -n "${DG_VALUE:-}" && "$pending" == *'$'$'\003' ]]; then
 		pending="${pending%??}$DG_VALUE"$'\003'
@@ -275,6 +280,8 @@ dg_run() {
 		esac
 		at=$((at + 1))
 	done
+	DG_PLAIN=0
+	[[ "$at" != 0 || "$DG_DEPTH" != 0 ]] || DG_PLAIN=1
 	if [[ "$at" -lt "${#DG_WORDS[@]}" ]]; then
 		dg_command "$env_dir" "$at"
 	fi
@@ -291,7 +298,7 @@ dg_command() {
 	case "$word" in
 	cd | pushd) dg_cd "${rest[@]+"${rest[@]}"}" ;;
 	popd) DG_DIR="?" ;;
-	[gG][iI][tT] | */[gG][iI][tT]) dg_git "$([[ "$DG_NESTED" == 0 ]] && echo run || echo text)" "$env_dir" "${rest[@]+"${rest[@]}"}" ;;
+	[gG][iI][tT] | */[gG][iI][tT]) dg_git "$([[ "$DG_NESTED" == 0 ]] && echo run || echo script)" "$env_dir" "${rest[@]+"${rest[@]}"}" ;;
 	bash | sh | zsh | dash | ksh | su | */bash | */sh | */zsh) dg_shell "${rest[@]+"${rest[@]}"}" ;;
 	eval) [[ "${#rest[@]}" -eq 0 ]] || dg_queue "${rest[*]}" "$DG_DIR" ;;
 	ssh | */ssh) dg_ssh "${rest[@]+"${rest[@]}"}" ;;

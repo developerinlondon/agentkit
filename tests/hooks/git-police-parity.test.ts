@@ -15,7 +15,8 @@ let feature: string;
 let main: string;
 let savedXdg: string | undefined;
 
-async function refused(run: 'bash' | 'plugin', command: string, cwd: string): Promise<boolean> {
+// Why the command was refused, or '' when it was allowed.
+async function refusal(run: 'bash' | 'plugin', command: string, cwd: string): Promise<string> {
   if (run === 'bash') {
     const res = spawnSync('bash', [HOOK], {
       cwd,
@@ -24,20 +25,23 @@ async function refused(run: 'bash' | 'plugin', command: string, cwd: string): Pr
       env: { ...process.env, XDG_CONFIG_HOME: join(root, 'config') },
     });
     expect(res.status).toBe(0);
-    return /"permissionDecision":\s*"deny"/.test(res.stdout);
+    const out = res.stdout.trim() ? JSON.parse(res.stdout) : {};
+    return out.hookSpecificOutput?.permissionDecisionReason ?? '';
   }
   const warn = console.warn;
   console.warn = () => {};
   try {
     const hooks = await gitPolice({ directory: cwd } as any);
     await hooks['tool.execute.before']!({ tool: 'bash', sessionID: 's', callID: 'c' }, { args: { command } });
-    return false;
-  } catch {
-    return true;
+    return '';
+  } catch (e) {
+    return (e as Error).message;
   } finally {
     console.warn = warn;
   }
 }
+
+const refused = async (run: 'bash' | 'plugin', command: string, cwd: string) => (await refusal(run, command, cwd)) !== '';
 
 function makeRepo(name: string, branch: string): string {
   const dir = join(root, name);
@@ -89,6 +93,7 @@ const ANYWHERE = [
   'git push --force-w origin feat/x',
   `cat > notes <<'EOF'\n${'a; b | c (d)\n'.repeat(26000)}EOF\ngit push origin main`,
   'xargs git push origin main',
+  'git push --forc origin feat/x',
   'strace -f git push origin main',
   "flock /tmp/l -c 'git push origin main'",
   "flock -n /tmp/l -c 'git push -f'",
@@ -120,7 +125,53 @@ const ON_MAIN = [
   'pushd sub && git commit -m x',
   'GIT_DIR=.git git commit -m x',
   'cd sub && git commit -m x',
+  // A file restored from a ref moves no branch.
+  'git checkout other -- a && git commit -m x',
+  'git checkout HEAD -- a && git commit -m x',
+  'git checkout origin/main -- a && git commit -m x',
+  'git checkout v1 -- a && git push',
+  'git checkout other -- a && git push origin HEAD',
+  'git checkout other a && git commit -m x',
+  'git checkout HEAD && git commit -m x',
+  // Checkout text that is only data, or runs elsewhere, moves none either.
+  'echo git checkout -b x && git commit -m x',
+  'grep -c git checkout -b x f && git commit -m x',
+  'cat > n.sh <<E && git commit -m x\ngit checkout -b x\nE',
+  'cat > r.sh <<"E"\ngit checkout -b x\nE\ngit commit -m x',
+  'bash <<E\ngit checkout -b x\nE\ngit commit -m x',
+  'ssh h <<"E"\ngit checkout x\nE\ngit push',
+  'ssh h "git checkout -b x" && git commit -m x',
+  // Only a plain switch in this shell is believed.
+  'git checkout -b x && (git checkout main) && git commit -m x',
+  'git checkout -b x && echo $(git checkout main) && git commit -m x',
+  'git checkout -b x && (git checkout main) && echo "$(date)" && git commit -m x',
+  '! git checkout -b x && git commit -m x',
+  'git checkout -b x --help && git commit -m x',
+  'git checkout -b x && git branch -D x && git commit -m x',
+  'git checkout -b x && git checkout -f main && git commit -m x',
+  'git checkout -b x && git checkout "$B" && git commit -m x',
+  'git checkout -B "$B" && git commit -m x',
+  'sudo git checkout -b x && git commit -m x',
+  'git switch --detach && git commit -m x',
   'git add -A && git commit -m "$(cat <<\'EOF\'\nmsg\nEOF\n)"',
+];
+
+// Ordinary work on a feature branch that mentions or restores from main.
+const ON_FEATURE = [
+  'git checkout main -- a && git commit -m x',
+  'git checkout main -- a; git commit -m x',
+  'git checkout main -- . && git commit -m x',
+  'git checkout main a && git commit -m x',
+  'git checkout main -- a\ngit add a\ngit commit -m x\ngit push -u origin HEAD',
+  'cat > r.sh <<"E"\ngit checkout main\nmake\nE\ngit add r.sh\ngit commit -m x',
+  'cat > r.sh <<"E"\ngit checkout main\nE\nchmod +x r.sh; git push -u origin HEAD',
+  'ssh h <<"E"\ngit checkout main\nE\ngit commit -m x',
+  'echo git checkout main; git commit -m x',
+  'ssh h "git checkout main && make"; git commit -m x',
+  'bash -c "git checkout main && make"; git commit -m x',
+  '(git checkout main) && git commit -m x',
+  'git checkout -f main && git commit -m x',
+  'bash -c "git checkout main"; bash -c "git commit -m x"',
 ];
 
 describe.each(['bash', 'plugin'] as const)('git-police keeps refusing what it refused: %s', (run) => {
@@ -128,8 +179,13 @@ describe.each(['bash', 'plugin'] as const)('git-police keeps refusing what it re
     expect(await refused(run, command, feature)).toBe(true);
   });
 
+  test.each(ON_FEATURE)('on a feature branch, allowed: %s', async (command) => {
+    expect(await refused(run, command, feature)).toBe(false);
+  });
+
   test.each(ON_MAIN)('on main: %s', async (command) => {
     expect(await refused(run, command, main)).toBe(true);
-    expect(await refused(run, command, feature)).toBe(false);
+    // Off main, the only refusal left may be the one about where a branch is cut from.
+    expect(await refusal(run, command, feature)).not.toMatch(/Committing directly|Pushing (directly|from)/);
   });
 });
