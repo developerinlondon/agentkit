@@ -1,16 +1,18 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034 # several DG_ variables are read by the visitors.
 # Walks a command segment by segment, following `cd` and `git -C`, and calls a
 # visitor as `visitor <kind> <dir> <subcommand> <args...>` for every git call.
 # kind: "run" git leads the segment, "loose" it follows another word (sudo,
 # xargs, timeout), "text" it is a line of a heredoc body. dir is "?" once it
 # cannot be known. Source after lib/shell-tokens.sh.
 
-# DG_STASH is what an &&-joined `git stash` has saved: 0 nothing, 1 tracked, 2
-# untracked as well; the visitor sets it.
+# DG_STASH is what an &&-joined step has saved: 0 nothing, 1 tracked, 2
+# untracked as well. It, DG_ADDALL and DG_COMMITTED are the visitor's to set and
+# last only along an && chain. DG_C_RECURSE carries `-c submodule.recurse`.
 agentkit_git_segments() {
 	local rec pending="" glue=0 complete=0 DG_VISIT="$1"
-	DG_DIR="$PWD" DG_STASH=0 DG_STASH_TOP="" DG_DEPTH=0 DG_TICK=0
-	DG_F_WORDS=() DG_F_DIR=() DG_F_STASH=() DG_F_TOP=()
+	DG_DIR="$PWD" DG_STASH=0 DG_STASH_TOP="" DG_ADDALL="" DG_COMMITTED="" DG_C_RECURSE="" DG_DEPTH=0 DG_TICK=0
+	DG_F_WORDS=() DG_F_DIR=() DG_F_STASH=() DG_F_TOP=() DG_F_ADDALL=() DG_F_COMMITTED=()
 	while IFS= read -r -d $'\002' rec; do
 		case "$rec" in
 		$'\007') complete=1 ;;
@@ -67,7 +69,7 @@ dg_operator() {
 		fi
 		dg_run "$pending"
 		pending=""
-		DG_STASH=0
+		DG_STASH=0 DG_ADDALL="" DG_COMMITTED=""
 		;;
 	esac
 	return 0
@@ -78,6 +80,8 @@ dg_push() {
 	DG_F_DIR[DG_DEPTH]="$DG_DIR"
 	DG_F_STASH[DG_DEPTH]="$DG_STASH"
 	DG_F_TOP[DG_DEPTH]="$DG_STASH_TOP"
+	DG_F_ADDALL[DG_DEPTH]="$DG_ADDALL"
+	DG_F_COMMITTED[DG_DEPTH]="$DG_COMMITTED"
 	DG_DEPTH=$((DG_DEPTH + 1))
 	pending=""
 }
@@ -90,6 +94,8 @@ dg_pop() {
 	DG_DIR="${DG_F_DIR[DG_DEPTH]}"
 	DG_STASH="${DG_F_STASH[DG_DEPTH]}"
 	DG_STASH_TOP="${DG_F_TOP[DG_DEPTH]}"
+	DG_ADDALL="${DG_F_ADDALL[DG_DEPTH]}"
+	DG_COMMITTED="${DG_F_COMMITTED[DG_DEPTH]}"
 }
 
 dg_unchecked() {
@@ -103,7 +109,7 @@ dg_resolve() {
 	DG_RESOLVED="?"
 	# shellcheck disable=SC2088 # the tilde is matched as text, then expanded here.
 	case "$path" in
-	'' | *'$'* | *'`'* | *'*'* | *'?'* | *'['*) return 0 ;;
+	'' | *'$'* | *'`'*) return 0 ;;
 	'~') path="${HOME:-}" ;;
 	'~/'*) path="${HOME:-}/${path#??}" ;;
 	'~'*) return 0 ;;
@@ -138,6 +144,21 @@ dg_words() {
 	done
 }
 
+# Sets DG_AT past the options of wrapper $1, which start at word $2, and past
+# the duration timeout takes.
+dg_options() {
+	local wrapper="$1"
+	DG_AT="$2"
+	while [[ "$DG_AT" -lt "${#DG_WORDS[@]}" && "${DG_WORDS[DG_AT]}" == -* ]]; do
+		case "$wrapper ${DG_WORDS[DG_AT]}" in
+		'sudo -'[ugChprtUD] | 'env -'[uC] | 'nice -n' | 'timeout -'[ks]) DG_AT=$((DG_AT + 2)) ;;
+		*) DG_AT=$((DG_AT + 1)) ;;
+		esac
+	done
+	[[ "$wrapper" != timeout ]] || DG_AT=$((DG_AT + 1))
+	return 0
+}
+
 dg_run() {
 	local -a DG_WORDS
 	local at=0 word env_dir=0
@@ -146,7 +167,12 @@ dg_run() {
 		word="${DG_WORDS[at]}"
 		case "$word" in
 		GIT_DIR=* | GIT_WORK_TREE=*) env_dir=1 ;;
-		[A-Za-z_]*=* | env | command | builtin | exec | time | nohup | sudo) ;;
+		sudo | env | time | nice | timeout)
+			dg_options "$word" $((at + 1))
+			at="$DG_AT"
+			continue
+			;;
+		[A-Za-z_]*=* | command | builtin | exec | nohup | coproc) ;;
 		then | do | else | if | elif | while | until | '!') ;;
 		*) break ;;
 		esac
@@ -194,8 +220,6 @@ dg_cd() {
 	done
 	if [[ $# -eq 0 ]]; then
 		dg_resolve "$DG_DIR" "${HOME:-}"
-	elif [[ "$1" == - ]]; then
-		DG_RESOLVED="?"
 	else
 		dg_resolve "$DG_DIR" "$1"
 	fi
@@ -206,6 +230,7 @@ dg_git() {
 	local kind="$1" dir="$DG_DIR"
 	[[ "$2" == 0 ]] || dir="?"
 	shift 2
+	DG_C_RECURSE=""
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
 		-C)
@@ -213,7 +238,14 @@ dg_git() {
 			dir="$DG_RESOLVED"
 			shift
 			;;
-		-c | --namespace | --config-env) shift ;;
+		-c)
+			case "${2:-}" in
+			submodule.recurse=true | submodule.recurse) DG_C_RECURSE=1 ;;
+			submodule.recurse=false) DG_C_RECURSE=0 ;;
+			esac
+			shift
+			;;
+		--namespace | --config-env) shift ;;
 		--git-dir | --work-tree)
 			dir="?"
 			shift

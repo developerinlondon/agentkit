@@ -1,6 +1,6 @@
 import type { PluginInput } from '@opencode-ai/plugin';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -180,7 +180,8 @@ function tokenize(command: string): Item[] {
   let words: string[] = [];
   let word: string | null = null;
   let quote = '';
-  let reopen = false;
+  // Open substitutions and parens, so the right one ends a quoted substitution.
+  const open: ('quoted' | 'tick' | 'paren')[] = [];
   let ansi = false;
   const put = (c: string) => void (word = (word ?? '') + c);
   const endWord = () => {
@@ -205,7 +206,7 @@ function tokenize(command: string): Item[] {
       } else if (quote === '"' && (c === '`' || (c === '$' && next === '('))) {
         flush('(q');
         quote = '';
-        reopen = true;
+        open.push(c === '`' ? 'tick' : 'quoted');
         if (c === '$') i++;
       } else if (quote === '"' && c === '\\') {
         i++;
@@ -223,7 +224,7 @@ function tokenize(command: string): Item[] {
       }
       const tag = /^-?[ \t]*([^ \t\n;|&)]*)/.exec(command.slice(i + 2))!;
       const first = words[0] ?? '';
-      const message = ['git', 'gh', 'glab'].includes(first) || (reopen && first === 'cat');
+      const message = ['git', 'gh', 'glab'].includes(first) || (open.length > 0 && first === 'cat');
       heredocs.push({ tag: tag[1]!.replace(/['"\\]/g, ''), text: !message });
       i += 1 + tag[0].length;
     } else if (c === '\n' && heredocs.length > 0) {
@@ -255,10 +256,16 @@ function tokenize(command: string): Item[] {
     ) {
       put(c);
     } else if (';|&(){}`\n'.includes(c)) {
-      if (reopen && (c === '`' || c === ')')) {
+      const top = open.at(-1);
+      let back = false;
+      if (top !== undefined) {
+        if (c === '(') open.push('paren');
+        else if (c === ')' && top !== 'tick') back = open.pop() === 'quoted';
+        else if (c === '`' && top === 'tick') back = open.pop() !== undefined;
+      }
+      if (back) {
         flush(')q');
         quote = '"';
-        reopen = false;
         put('');
       } else if ((c === '&' || c === '|') && next === c) {
         i++;
@@ -272,15 +279,27 @@ function tokenize(command: string): Item[] {
 }
 
 // dir is null once it cannot be known. stash is what an &&-joined `git stash`
-// has saved: 0 nothing, 1 tracked, 2 untracked as well.
-type Scope = { dir: string | null; stash: number; top: string };
-type Git = { scope: Scope; dir: string | null; args: string[]; warn: (why: string) => void };
+// has saved: 0 nothing, 1 tracked, 2 untracked as well. Like addAll and
+// committed it lasts along an && chain.
+type Scope = { dir: string | null; stash: number; top: string; addAll: string; committed: string[] };
+// What earlier steps did to a repository, whatever joined them.
+type Repo = { unstaged: Set<string>; added: [top: string, path: string][] };
+type Git = {
+  scope: Scope;
+  repo: Repo;
+  dir: string | null;
+  args: string[];
+  // `-c submodule.recurse`, when the command sets it.
+  recurse?: boolean;
+  warn: (why: string) => void;
+};
 // "run" git leads its segment, "loose" it follows another word (sudo, xargs),
 // "text" it is a line of a heredoc body.
 type Visit = (kind: 'run' | 'loose' | 'text', sub: string, git: Git) => void;
 
+// Reads that run no repository program.
 function gitOut(dir: string, args: string[]): string | null {
-  const result = spawnSync('git', ['-C', dir, ...args], {
+  const result = spawnSync('git', ['-C', dir, '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
     timeout: 5000,
     encoding: 'utf-8',
     env: { ...process.env, LC_ALL: 'C' },
@@ -297,9 +316,12 @@ function isDirectory(path: string): boolean {
   }
 }
 
+// What the shell expands ~ to; homedir() is fixed when the process starts.
+const shellHome = () => process.env.HOME || homedir();
+
 function resolveDir(base: string | null, path: string): string | null {
-  if (!path || /[$`*?[]/.test(path) || /^~[^/]/.test(path)) return null;
-  const expanded = path.replace(/^~(?=\/|$)/, homedir());
+  if (!path || /[$`]/.test(path) || /^~[^/]/.test(path)) return null;
+  const expanded = path.replace(/^~(?=\/|$)/, shellHome());
   if (!isAbsolute(expanded) && base === null) return null;
   const full = isAbsolute(expanded) ? expanded : join(base!, expanded);
   return isDirectory(full) ? full : null;
@@ -355,35 +377,114 @@ function topOf({ dir, warn }: Git): string | null {
   return gitOut(dir, ['rev-parse', '--show-toplevel'])?.trim() ?? null;
 }
 
-// "unstaged" counts worktree changes only; "all" counts the index too.
-function judgeTracked(git: Git, mode: 'all' | 'unstaged', specs: string[] = []): void {
+type Mode = 'all' | 'unstaged' | 'staged';
+
+// The ref a command takes content from, when the text names it.
+function sourceRef(word: string | undefined): string | undefined {
+  if (!word || /[$`]/.test(word)) return undefined;
+  return word === '-' ? '@{-1}' : word;
+}
+
+const lines = (out: string | null) => (out ?? '').split('\n').filter(Boolean);
+
+// A submodule is left alone unless the command recurses into it.
+function ignoredSubmodules(git: Git, top: string): 'all' | 'none' {
+  const { has } = readArgs(git.args, '', []);
+  if (!existsSync(join(top, '.gitmodules')) || has('--no-recurse-submodules')) return 'all';
+  if (has('--recurse-submodules')) return 'none';
+  const configured = () => gitOut(git.dir!, ['config', '--type=bool', 'submodule.recurse'])?.trim() === 'true';
+  return (git.recurse ?? configured()) ? 'none' : 'all';
+}
+
+// Tracked changes the command would lose. A deletion holds no content, so
+// restoring the file loses nothing.
+function changed(git: Git, top: string, mode: Mode, specs: string[]): string[] {
+  const status = ['-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=no'];
+  const out = gitOut(git.dir!, [...status, `--ignore-submodules=${ignoredSubmodules(git, top)}`, '--', ...specs]);
+  if (out === null) {
+    git.warn(`git status failed in ${top}`);
+    return [];
+  }
+  return lines(out).flatMap((line) => {
+    const state = line.slice(0, 2);
+    let path = line.slice(3);
+    if (state === ' D') return [];
+    if (state === 'D ') {
+      // A file left at a removed path is in no commit.
+      path = path.replace(/^"|"$/g, '');
+      if (!existsSync(join(top, path))) return [];
+    }
+    if (mode === 'unstaged' && (line[1] === ' ' || line[1] === 'D')) return [];
+    if (mode === 'staged' && line[0] === ' ') return [];
+    return [path];
+  });
+}
+
+// Untracked files that the source ref tracks, under the given paths.
+function overwritten(git: Git, top: string, ref: string, specs: string[]): string[] {
+  const diff = ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', '--diff-filter=A', 'HEAD', ref];
+  const present = lines(gitOut(git.dir!, [...diff, '--', ...specs])).filter((path) => existsSync(join(top, path)));
+  if (present.length === 0) return [];
+  const list = ['-c', 'core.quotePath=false', '--literal-pathspecs', 'ls-files', '--others', '--exclude-standard'];
+  return lines(gitOut(top, [...list, '--', ...present]));
+}
+
+function judgeTracked(git: Git, mode: Mode, specs: string[] = [], source?: string): void {
   const top = topOf(git);
-  if (top === null || (git.scope.stash >= 1 && git.scope.top === top)) return;
-  const status = ['--no-optional-locks', '-c', 'core.quotePath=false', 'status', '--porcelain', '--untracked-files=no'];
-  const out = gitOut(git.dir!, [...status, '--', ...specs]);
-  if (out === null) return git.warn(`git status failed in ${top}`);
-  const lines = out.split('\n').filter((l) => l && (mode === 'all' || l[1] !== ' '));
-  refuseDiscard(top, lines.map((l) => l.slice(3)));
+  if (top === null) return;
+  const { scope, repo } = git;
+  const stashed = scope.top === top ? scope.stash : 0;
+  const lost: string[] = [];
+  if (stashed < 1) {
+    const widened: Mode = mode === 'unstaged' && repo.unstaged.has(top) ? 'all' : mode;
+    lost.push(...changed(git, top, widened, specs));
+    if (specs.length === 0 && widened !== 'unstaged' && !scope.committed.includes(top)) {
+      lost.push(...repo.added.filter(([at]) => at === top).map(([, path]) => path));
+    }
+  }
+  if (source !== undefined && stashed < 2) lost.push(...overwritten(git, top, source, specs));
+  refuseDiscard(top, lost);
+}
+
+// A path that exists is read as written, so brackets in a file name stay a file.
+function isBroad(dir: string | null, spec: string): boolean {
+  if (isAbsolute(spec) || dir !== null) {
+    const path = isAbsolute(spec) ? spec : join(dir!, spec);
+    if (existsSync(path)) return isDirectory(path);
+  }
+  return spec === '.' || spec === '..' || spec.endsWith('/') || /[*?[]/.test(spec) || spec.startsWith(':');
 }
 
 // Directories, globs and magic pathspecs; a file named on its own is a
 // deliberate revert.
-function judgePaths(git: Git, mode: 'all' | 'unstaged', specs: string[]): void {
+function judgePaths(git: Git, mode: Mode, specs: string[], source?: string): void {
   const broad = specs.filter((spec) => {
     if (/[$`]/.test(spec)) {
       git.warn(`the path ${spec} is only known to the shell`);
       return false;
     }
-    if (spec === '.' || spec === '..' || spec.endsWith('/') || /[*?[]/.test(spec) || spec.startsWith(':')) return true;
-    if (isAbsolute(spec)) return isDirectory(spec);
-    return git.dir !== null && isDirectory(join(git.dir, spec));
+    return isBroad(git.dir, spec);
   });
-  if (broad.length > 0) judgeTracked(git, mode, broad);
+  if (broad.length > 0) judgeTracked(git, mode, broad, source);
 }
+
+const repoTop = (dir: string | null) => (dir === null ? undefined : gitOut(dir, ['rev-parse', '--show-toplevel'])?.trim());
 
 function judgeReset(git: Git): void {
   const end = git.args.indexOf('--');
-  if (git.args.slice(0, end < 0 ? undefined : end).includes('--hard')) judgeTracked(git, 'all');
+  const args = git.args.slice(0, end < 0 ? undefined : end);
+  const named = args.findLast((a) => /^--(ha|har|hard|merge|soft|keep)$/.test(a))?.slice(2) ?? 'mixed';
+  const kind = named.startsWith('ha') ? 'hard' : named;
+  const ref = args.find((a) => !a.startsWith('-'));
+  if (kind === 'hard') judgeTracked(git, 'all', [], sourceRef(ref));
+  else if (kind === 'merge') judgeTracked(git, 'staged');
+  else if (kind !== 'keep') {
+    const top = repoTop(git.dir);
+    if (!top) return;
+    if (kind === 'mixed') git.repo.unstaged.add(top);
+    // Stepping back over the commit that saved the work unsaves it.
+    if (ref && ref !== 'HEAD' && git.scope.committed.includes(top)) git.scope.stash = 0;
+  }
 }
 
 function judgeCheckout(git: Git): void {
@@ -391,9 +492,13 @@ function judgeCheckout(git: Git): void {
   if (has('-p', '--patch')) return;
   if (has('--pathspec-from-file')) return git.warn('its paths come from a file');
   const force = has('-f', '--force');
-  if (after.length > 0) judgePaths(git, before.length > 0 ? 'all' : 'unstaged', after);
-  else if (before.length > 0) checkoutArgs(git, force, before);
-  else if (force) judgeTracked(git, 'all');
+  if (after.length > 0) {
+    judgePaths(git, before.length > 0 ? 'all' : 'unstaged', after, sourceRef(before[0]));
+  } else if (before.length > 0) {
+    // A lone variable is a branch to switch to, which discards nothing.
+    if (!force && before.length === 1 && /[$`]/.test(before[0]!) && !before[0]!.endsWith('/')) return;
+    checkoutArgs(git, force, before);
+  } else if (force) judgeTracked(git, 'all');
 }
 
 // Without --, git takes a leading commit as the source and the rest as paths.
@@ -402,22 +507,60 @@ function checkoutArgs(git: Git, force: boolean, args: string[]): void {
   const isRef =
     first === '-' || (git.dir !== null && gitOut(git.dir, ['rev-parse', '--verify', '--quiet', `${first}^{commit}`]) !== null);
   if (!isRef) judgePaths(git, 'unstaged', args);
-  else if (rest.length > 0) judgePaths(git, 'all', rest);
-  else if (force) judgeTracked(git, 'all');
+  else if (rest.length > 0) judgePaths(git, 'all', rest, sourceRef(first));
+  else if (force) judgeTracked(git, 'all', [], sourceRef(first));
 }
 
 function judgeSwitch(git: Git): void {
-  if (readArgs(git.args, 'cC', []).has('-f', '--force', '--discard-changes')) judgeTracked(git, 'all');
+  const { before, has } = readArgs(git.args, 'cC', []);
+  if (has('-f', '--force', '--discard-changes')) judgeTracked(git, 'all', [], sourceRef(before[0]));
 }
 
 function judgeRestore(git: Git): void {
-  const { before, after, has } = readArgs(git.args, 's', ['--source']);
+  const { flags, before, after, has } = readArgs(git.args, 's', ['--source']);
   if (has('-p', '--patch')) return;
   if (has('--pathspec-from-file')) return git.warn('its paths come from a file');
   const index = has('-S', '--staged');
-  if (index && !has('-W', '--worktree')) return;
+  if (index && !has('-W', '--worktree')) {
+    const top = repoTop(git.dir);
+    if (top) git.repo.unstaged.add(top);
+    return;
+  }
   const specs = [...before, ...after];
-  if (specs.length > 0) judgePaths(git, index || has('-s', '--source') ? 'all' : 'unstaged', specs);
+  const source = flags.find(([name]) => name === '-s' || name === '--source')?.[1];
+  const mode: Mode = index || has('-s', '--source') ? 'all' : 'unstaged';
+  if (specs.length > 0) judgePaths(git, mode, specs, sourceRef(source));
+}
+
+// Records the untracked files an add makes tracked, which a later discard of
+// the whole tree would then delete.
+function noteAdd({ scope, repo, dir, args }: Git): void {
+  const { before, after, has } = readArgs(args, '', []);
+  if (has('-n', '--dry-run', '-u', '--update', '-p', '--patch', '-i', '--interactive', '-e', '--edit')) return;
+  const specs = [...before, ...after];
+  const all = has('-A', '--all');
+  const top = all || specs.length > 0 ? repoTop(dir) : undefined;
+  if (!top) return;
+  const atTop = specs.join(' ') === '.' && gitOut(dir!, ['rev-parse', '--show-prefix'])?.trim() === '';
+  if (specs.length === 0 || atTop) scope.addAll = top;
+  const list = ['-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', '--full-name'];
+  const out = gitOut(specs.length === 0 ? top : dir!, [...list, '--', ...specs]);
+  repo.added.push(...lines(out).map((path): [string, string] => [top, path]));
+}
+
+// A commit of every change, chained before a discard, saves what a stash would.
+function noteCommit({ scope, dir, args }: Git): void {
+  const valued = ['--message', '--file', '--author', '--date', '--trailer', '--reuse-message', '--template'];
+  const { before, after, has } = readArgs(args, 'mFCct', valued);
+  if (has('--dry-run', '-p', '--patch', '--interactive', '-i', '--include', '-o', '--only')) return;
+  if (before.length + after.length > 0) return;
+  const top = repoTop(dir);
+  if (!top) return;
+  scope.committed = [...scope.committed, top];
+  const level = scope.addAll === top ? 2 : has('-a', '--all') ? 1 : 0;
+  if (level === 0) return;
+  scope.stash = scope.top === top ? Math.max(scope.stash, level) : level;
+  scope.top = top;
 }
 
 function judgeClean(git: Git): void {
@@ -440,6 +583,10 @@ function judgeClean(git: Git): void {
 // Records a stash that takes the whole tree; one limited to paths or to part
 // of the changes protects nothing here.
 function noteStash({ scope, dir, args }: Git): void {
+  if (['pop', 'apply', 'drop', 'clear', 'branch'].includes(args[0] ?? '')) {
+    scope.stash = 0;
+    return;
+  }
   const verb = args[0] === 'push' || args[0] === 'save' ? args[0] : '';
   const { before, after, has } = readArgs(args.slice(verb ? 1 : 0), 'm', ['--message']);
   if (has('-p', '-S', '--patch', '--staged', '--pathspec-from-file')) return;
@@ -453,6 +600,8 @@ function noteStash({ scope, dir, args }: Git): void {
 
 const DISCARD_JUDGES: Record<string, (git: Git) => void> = {
   stash: noteStash,
+  add: noteAdd,
+  commit: noteCommit,
   reset: judgeReset,
   checkout: judgeCheckout,
   switch: judgeSwitch,
@@ -460,7 +609,23 @@ const DISCARD_JUDGES: Record<string, (git: Git) => void> = {
   clean: judgeClean,
 };
 
-const PREFIX_WORD = /^([A-Za-z_]\w*=.*|env|command|builtin|exec|time|nohup|sudo|then|do|else|if|elif|while|until|!)$/s;
+const PREFIX_WORD = /^([A-Za-z_]\w*=.*|command|builtin|exec|nohup|coproc|then|do|else|if|elif|while|until|!)$/s;
+
+// Wrappers, each with the options that take a separate value.
+const WRAPPERS: Record<string, RegExp> = {
+  sudo: /^-[ugChprtUD]$/,
+  env: /^-[uC]$/,
+  time: /^$/,
+  nice: /^-n$/,
+  timeout: /^-[ks]$/,
+};
+
+// Past a wrapper's options, and past the duration timeout takes.
+function skipOptions(wrapper: string, words: string[], from: number): number {
+  let at = from;
+  while (words[at]?.startsWith('-')) at += WRAPPERS[wrapper]!.test(words[at]!) ? 2 : 1;
+  return wrapper === 'timeout' ? at + 1 : at;
+}
 
 const isGit = (word: string) => /(^|\/)git$/i.test(word);
 
@@ -474,42 +639,50 @@ function withoutRedirects(raw: string[]): string[] {
 }
 
 // One segment: follow `cd`, and hand every git call to the visitor.
-function readSegment(raw: string[], scope: Scope, warn: (why: string) => void, visit: Visit): void {
+function readSegment(raw: string[], base: Omit<Git, 'dir' | 'args'>, visit: Visit): void {
+  const { scope } = base;
   const words = withoutRedirects(raw);
   let at = 0;
   let envDir = false;
-  while (at < words.length && PREFIX_WORD.test(words[at]!)) {
-    envDir ||= /^GIT_(DIR|WORK_TREE)=/.test(words[at]!);
-    at++;
+  while (at < words.length) {
+    const word = words[at]!;
+    if (Object.hasOwn(WRAPPERS, word)) at = skipOptions(word, words, at + 1);
+    else if (PREFIX_WORD.test(word)) {
+      envDir ||= /^GIT_(DIR|WORK_TREE)=/.test(word);
+      at++;
+    } else break;
   }
   const [head, ...args] = words.slice(at);
   const from = envDir ? null : scope.dir;
   if (head === 'cd') {
     while (['-L', '-P', '-e', '--'].includes(args[0]!)) args.shift();
-    scope.dir = args[0] === '-' ? null : resolveDir(scope.dir, args[0] ?? homedir());
+    scope.dir = resolveDir(scope.dir, args[0] ?? shellHome());
   } else if (head === 'pushd' || head === 'popd') {
     scope.dir = null;
   } else if (head !== undefined && isGit(head)) {
-    readGit('run', args, { scope, dir: from, args: [], warn }, visit);
+    readGit('run', args, { ...base, dir: from, args: [] }, visit);
   } else {
     const found = args.findIndex(isGit);
-    if (found >= 0) readGit('loose', args.slice(found + 1), { scope, dir: from, args: [], warn }, visit);
+    if (found >= 0) readGit('loose', args.slice(found + 1), { ...base, dir: from, args: [] }, visit);
   }
 }
 
 function readGit(kind: 'run' | 'loose' | 'text', args: string[], git: Git, visit: Visit): void {
-  let { dir } = git;
+  let { dir, recurse } = git;
   let at = 0;
   for (; at < args.length && args[at]!.startsWith('-'); at++) {
     const arg = args[at]!;
     if (arg === '-C') dir = resolveDir(dir, args[++at] ?? '');
-    else if (['-c', '--namespace', '--config-env'].includes(arg)) at++;
+    else if (arg === '-c') {
+      const set = /^submodule\.recurse(?:=(true|false))?$/.exec(args[++at] ?? '');
+      if (set) recurse = set[1] !== 'false';
+    } else if (['--namespace', '--config-env'].includes(arg)) at++;
     else if (arg === '--git-dir' || arg === '--work-tree') {
       dir = null;
       at++;
     } else if (/^--(git-dir|work-tree)=/.test(arg)) dir = null;
   }
-  visit(kind, args[at] ?? '', { ...git, dir, args: args.slice(at + 1) });
+  visit(kind, args[at] ?? '', { ...git, dir, recurse, args: args.slice(at + 1) });
 }
 
 // Walks the command segment by segment, following `cd` and `git -C`. Returns why
@@ -517,13 +690,14 @@ function readGit(kind: 'run' | 'loose' | 'text', args: string[], git: Git, visit
 function walkGit(command: string, cwd: string, visit: Visit): string {
   let note = '';
   const warn = (why: string) => void (note = why);
-  let scope: Scope = { dir: cwd, stash: 0, top: '' };
+  let scope: Scope = { dir: cwd, stash: 0, top: '', addAll: '', committed: [] };
+  const repo: Repo = { unstaged: new Set(), added: [] };
   const frames: { words: string[]; scope: Scope }[] = [];
   let words: string[] = [];
   let glue = false;
   let tick = false;
   const run = () => {
-    readSegment(words, scope, warn, visit);
+    readSegment(words, { scope, repo, warn }, visit);
     words = [];
   };
   const push = () => {
@@ -538,7 +712,7 @@ function walkGit(command: string, cwd: string, visit: Visit): string {
   for (const item of tokenize(command)) {
     if ('text' in item) {
       const found = item.text.findIndex(isGit);
-      if (found >= 0) readGit('text', item.text.slice(found + 1), { scope, dir: scope.dir, args: [], warn }, visit);
+      if (found >= 0) readGit('text', item.text.slice(found + 1), { scope, repo, dir: scope.dir, args: [], warn }, visit);
     } else if ('words' in item) {
       // The rest of a quoted word resumes after its substitution.
       if (glue && item.words.length > 0) words.push((words.pop() ?? '') + item.words.shift());
@@ -561,7 +735,7 @@ function walkGit(command: string, cwd: string, visit: Visit): string {
     } else if (words.length > 0 || !['\n', '{', '}'].includes(item.op)) {
       // A line break or brace with no words before it joins nothing.
       run();
-      scope.stash = 0;
+      Object.assign(scope, { stash: 0, addAll: '', committed: [] });
     }
   }
   run();
@@ -652,7 +826,7 @@ function guardDiscards(command: string, cwd: string): void {
 }
 
 function discardOverridden(command: string): boolean {
-  return process.env.AGENTKIT_ALLOW_DISCARD === '1' || /(^|[\s;&|])AGENTKIT_ALLOW_DISCARD=1/.test(command);
+  return process.env.AGENTKIT_ALLOW_DISCARD === '1' || /(^|[\s;&|(])AGENTKIT_ALLOW_DISCARD=1/.test(command);
 }
 
 export default async function gitPolice(ctx: PluginInput) {

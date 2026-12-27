@@ -40,7 +40,7 @@ agentkit_tokenize() {
 	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
 	BEGIN { RS = "\001" }
 	{
-		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0
+		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0; sp = 0
 		if (gsub(/[;&|(){}`\n]|<</, "&", s) > maxsep) { printf "\006\002"; exit }
 		for (i = 1; i <= n; i++) {
 			c = ch[i]
@@ -61,7 +61,7 @@ agentkit_tokenize() {
 				}
 				d = substr(s, i, j - i); gsub(/[\047"\\]/, "", d)
 				hd[++nhd] = d; w = first()
-				text[nhd] = ops && !(w == "git" || w == "gh" || w == "glab" || (reopen && w == "cat"))
+				text[nhd] = ops && !(w == "git" || w == "gh" || w == "glab" || ((reopen || sp) && w == "cat"))
 				i = j - 1; continue
 			}
 			if (q == "" && c == "\n" && nhd > 0) {
@@ -82,6 +82,7 @@ agentkit_tokenize() {
 				else if (ansi && c == "\\") { i++; put(ch[i]) }
 				else if (q == "\"" && (c == "`" || (c == "$" && ch[i + 1] == "("))) {
 					endtok(); flush(""); op("(q"); q = ""; reopen = 1
+					if (ops) st[++sp] = c == "`" ? "t" : "q"
 					if (c == "$") i++
 				}
 				else if (q == "\"" && c == "\\" && ch[i + 1] == "\n") { i++ }
@@ -98,7 +99,14 @@ agentkit_tokenize() {
 			if (ops && c == "|" && ch[i - 1] == ">") { put(c); intok = 1; continue }
 			if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}" || c == "`" || c == "\n") {
 				endtok(); flush("")
-				if (reopen && (c == "`" || c == ")")) { op(")q"); q = "\""; reopen = 0; intok = 1; continue }
+				# With ops, substitutions nest: the stack says which ) ends a quoted one.
+				back = !ops && reopen && (c == "`" || c == ")")
+				if (ops && sp) {
+					if (c == "(") st[++sp] = "p"
+					else if (c == ")" && st[sp] != "t") back = st[sp--] == "q"
+					else if (c == "`" && st[sp] == "t") { sp--; back = 1 }
+				}
+				if (back) { op(")q"); q = "\""; reopen = 0; intok = 1; continue }
 				d = ch[i + 1]
 				if ((c == "&" && d == "&") || (c == "|" && d == "|")) { i++; op(c d) }
 				else op(c)

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import gitPolice from '../../plugins/git-police';
@@ -355,6 +355,17 @@ describe.each([
     '/usr/bin/git reset --hard',
     'git status\ngit reset --hard',
     'git log -1 | cat; git reset --hard',
+    'sudo -u eda git reset --hard',
+    'sudo -E git reset --hard',
+    'env -u FOO git reset --hard',
+    'env -i A=1 git reset --hard',
+    'time -p git reset --hard',
+    'nice -n 5 git reset --hard',
+    'timeout 60 git reset --hard',
+    'timeout -k 5 --preserve-status 60 git reset --hard',
+    'coproc git reset --hard',
+    'git reset --har',
+    "x=$'it\\'s'\ngit reset --hard",
   ])('finds a discard that really runs: %s', async (command) => {
     unstaged();
     await denies(command);
@@ -432,6 +443,8 @@ describe.each([
     'cd /no/such/directory && git clean -fd',
     'git clone x fresh && cd fresh && git checkout .',
     'git --git-dir=/tmp/x/.git reset --hard',
+    'git --git-dir /tmp/x/.git reset --hard',
+    'git --work-tree /tmp/x checkout .',
     'GIT_DIR=/tmp/x/.git git reset --hard',
     'GIT_WORK_TREE=/tmp/x git checkout .',
     'git checkout -- "$DIR/"',
@@ -454,6 +467,324 @@ describe.each([
   test('judges a discard that follows a long file body', async () => {
     unstaged();
     await denies(`cat > notes.txt <<'EOF'\n${'a; b | c (d)\n'.repeat(1500)}EOF\ngit reset --hard`);
+  });
+
+  function addSubmodule(): void {
+    const sub = join(outside, 'lib');
+    cpSync(template, sub, { recursive: true });
+    git(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'core');
+    git(repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'add core');
+    put(repo, 'core/src/b.txt');
+  }
+
+  const wholeAndBroad = ['git reset --hard', 'git checkout .', 'git restore .', 'git checkout -f'];
+
+  test.each(wholeAndBroad)('leaves an untouched submodule out: %s', async (command) => {
+    addSubmodule();
+    await allows(command);
+  });
+
+  test('counts a submodule the command recurses into', async () => {
+    addSubmodule();
+    await denies('git reset --hard --recurse-submodules');
+    await denies('git restore --recurse-submodules .');
+    await denies('git -c submodule.recurse=true reset --hard');
+    git(repo, 'config', 'submodule.recurse', 'true');
+    await denies('git reset --hard');
+    await allows('git reset --hard --no-recurse-submodules');
+  });
+
+  test.each(['git checkout -- .', 'git restore .', 'git restore src/', 'git reset --hard', 'git switch -f side'])(
+    'allows bringing back files deleted from the worktree: %s',
+    async (command) => {
+      rmSync(join(repo, 'src'), { recursive: true });
+      await allows(command);
+    },
+  );
+
+  test.each(['git reset --hard', 'git checkout HEAD -- .', 'git restore -SW .'])(
+    'allows bringing back files removed from the index: %s',
+    async (command) => {
+      git(repo, 'rm', '-rq', 'src');
+      await allows(command);
+    },
+  );
+
+  test('still counts a staged removal whose path holds a new file', async () => {
+    git(repo, 'rm', '-q', '--cached', 'src/b.txt');
+    put(repo, 'src/b.txt', 'only copy\n');
+    await denies('git reset --hard');
+  });
+
+  test('counts content only the index holds under a deleted file', async () => {
+    staged();
+    put(repo, 'new.txt');
+    git(repo, 'add', 'new.txt');
+    rmSync(join(repo, 'src/b.txt'));
+    rmSync(join(repo, 'new.txt'));
+    const v = await denies('git reset --hard');
+    expect(v.text).toContain('src/b.txt');
+    expect(v.text).toContain('new.txt');
+    await allows('git checkout -- src');
+  });
+
+  test.each([
+    'git stash && git stash pop && git reset --hard',
+    'git stash && git checkout -q side && git checkout -q - && git stash pop && git checkout -- .',
+    'git stash && git stash apply && git reset --hard',
+    'git stash && git stash drop && git reset --hard',
+    'git stash && git stash clear && git reset --hard',
+    'git stash -u && git stash pop && git clean -fd',
+  ])('a stash taken back covers nothing: %s', async (command) => {
+    unstaged();
+    untracked();
+    await denies(command);
+  });
+
+  test.each([
+    'git reset -q && git checkout -- docs',
+    'git reset; git restore docs',
+    'git reset --mixed && git checkout .',
+    'git restore --staged . && git restore .',
+    'git restore --staged docs && git checkout -- docs',
+  ])('counts a staged edit that an earlier step unstages: %s', async (command) => {
+    staged(repo, 'docs/d.txt');
+    await denies(command);
+  });
+
+  test.each(['git add -A && git reset --hard', 'git add . && git reset --hard', 'git add new && git checkout -f side'])(
+    'counts untracked files an earlier add puts at risk: %s',
+    async (command) => {
+      untracked();
+      const v = await denies(command);
+      expect(v.text).toContain('new/file.txt');
+    },
+  );
+
+  test.each(['git add a.txt && git reset --hard', 'git add -u && git reset --hard', 'git add -n . && git reset --hard', 'git add --dry-run . && git reset --hard', 'git add --update && git reset --hard'])(
+    'allows when the add takes nothing untracked: %s',
+    async (command) => {
+      untracked();
+      await allows(command);
+    },
+  );
+
+  test.each([
+    'git commit -qam wip && git reset --hard HEAD~1',
+    'git add -A && git commit -qm wip && git checkout -q side && git reset --hard HEAD',
+    'git add -A && git commit -qm x && git clean -fd',
+    'git add --all && git commit -qm "$(cat <<\'EOF\'\nwip\nEOF\n)" && git reset --hard',
+    'git add new && git commit -qm wip && git reset --hard',
+  ])('a commit earlier in the chain saves the work: %s', async (command) => {
+    unstaged();
+    if (command.includes('add new')) git(repo, 'checkout', '-q', '--', '.');
+    if (!command.includes('-qam')) untracked();
+    await allows(command);
+  });
+
+  test.each([
+    'git commit -qam wip; git reset --hard',
+    'git commit -qm wip && git reset --hard',
+    'git commit -qam wip && git clean -fd',
+    'git commit -qam wip src/b.txt && git reset --hard',
+    'git commit --dry-run -a && git reset --hard',
+    'git commit -qam wip && git reset HEAD~1 && git checkout .',
+  ])('refuses when the earlier commit does not save the work: %s', async (command) => {
+    unstaged();
+    untracked();
+    await denies(command);
+  });
+
+  test.each(['git checkout "$BRANCH"', 'git checkout "$BRANCH" && git pull', 'git checkout -q $(git branch --show-current)'])(
+    'stays quiet for a branch held in a variable: %s',
+    async (command) => {
+      unstaged();
+      await allows(command);
+    },
+  );
+
+  test('a discard after nested quoted substitutions is still seen', async () => {
+    unstaged();
+    await denies('echo "$(git -C "$(pwd)" status)"; git reset --hard');
+    await denies('echo "$( (cd src) ; pwd )" && git reset --hard');
+    await denies('echo "a `echo "$(pwd)"` b" && git reset --hard');
+  });
+
+  test('the override is read inside a subshell', async () => {
+    unstaged();
+    await allows('(AGENTKIT_ALLOW_DISCARD=1 git reset --hard)');
+  });
+
+  test('a path with brackets that exists is read as written', async () => {
+    put(repo, 'app/[slug]/page.tsx', 'original\n');
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'page');
+    put(repo, 'app/[slug]/page.tsx');
+    await allows("git checkout -- 'app/[slug]/page.tsx'");
+    await allows('git restore "app/[slug]/page.tsx"');
+    await denies('cd "app/[slug]" && git checkout .');
+    await denies('git -C "app/[slug]" checkout .');
+  });
+
+  test('reset --merge counts staged changes only', async () => {
+    unstaged();
+    await allows('git reset --merge');
+    staged(repo, 'docs/d.txt');
+    const v = await denies('git reset --merge');
+    expect(v.text).toContain('docs/d.txt');
+    expect(v.text).not.toContain('src/b.txt');
+  });
+
+  function sideTracksLoose(): void {
+    git(repo, 'checkout', '-q', 'side');
+    put(repo, 'loose.txt', 'from side\n');
+    put(repo, 'extra/e.txt', 'from side\n');
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'loose');
+    git(repo, 'checkout', '-q', 'feat/work');
+  }
+
+  test.each([
+    'git reset --hard side',
+    'git checkout -f side',
+    'git switch -f side',
+    'git checkout side -- .',
+    'git checkout side .',
+    'git restore --source=side .',
+    'git restore -s side .',
+  ])('refuses to overwrite an untracked file the target holds: %s', async (command) => {
+    sideTracksLoose();
+    put(repo, 'loose.txt', 'only copy\n');
+    const v = await denies(command);
+    expect(v.text).toContain('loose.txt');
+  });
+
+  test.each(['git reset --hard side', 'git checkout -f side', 'git checkout side -- src'])(
+    'allows the move when no untracked file is in the way: %s',
+    async (command) => {
+      sideTracksLoose();
+      put(repo, 'unrelated.txt');
+      await allows(command);
+    },
+  );
+
+  test.each([
+    'git stash && (cd src && ls) && git reset --hard',
+    'git stash && (cd src; ls) && git reset --hard',
+    'git stash && echo "$(date)" && git reset --hard',
+    'git add . && git commit -qm wip && git clean -fd',
+  ])(
+    'keeps the stash credit across a subshell: %s',
+    async (command) => {
+      unstaged();
+      untracked();
+      if (command.startsWith('git stash')) rmSync(join(repo, 'new'), { recursive: true });
+      await allows(command);
+    },
+  );
+
+  test.each(['pushd src && git reset --hard', 'popd && git checkout .', 'cd - && git reset --hard'])(
+    'does not guess where pushd and cd - land: %s',
+    async (command) => {
+      unstaged();
+      await unsure(command);
+    },
+  );
+
+  test('judges an absolute directory path', async () => {
+    unstaged();
+    await denies(`git checkout -- ${join(repo, 'src')}`);
+    await denies(`git -C ${repo} restore ${join(repo, 'src')}`, outside);
+  });
+
+  test('runs no repository program while judging', async () => {
+    const marker = join(outside, 'ran');
+    const program = join(outside, 'fsmonitor.sh');
+    writeFileSync(program, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+    unstaged();
+    untracked();
+    git(repo, 'config', 'core.fsmonitor', program);
+    await denies('git reset --hard');
+    await denies('git clean -fd');
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  test('gives up on a git that does not answer', async () => {
+    const bin = join(outside, 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf-8' }).trim();
+    mkdirSync(bin);
+    const slow = `#!/bin/sh\ncase "$*" in *status*) exec sleep 8 ;; esac\nexec '${real}' "$@"\n`;
+    writeFileSync(join(bin, 'git'), slow, { mode: 0o755 });
+    unstaged();
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      await unsure('git reset --hard');
+    } finally {
+      process.env.PATH = path;
+    }
+  }, 30_000);
+
+  test('a commit elsewhere does not spend the stash credit', async () => {
+    unstaged();
+    await allows(`git stash && git -C "${other}" commit -q --allow-empty -m x && git reset --hard`);
+  });
+
+  test('a commit followed by ; saves nothing, an added file included', async () => {
+    untracked();
+    await denies('git add new && git commit -qm wip; git reset --hard');
+    await denies('git add -A; git commit -qm wip && git clean -fd');
+  });
+
+  test('a stash without untracked files does not cover an overwrite', async () => {
+    sideTracksLoose();
+    put(repo, 'loose.txt', 'only copy\n');
+    unstaged();
+    await denies('git stash && git reset --hard side');
+    await allows('git stash -u && git reset --hard side');
+  });
+
+  test('names only the files in the way, and only those not ignored', async () => {
+    git(repo, 'checkout', '-q', 'side');
+    put(repo, 'loose.txt', 'from side\n');
+    put(repo, 'forced.log', 'from side\n');
+    git(repo, 'add', '-f', 'loose.txt', 'forced.log');
+    git(repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'loose');
+    git(repo, 'checkout', '-q', 'feat/work');
+    put(repo, 'forced.log');
+    put(repo, 'unrelated.txt');
+    await allows('git reset --hard side');
+    put(repo, 'loose.txt');
+    const v = await denies('git reset --hard side');
+    expect(v.text).not.toContain('unrelated.txt');
+    expect(v.text).not.toContain('forced.log');
+  });
+
+  test('the previous branch is a source too', async () => {
+    sideTracksLoose();
+    git(repo, 'checkout', '-q', 'side');
+    git(repo, 'checkout', '-q', 'feat/work');
+    put(repo, 'loose.txt', 'only copy\n');
+    await denies('git checkout -f -');
+    await denies('git switch -f -');
+  });
+
+  test('a quoted parenthesis inside a substitution does not hide what follows', async () => {
+    unstaged();
+    await denies(`echo "$( (true); echo '"' )"; git reset --hard`);
+  });
+
+  test('a home-relative directory is judged', async () => {
+    unstaged();
+    const saved = process.env.HOME;
+    process.env.HOME = root;
+    try {
+      const name = repo.slice(root.length + 1);
+      expect((await run(`git -C ~/${name} reset --hard`, outside, { HOME: root })).denied).toBe(true);
+      expect((await run(`cd ~ && git -C ${name} reset --hard`, outside, { HOME: root })).denied).toBe(true);
+    } finally {
+      process.env.HOME = saved;
+    }
   });
 
   test('allows outside a repository', async () => {

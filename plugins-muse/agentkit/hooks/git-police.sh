@@ -305,7 +305,7 @@ fi
 
 # Block commands that would throw away uncommitted work (lib/discard-guard.sh).
 DISCARD_OK="${AGENTKIT_ALLOW_DISCARD:-}"
-if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_DISCARD=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DISCARD=1' < <(printf '%s\n' "$COMMAND"); then
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_DISCARD=1 && grep -qE '(^|[[:space:];&|(])AGENTKIT_ALLOW_DISCARD=1' < <(printf '%s\n' "$COMMAND"); then
 	DISCARD_OK=1
 fi
 if [[ "$DISCARD_OK" != "1" ]] && ! agentkit_lacks "$COMMAND" git \

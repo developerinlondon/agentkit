@@ -11,6 +11,11 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **The discard rule refuses less and misses less.** It no longer counts submodules a command does
+  not recurse into, or deletions. It now counts untracked files the target ref would overwrite, a
+  staged change that an earlier `reset` or `add` in the same command exposes, `reset --merge`, and a
+  stash taken back with `pop`. A commit of everything chained with `&&` passes. See the README for
+  what it does not see.
 - **git-police stops refusing valid pushes and commits.** A branch whose name contains `main` is
   no longer read as `main`, a `-f` from a later command is no longer a force push, and a commit or
   push is judged in the directory its own segment runs in (UNCHECKED where that cannot be read).
