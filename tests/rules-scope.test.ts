@@ -23,10 +23,29 @@ for (const file of readdirSync(RULES).filter((name) => name.endsWith('.md'))) {
   });
 }
 
-test('the credential rule reaches a gitops directory at any depth and nothing else', () => {
-  const globs = (frontmatter('credential-bootstrap.md').paths ?? []).map((path) => new Bun.Glob(path));
-  const matches = (path: string) => globs.some((glob) => glob.match(path));
-  expect(matches('gitops/apps/redis/values.yaml')).toBe(true);
-  expect(matches('infra/gitops/apps/redis/templates/job.yml')).toBe(true);
-  expect(matches('src/config.yaml')).toBe(false);
+const SAMPLES: Record<string, { loads: string[]; ignores: string[] }> = {
+  'coding-standards.md': { loads: ['src/a.ts', 'b.py'], ignores: ['README.md', 'values.yaml'] },
+  'comment-discipline.md': {
+    loads: ['src/a.ts', 'ci.yml', 'Dockerfile', 'Dockerfile.dev', 'app.Dockerfile'],
+    ignores: ['README.md'],
+  },
+  'credential-bootstrap.md': {
+    loads: ['gitops/apps/redis/values.yaml', 'infra/gitops/apps/redis/templates/job.yml'],
+    ignores: ['src/config.yaml'],
+  },
+  'ui-baseline.md': { loads: ['src/App.tsx', 'my-dashboard/assets/x/main.js'], ignores: ['src/main.js'] },
+};
+
+for (const [file, { loads, ignores }] of Object.entries(SAMPLES)) {
+  test(`${file} loads for the files it is about and no others`, () => {
+    const globs = (frontmatter(file).paths ?? []).map((path) => new Bun.Glob(path));
+    const matches = (path: string) => globs.some((glob) => glob.match(path));
+    expect(loads.filter((path) => !matches(path))).toEqual([]);
+    expect(ignores.filter(matches)).toEqual([]);
+  });
+}
+
+test('every scoped rule has sample files', () => {
+  const scoped = readdirSync(RULES).filter((file) => file.endsWith('.md') && frontmatter(file).paths);
+  expect(Object.keys(SAMPLES).sort()).toEqual(scoped.sort());
 });

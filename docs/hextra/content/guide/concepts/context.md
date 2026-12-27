@@ -21,7 +21,8 @@ agent has before it decides anything.
 {{< callout type="warning" >}}
 **The client reads the scope, not agentkit.** OpenCode reads `globs`. Claude Code reads only `paths`
 and loads a rule without it at session start, so a rule meant for particular files carries both
-keys. Grok's rules directory loads always-on rather than scoped. Confirm your client scopes a rule before relying on that scoping.
+keys. For rules in `~/.claude/rules`, `paths` matches files under the directory the session started
+in, so start Claude Code in a sibling worktree to get its scoped rules there. Grok's rules directory loads always-on rather than scoped. Confirm your client scopes a rule before relying on that scoping.
 {{< /callout >}}
 
 `credential-bootstrap.md` is the one rule that is not generic advice: it mandates a specific OpenBao
