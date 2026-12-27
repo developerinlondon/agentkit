@@ -12,7 +12,8 @@ pin the diagrams module.
 ## [Unreleased]
 
 - **Codex runs git-police before every shell command**, installed by default and independent of the
-  review gate. Trust it once under `/hooks`: Codex skips an untrusted hook without saying so.
+  review gate. Trust it once under `/hooks`: Codex skips an untrusted hook without saying so. An install that
+  already has the review gate has to trust the gate again.
 - **The installer keeps the mode of a config file it rewrites**, and leaves a symlinked one linked.
 - **`git push --all`, `--branches`, `--mirror`, `:` and wildcard refspecs are refused** from any
   branch when they go to origin, since each can update `main`.

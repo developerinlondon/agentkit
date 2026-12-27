@@ -1352,7 +1352,9 @@ CODEX_HOOK_JQ='def ours: (.command // "")
     | contains("AGENTKIT_HOOK_TARGET=codex") and endswith("/" + $script);
   def without_ours:
     map(.hooks = ((.hooks // []) | map(select(ours | not)))
-      | select((.hooks | length) > 0));'
+      | select((.hooks | length) > 0));
+  def agentkit: (.command // "") | contains("AGENTKIT_HOOK_TARGET=codex")
+    and (endswith("/git-police.sh") or endswith("/review-police.sh"));'
 
 merge_codex_hooks() {
 	local hooks_file="$1"
@@ -1385,14 +1387,19 @@ merge_codex_hooks() {
 			return 1
 		}
 		# Codex ties its trust in a hook to the hook's position, so entries that
-		# are already current stay where they are.
+		# are already current stay where they are, and git-police goes ahead of the
+		# review gate so that switching the gate never moves it.
 		jq --argjson agentkit "$rendered" --arg script "$script" "$CODEX_HOOK_JQ"'
       .hooks = (.hooks // {})
       | if [(.hooks.PreToolUse // [])[] | select(any(.hooks[]?; ours))]
           == $agentkit.hooks.PreToolUse
         then .
-        else .hooks.PreToolUse = (
-          ((.hooks.PreToolUse // []) | without_ours) + $agentkit.hooks.PreToolUse)
+        else (.hooks.PreToolUse // []) as $all
+          | ($all | without_ours) as $rest
+          | (if $script == "git-police.sh"
+              then $all | map(any(.hooks[]?; agentkit)) | index(true)
+              else null end // ($rest | length)) as $at
+          | .hooks.PreToolUse = $rest[:$at] + $agentkit.hooks.PreToolUse + $rest[$at:]
         end
     ' "$hooks_file" >"${hooks_file}.tmp" || return 1
 		rewrite_file "${hooks_file}.tmp" "$hooks_file"
@@ -1401,6 +1408,16 @@ merge_codex_hooks() {
 		printf '%s\n' "$rendered" >"$hooks_file"
 		echo "[codex] Created hooks ($script): $hooks_file"
 	fi
+}
+
+# Prints "group:handler" for each entry of $2, the part of Codex's trust key that
+# an install can change.
+codex_hook_positions() {
+	[[ -f "$1" ]] || return 0
+	jq -r --arg script "$2" "$CODEX_HOOK_JQ"'
+    (.hooks.PreToolUse // []) | to_entries[] | .key as $group
+    | .value.hooks // [] | to_entries[] | .key as $handler
+    | .value | select(ours) | "\($group):\($handler)"' "$1" 2>/dev/null || true
 }
 
 # Succeeds only when an entry was there to strip.
@@ -1432,7 +1449,13 @@ install_codex_git_police() {
 	done
 	replace_file "$REPO_DIR/hooks/claude/git-police.sh" "$hooks_dir/git-police.sh"
 	chmod +x "$hooks_dir/git-police.sh"
+	local gate_before
+	gate_before="$(codex_hook_positions "$codex_dir/hooks.json" review-police.sh)"
 	merge_codex_hooks "$codex_dir/hooks.json" "$hooks_dir" git-police.sh
+	if [[ -n "$gate_before" &&
+		"$gate_before" != "$(codex_hook_positions "$codex_dir/hooks.json" review-police.sh)" ]]; then
+		echo "[codex] The review gate moved behind git-police, once. Codex skips it until you trust it again in /hooks."
+	fi
 	echo "[codex] ACTION NEEDED: Codex skips a new or changed hook, without a warning, until you trust it."
 	echo "[codex]   Start codex and open /hooks. Until then git-police does NOT run in Codex."
 }

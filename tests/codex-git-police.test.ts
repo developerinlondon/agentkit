@@ -53,6 +53,14 @@ function commands(home: string): string[] {
   return groups.flatMap((group) => group.hooks.map((hook: any) => hook.command as string));
 }
 
+// "group:handler", as Codex keys its trust.
+function positions(home: string, suffix: string): string[] {
+  const groups = JSON.parse(read(hooksJson(home))).hooks.PreToolUse as any[];
+  return groups.flatMap((group, g) =>
+    group.hooks.flatMap((hook: any, h: number) => (hook.command.endsWith(suffix) ? [`${g}:${h}`] : []))
+  );
+}
+
 const gitPolice = (home: string) => commands(home).filter((c) => c.endsWith('/git-police.sh'));
 const reviewGate = (home: string) => commands(home).filter((c) => c.endsWith('/review-police.sh'));
 
@@ -180,6 +188,59 @@ describe('git-police in Codex', () => {
 
       installer(home, '--with', 'adversarial-review');
       expect(commands(home)).toEqual(before);
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 2 * installTimeoutMs);
+
+  test('switching the review gate never moves git-police', () => {
+    const home = temp();
+    try {
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      const theirs = { matcher: 'Bash', hooks: [{ type: 'command', command: '/theirs/early' }] };
+      writeFileSync(hooksJson(home), JSON.stringify({ hooks: { PreToolUse: [theirs] } }));
+
+      installer(home);
+      expect(positions(home, '/git-police.sh')).toEqual(['1:0']);
+
+      // One of theirs added after ours must not pull git-police behind it.
+      const parsed = JSON.parse(read(hooksJson(home)));
+      parsed.hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: '/theirs/late' }] });
+      writeFileSync(hooksJson(home), JSON.stringify(parsed));
+
+      for (const kit of ['--with', '--without']) {
+        const output = installer(home, kit, 'adversarial-review');
+        expect(output).not.toContain('review gate moved');
+        expect(positions(home, '/git-police.sh'), kit).toEqual(['1:0']);
+        expect(positions(home, '/theirs/early'), kit).toEqual(['0:0']);
+        const before = read(hooksJson(home));
+        installer(home);
+        expect(read(hooksJson(home)), kit).toBe(before);
+      }
+    } finally {
+      rmSync(home, { force: true, recursive: true });
+    }
+  }, 6 * installTimeoutMs);
+
+  test('an existing review gate makes room once and the installer says so', () => {
+    const home = temp();
+    try {
+      mkdirSync(join(home, '.codex'), { recursive: true });
+      const hook = (command: string) => ({ matcher: 'Bash', hooks: [{ type: 'command', command }] });
+      const gate = 'AGENTKIT_HOOK_TARGET=codex /old/fail-closed-hook.sh 45 /old/review-police.sh';
+      writeFileSync(
+        hooksJson(home),
+        JSON.stringify({ hooks: { PreToolUse: [hook('/theirs/early'), hook(gate), hook(gate)] } }),
+      );
+
+      expect(installer(home, '--with', 'adversarial-review')).toContain('review gate moved');
+      expect(positions(home, '/theirs/early')).toEqual(['0:0']);
+      expect(positions(home, '/git-police.sh')).toEqual(['1:0']);
+      expect(positions(home, '/review-police.sh')).toEqual(['2:0', '3:0']);
+
+      const before = read(hooksJson(home));
+      expect(installer(home)).not.toContain('review gate moved');
+      expect(read(hooksJson(home))).toBe(before);
     } finally {
       rmSync(home, { force: true, recursive: true });
     }

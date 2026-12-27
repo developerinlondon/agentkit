@@ -127,7 +127,9 @@ says nothing when it skips one:** start `codex` and open `/hooks` after installi
 never writes trust state. Hook merging requires `jq`; without it `git-police` is left unwired with a
 warning, and an install with the review kit stops. `git-police` judges the directory the command
 will run in, which Codex reports even when it differs from the session's. Text typed into a shell
-that is already running (`write_stdin`) reaches no hook.
+that is already running (`write_stdin`) reaches no hook. `git-police` is placed ahead of the review
+gate, so switching the gate never moves it; an install that already had the gate moves the gate once,
+and the installer says to trust it again.
 
 The exec policies below also apply, and they are stricter than the hook: `git-police.rules` refuses
 `git reset --hard` and `git clean -f`/`-fd` on a clean tree or after a stash in the same command, and
