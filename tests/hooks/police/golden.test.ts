@@ -18,7 +18,10 @@ import { baseRef, bashes, extractTree, pool, type Result, runScript, utf8Locale 
 // from the working tree; stdout, stderr and exit code must match byte for byte,
 // and police-batch.sh must answer what the separate runs combine to. A change
 // meant to alter what a police says names that police here, with the reason.
-const ACCEPTED_DIFFS: Record<string, string> = {};
+const ACCEPTED_DIFFS: Record<string, string> = {
+  'git-police.sh':
+    'push and commit are judged per shell segment: the directory is the one that segment runs in (unread: UNCHECKED), and spellings bash would not run (long s, xpg_echo escapes) are no longer pushes',
+};
 
 interface Scenario {
   name: string;

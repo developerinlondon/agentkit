@@ -19,12 +19,24 @@
 # that died part-way. A second argument of 1 also reports what joined the
 # segments, as \004<operator> records ("(q" and ")q" for a substitution inside
 # double quotes), and keeps a brace inside a word and the & or | of a
-# redirection as part of that word.
+# redirection as part of that word, and reads $\047...\047 with its escapes.
+# It reports each git-naming part of a heredoc body line as a \010 record, unless the body is the message of a git or forge command.
 agentkit_tokenize() {
 	LC_ALL=C awk -v maxsep="$1" -v ops="${2:-0}" '
 	function put(x) { buf[++nb] = x }
 	function endtok() { if (intok) { put("\003"); intok = 0 } }
 	function op(o) { if (ops) printf "\004%s\002", o }
+	function first(k, w) { for (k = 1; k <= nb && buf[k] != "\003"; k++) w = w buf[k]; return w }
+	function body(line, p, w, j, k, np, nw) {
+		np = split(line, p, /[;&|()`]+/)
+		for (j = 1; j <= np; j++) {
+			if (tolower(p[j]) !~ /git/) continue
+			nw = split(p[j], w, /[ \t]+/)
+			printf "\010"
+			for (k = 1; k <= nw; k++) if (w[k] != "") printf "%s\003", w[k]
+			printf "\002"
+		}
+	}
 	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
 	BEGIN { RS = "\001" }
 	{
@@ -48,7 +60,9 @@ agentkit_tokenize() {
 					if (c == " " || c == "\t" || c == "\n" || c == ";" || c == "|" || c == "&" || c == ")") break
 				}
 				d = substr(s, i, j - i); gsub(/[\047"\\]/, "", d)
-				hd[++nhd] = d; i = j - 1; continue
+				hd[++nhd] = d; w = first()
+				text[nhd] = ops && !(w == "git" || w == "gh" || w == "glab" || (reopen && w == "cat"))
+				i = j - 1; continue
 			}
 			if (q == "" && c == "\n" && nhd > 0) {
 				endtok(); flush("")
@@ -58,12 +72,14 @@ agentkit_tokenize() {
 						line = substr(s, i + 1, j - i - 1); i = j
 						t = line; sub(/^\t+/, "", t)
 						if (t == hd[h]) break
+						if (text[h]) body(line)
 					}
 				}
 				nhd = 0; i--; continue
 			}
 			if (q != "") {
-				if (c == q) { q = "" }
+				if (c == q) { q = ""; ansi = 0 }
+				else if (ansi && c == "\\") { i++; put(ch[i]) }
 				else if (q == "\"" && (c == "`" || (c == "$" && ch[i + 1] == "("))) {
 					endtok(); flush(""); op("(q"); q = ""; reopen = 1
 					if (c == "$") i++
@@ -73,7 +89,7 @@ agentkit_tokenize() {
 				else { put(c) }
 				intok = 1; continue
 			}
-			if (c == "\047" || c == "\"") { q = c; intok = 1; continue }
+			if (c == "\047" || c == "\"") { ansi = ops && c == "\047" && ch[i - 1] == "$"; q = c; intok = 1; continue }
 			if (c == "\\" && ch[i + 1] == "\n") { i++; continue }
 			if (c == "\\") { i++; put(ch[i]); intok = 1; continue }
 			if (c == " " || c == "\t") { endtok(); continue }

@@ -179,14 +179,14 @@ deny() {
 # reaches Claude only on "deny", and stdout on exit 0 is discarded).
 advise() {
 	local msg="$1"
-	[[ -z "${DISCARD_NOTE:-}" || "$msg" == "$DISCARD_NOTE" ]] || msg="$DISCARD_NOTE $msg"
+	[[ -z "${UNCHECKED_NOTE:-}" || "$msg" == "$UNCHECKED_NOTE" ]] || msg="$UNCHECKED_NOTE $msg"
 	agentkit_advise_json "$msg"
 	exit 0
 }
 
-# Every allowing exit, so advice the discard rule collected is not dropped.
+# Every allowing exit, so advice collected on the way is not dropped.
 finish() {
-	[[ -z "${DISCARD_NOTE:-}" ]] || advise "$DISCARD_NOTE"
+	[[ -z "${UNCHECKED_NOTE:-}" ]] || advise "$UNCHECKED_NOTE"
 	exit 0
 }
 
@@ -276,33 +276,41 @@ if ! agentkit_lacks "$STRIPPED" --no-verify && grep -qiE '\bgit\b.*--no-verify\b
 	deny "BLOCKED: --no-verify is forbidden. Skipping pre-commit hooks bypasses quality gates (linting, tests, formatting). Fix the issue that's causing the hook to fail instead."
 fi
 
-# Detect `git push` as a subcommand (allowing global flags like -C <path>), so
-# `git stash push`, or "push" appearing in a branch name or message, never
-# matches the push rules. Same shape as GIT_COMMIT_RE below.
-GIT_PUSH_RE='\bgit([[:space:]]+(-[A-Za-z][^[:space:]]*|--[A-Za-z][A-Za-z0-9-]*(=[^[:space:]]+)?)([[:space:]]+[^-[:space:]][^[:space:]]*)?)*[[:space:]]+push\b'
+# The segment reader and the rules built on it load only for a command that
+# could need them.
+UNCHECKED_NOTE=""
+load_segments() {
+	local lib="${BASH_SOURCE[0]%/*}/lib" name
+	for name in shell-tokens git-segments "$1"; do
+		# Asked first: bash 3.2 can leave a failed `source` with status 0, which
+		# the EXIT trap reads as a clean run.
+		[[ -r "$lib/$name.sh" ]] || deny "BLOCKED: git-police failed: lib/$name.sh is missing or unreadable, so this command could not be judged. Reinstall agentkit hooks."
+		# shellcheck source=/dev/null
+		source "$lib/$name.sh"
+	done
+}
 
-# 2. Block force push (--force, -f, --force-with-lease). Every variant rewrites
-#    remote history; sanctioned rewrites are pushed by the user directly.
-if ! agentkit_lacks "$STRIPPED" push && grep -qiE "${GIT_PUSH_RE}"'.*(-f\b|--force\b|--force-with-lease\b)' < <(printf '%s\n' "$STRIPPED"); then
+GP_FORCE=0 GP_PROTECTED=""
+GP_PUSH_DIRS=() GP_COMMIT_DIRS=()
+if ! agentkit_lacks "$COMMAND" git && ! agentkit_lacks "$COMMAND" push commit; then
+	load_segments push-rules
+	agentkit_push_facts "$COMMAND"
+fi
+
+# 2. Block force push (-f, --force, --force-with-lease, +refspec). Every variant
+#    rewrites remote history; sanctioned rewrites are pushed by the user.
+if [[ "$GP_FORCE" == 1 ]]; then
 	deny "BLOCKED: Force push is forbidden. Force pushing rewrites history and can destroy work. If a history rewrite is truly required, prepare the branch and ask the user to run the force push themselves."
 fi
 
 # Block commands that would throw away uncommitted work (lib/discard-guard.sh).
-DISCARD_NOTE=""
 DISCARD_OK="${AGENTKIT_ALLOW_DISCARD:-}"
 if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_DISCARD=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DISCARD=1' < <(printf '%s\n' "$COMMAND"); then
 	DISCARD_OK=1
 fi
 if [[ "$DISCARD_OK" != "1" ]] && ! agentkit_lacks "$COMMAND" git \
 	&& ! agentkit_lacks "$COMMAND" reset checkout switch restore clean; then
-	DISCARD_LIB="${BASH_SOURCE[0]%/*}/lib"
-	# Asked first: bash 3.2 can leave a failed `source` with status 0, which the
-	# EXIT trap reads as a clean run.
-	[[ -r "$DISCARD_LIB/shell-tokens.sh" && -r "$DISCARD_LIB/discard-guard.sh" ]] || deny "BLOCKED: git-police failed: lib/discard-guard.sh or lib/shell-tokens.sh is missing or unreadable, so this command could not be judged. Reinstall agentkit hooks."
-	# shellcheck source=lib/shell-tokens.sh
-	source "$DISCARD_LIB/shell-tokens.sh"
-	# shellcheck source=lib/discard-guard.sh
-	source "$DISCARD_LIB/discard-guard.sh"
+	load_segments discard-guard
 	agentkit_discard_guard "$COMMAND"
 fi
 
@@ -319,56 +327,28 @@ if [[ ${#ALLOWED_REPOS[@]} -gt 0 && -z "$TARGET_NOTE" ]]; then
 	done
 fi
 
-# The remote a push targets: the first non-flag token after `push` (empty for
-# the implicit upstream). Branch protection guards the canonical repo (origin);
-# pushes that explicitly name a different remote are mirror syncs of refs that
-# already went through review there, so rules 3 and 4 let them pass.
-push_remote() {
-	echo "$1" | awk '{
-		for (i = 1; i <= NF; i++)
-			if ($i == "push") {
-				for (j = i + 1; j <= NF; j++) {
-					t = $j
-					if (t == "-o" || t == "--push-option" || t == "--repo" || t == "--receive-pack" || t == "--exec") { j++; continue }
-					if (t == "--recurse-submodules" && $(j + 1) ~ /^(check|on-demand|only|no)$/) { j++; continue }
-					if (t ~ /^[0-9&]*[<>]+&?$/) { j++; continue }
-					if (t ~ /^[0-9]*[<>]/ || t ~ /^-/) continue
-					print t; exit
-				}
-				exit
-			}
-	}'
-}
-PUSH_REMOTE=""
-if ! agentkit_lacks "$STRIPPED" push; then
-	PUSH_REMOTE=$(push_remote "$STRIPPED")
+# 3. Block pushing directly to protected branches (on origin / implicit upstream).
+if [[ -n "$GP_PROTECTED" ]]; then
+	deny "BLOCKED: Pushing directly to '${GP_PROTECTED}' is forbidden. Create a feature branch and raise a PR instead."
 fi
 
-# 3. Block pushing directly to protected branches (on origin / implicit upstream).
-#    Push-option values are masked and the command is split into one line per
-#    chained command, so a branch named only in `-o merge_request.target=main`
-#    or in a later command is not mistaken for the push target. A lone `&` is
-#    not a separator, which keeps `2>&1` in one piece.
-# Masking and splitting add no "push", so without one no line survives.
-PUSH_LINES=""
-if ! agentkit_lacks "$STRIPPED" push; then
-	PUSH_LINES=$(printf '%s\n' "$STRIPPED" |
-		sed -E 's/(^|[[:space:]])(-o|--push-option)(=|[[:space:]]+)[^[:space:];&|()]+/\1\2 _/g' |
-		sed -E 's/(^|[[:space:]])-o[^[:space:];&|()=-][^[:space:];&|()]*/\1-o_/g' |
-		awk '{ gsub(/&&|[;|]/, "\n"); print }' |
-		grep -iE 'push' || true)
-fi
-while [[ -n "$PUSH_LINES" ]] && IFS= read -r push_line; do
-	grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$push_line") || continue
-	line_remote=$(push_remote "$push_line")
-	if [[ -z "$line_remote" || "$line_remote" == "origin" ]]; then
+# Refuses with $1 when any directory in $2... has a protected branch checked
+# out, naming the branch where $1 says BRANCH.
+deny_on_protected() {
+	local message="$1" dir current branch
+	shift
+	for dir in "$@"; do
+		if [[ "$dir" == "?" ]]; then
+			dg_unchecked "its directory is a variable or does not exist yet"
+			continue
+		fi
+		current=$(git -C "$dir" symbolic-ref --short HEAD 2>/dev/null || echo "")
 		for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
-			if grep -qiE "${GIT_PUSH_RE}.*\b${branch}\b" < <(printf '%s\n' "$push_line"); then
-				deny "BLOCKED: Pushing directly to '${branch}' is forbidden. Create a feature branch and raise a PR instead."
-			fi
+			[[ "$current" != "$branch" ]] || deny "${message//BRANCH/$branch}"
 		done
-	fi
-done <<<"$PUSH_LINES"
+	done
+	return 0
+}
 
 # 4. Block push when the targeted repo is on a protected branch (even without
 
@@ -398,15 +378,8 @@ Intentional (nobody else is in this clone): prefix with AGENTKIT_ALLOW_SHARED_BR
 	fi
 fi
 #    branch name in command) — same origin scoping as rule 3.
-if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
-	&& ! agentkit_lacks "$STRIPPED" push \
-	&& grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$STRIPPED"); then
-	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
-	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
-		if [[ "$CURRENT_BRANCH" == "$branch" ]]; then
-			deny "BLOCKED: You are on '${branch}'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name${TARGET_NOTE}"
-		fi
-	done
+if [[ ${#GP_PUSH_DIRS[@]} -gt 0 ]]; then
+	deny_on_protected "BLOCKED: You are on 'BRANCH'. Pushing from a protected branch is forbidden. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_PUSH_DIRS[@]}"
 fi
 
 # 4b. Freshness: a feature-branch push must carry the latest integration
@@ -423,10 +396,7 @@ STALE_PUSH_OK="${AGENTKIT_ALLOW_STALE_PUSH:-0}"
 if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_STALE_PUSH=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_STALE_PUSH=1([[:space:];&|]|$)' < <(printf '%s\n' "$COMMAND"); then
 	STALE_PUSH_OK=1
 fi
-if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
-	&& [[ "$STALE_PUSH_OK" != "1" ]] \
-	&& ! agentkit_lacks "$STRIPPED" push \
-	&& grep -qiE "$GIT_PUSH_RE" < <(printf '%s\n' "$STRIPPED"); then
+if [[ ${#GP_PUSH_DIRS[@]} -gt 0 && "$STALE_PUSH_OK" != "1" ]]; then
 	INTEGRATION_BRANCH=$(tgit config --get agentkit.integration-branch 2>/dev/null || true)
 	DEFAULT_BRANCH="$INTEGRATION_BRANCH"
 	if [[ -z "$DEFAULT_BRANCH" ]]; then
@@ -449,14 +419,9 @@ if [[ -z "$PUSH_REMOTE" || "$PUSH_REMOTE" == "origin" ]] \
 	fi
 fi
 
-# 6. Block direct commits to protected branches
-if ! agentkit_lacks "$STRIPPED" commit && grep -qiE "$GIT_COMMIT_RE" < <(printf '%s\n' "$STRIPPED"); then
-	CURRENT_BRANCH=$(tgit symbolic-ref --short HEAD 2>/dev/null || echo "")
-	for branch in "${PROTECTED_BRANCHES[@]+"${PROTECTED_BRANCHES[@]}"}"; do
-		if [[ "$CURRENT_BRANCH" == "$branch" ]]; then
-			deny "BLOCKED: Committing directly to '${branch}' is forbidden. You are on the ${branch} branch. Create a feature branch first: git checkout -b feat/your-feature-name${TARGET_NOTE}"
-		fi
-	done
+# 6. Block direct commits to protected branches, each in its own directory.
+if [[ ${#GP_COMMIT_DIRS[@]} -gt 0 ]]; then
+	deny_on_protected "BLOCKED: Committing directly to 'BRANCH' is forbidden. You are on the BRANCH branch. Create a feature branch first: git checkout -b feat/your-feature-name" "${GP_COMMIT_DIRS[@]}"
 fi
 
 # 7. Branch hygiene at branch creation — the only reliable local chokepoint

@@ -128,55 +128,6 @@ function isForgeWriteCommand(command: string): boolean {
   );
 }
 
-// The remote a push targets: the first non-flag token after `push` ('' for
-// the implicit upstream). Branch protection guards the canonical repo
-// (origin); pushes naming a different remote are mirror syncs of refs that
-// already went through review there.
-function pushRemote(command: string): string {
-  const after = command.match(/\bpush\b([\s\S]*)/i)?.[1] ?? '';
-  const t = after.trim().split(/\s+/).filter(Boolean);
-  for (let j = 0; j < t.length; j++) {
-    const tok = t[j];
-    if (['-o', '--push-option', '--repo', '--receive-pack', '--exec'].includes(tok)) {
-      j++;
-      continue;
-    }
-    if (tok === '--recurse-submodules' && /^(check|on-demand|only|no)$/.test(t[j + 1] ?? '')) {
-      j++;
-      continue;
-    }
-    if (/^[0-9&]*[<>]+&?$/.test(tok)) {
-      j++;
-      continue;
-    }
-    if (/^[0-9]*[<>]/.test(tok) || tok.startsWith('-')) continue;
-    return tok;
-  }
-  return '';
-}
-
-// Push-option values are masked and chained commands judged one by one, so a
-// branch named only in `-o merge_request.target=main` or in a later command
-// is not mistaken for the push target. A lone `&` is not a separator.
-function isGitPushToProtected(command: string): boolean {
-  const masked = command
-    .replace(/(^|\s)(-o|--push-option)(=|\s+)[^\s;&|()]+/g, '$1$2 _')
-    .replace(/(^|\s)-o[^\s;&|()=-][^\s;&|()]*/g, '$1-o_');
-  for (const line of masked.split(/&&|[;|\n]/)) {
-    if (!/\bgit\b.*\bpush\b/i.test(line)) continue;
-    const remote = pushRemote(line);
-    if (remote && remote !== 'origin') continue;
-    for (const branch of PROTECTED_BRANCHES) {
-      if (new RegExp(`\\bpush\\b.*\\b${branch}\\b`, 'i').test(line)) return true;
-    }
-  }
-  return false;
-}
-
-function isForcePush(command: string): boolean {
-  return /\bgit\b.*\bpush\b.*(-f|--force|--force-with-lease)\b/i.test(command);
-}
-
 function isGitCheckoutProtected(command: string): boolean {
   if (!/\bgit\b.*\b(checkout|switch)\b/i.test(command)) return false;
   if (/\b-b\b/.test(command)) return false;
@@ -217,18 +168,20 @@ function isNewBranchCommand(command: string): boolean {
   return /\bgit\b.*(checkout\s+-b|switch\s+-c)\b/i.test(command);
 }
 
-type Item = { words: string[] } | { op: string };
+type Item = { words: string[] } | { op: string } | { text: string[] };
 
 // Segments and what joins them, split the way hooks/claude/lib/shell-tokens.sh
-// does it: quoting honoured, nothing expanded, heredoc bodies dropped. "(q" and
-// ")q" mark a substitution inside double quotes.
+// does it: quoting honoured, nothing expanded. "(q" and ")q" mark a substitution
+// inside double quotes. A heredoc body is data, reported as text lines unless it
+// is the message of a git or forge command.
 function tokenize(command: string): Item[] {
   const items: Item[] = [];
-  const heredocs: string[] = [];
+  const heredocs: { tag: string; text: boolean }[] = [];
   let words: string[] = [];
   let word: string | null = null;
   let quote = '';
   let reopen = false;
+  let ansi = false;
   const put = (c: string) => void (word = (word ?? '') + c);
   const endWord = () => {
     if (word !== null) words.push(word);
@@ -243,8 +196,13 @@ function tokenize(command: string): Item[] {
     const c = command[i]!;
     const next = command[i + 1] ?? '';
     if (quote) {
-      if (c === quote) quote = '';
-      else if (quote === '"' && (c === '`' || (c === '$' && next === '('))) {
+      if (c === quote) {
+        quote = '';
+        ansi = false;
+      } else if (ansi && c === '\\') {
+        i++;
+        put(next);
+      } else if (quote === '"' && (c === '`' || (c === '$' && next === '('))) {
         flush('(q');
         quote = '';
         reopen = true;
@@ -264,19 +222,25 @@ function tokenize(command: string): Item[] {
         continue;
       }
       const tag = /^-?[ \t]*([^ \t\n;|&)]*)/.exec(command.slice(i + 2))!;
-      heredocs.push(tag[1]!.replace(/['"\\]/g, ''));
+      const first = words[0] ?? '';
+      const message = ['git', 'gh', 'glab'].includes(first) || (reopen && first === 'cat');
+      heredocs.push({ tag: tag[1]!.replace(/['"\\]/g, ''), text: !message });
       i += 1 + tag[0].length;
     } else if (c === '\n' && heredocs.length > 0) {
       flush('\n');
-      for (const tag of heredocs.splice(0)) {
+      for (const { tag, text } of heredocs.splice(0)) {
         while (i < command.length) {
           const end = command.indexOf('\n', i + 1);
           const line = command.slice(i + 1, end < 0 ? command.length : end);
           i = end < 0 ? command.length : end;
           if (line.replace(/^\t+/, '') === tag) break;
+          if (text) {
+            for (const part of line.split(/[;&|()`]+/)) items.push({ text: part.split(/[ \t]+/).filter(Boolean) });
+          }
         }
       }
     } else if (c === "'" || c === '"') {
+      ansi = c === "'" && command[i - 1] === '$';
       quote = c;
       put('');
     } else if (c === '\\') {
@@ -311,6 +275,9 @@ function tokenize(command: string): Item[] {
 // has saved: 0 nothing, 1 tracked, 2 untracked as well.
 type Scope = { dir: string | null; stash: number; top: string };
 type Git = { scope: Scope; dir: string | null; args: string[]; warn: (why: string) => void };
+// "run" git leads its segment, "loose" it follows another word (sudo, xargs),
+// "text" it is a line of a heredoc body.
+type Visit = (kind: 'run' | 'loose' | 'text', sub: string, git: Git) => void;
 
 function gitOut(dir: string, args: string[]): string | null {
   const result = spawnSync('git', ['-C', dir, ...args], {
@@ -495,13 +462,20 @@ const DISCARD_JUDGES: Record<string, (git: Git) => void> = {
 
 const PREFIX_WORD = /^([A-Za-z_]\w*=.*|env|command|builtin|exec|time|nohup|sudo|then|do|else|if|elif|while|until|!)$/s;
 
-// One segment: follow `cd`, and judge a git subcommand in its directory.
-function judgeSegment(raw: string[], scope: Scope, warn: (why: string) => void): void {
+const isGit = (word: string) => /(^|\/)git$/i.test(word);
+
+function withoutRedirects(raw: string[]): string[] {
   const words: string[] = [];
   for (let i = 0; i < raw.length; i++) {
     if (/^([0-9]?>>?|<|&>>?|>\|)$/.test(raw[i]!)) i++;
     else if (!/^([0-9]?>|<|&>)/.test(raw[i]!)) words.push(raw[i]!);
   }
+  return words;
+}
+
+// One segment: follow `cd`, and hand every git call to the visitor.
+function readSegment(raw: string[], scope: Scope, warn: (why: string) => void, visit: Visit): void {
+  const words = withoutRedirects(raw);
   let at = 0;
   let envDir = false;
   while (at < words.length && PREFIX_WORD.test(words[at]!)) {
@@ -509,18 +483,22 @@ function judgeSegment(raw: string[], scope: Scope, warn: (why: string) => void):
     at++;
   }
   const [head, ...args] = words.slice(at);
+  const from = envDir ? null : scope.dir;
   if (head === 'cd') {
     while (['-L', '-P', '-e', '--'].includes(args[0]!)) args.shift();
     scope.dir = args[0] === '-' ? null : resolveDir(scope.dir, args[0] ?? homedir());
   } else if (head === 'pushd' || head === 'popd') {
     scope.dir = null;
-  } else if (head === 'git' || head?.endsWith('/git')) {
-    judgeGit(args, scope, envDir ? null : scope.dir, warn);
+  } else if (head !== undefined && isGit(head)) {
+    readGit('run', args, { scope, dir: from, args: [], warn }, visit);
+  } else {
+    const found = args.findIndex(isGit);
+    if (found >= 0) readGit('loose', args.slice(found + 1), { scope, dir: from, args: [], warn }, visit);
   }
 }
 
-function judgeGit(args: string[], scope: Scope, from: string | null, warn: (why: string) => void): void {
-  let dir = from;
+function readGit(kind: 'run' | 'loose' | 'text', args: string[], git: Git, visit: Visit): void {
+  let { dir } = git;
   let at = 0;
   for (; at < args.length && args[at]!.startsWith('-'); at++) {
     const arg = args[at]!;
@@ -531,13 +509,12 @@ function judgeGit(args: string[], scope: Scope, from: string | null, warn: (why:
       at++;
     } else if (/^--(git-dir|work-tree)=/.test(arg)) dir = null;
   }
-  DISCARD_JUDGES[args[at] ?? '']?.({ scope, dir, args: args.slice(at + 1), warn });
+  visit(kind, args[at] ?? '', { ...git, dir, args: args.slice(at + 1) });
 }
 
-// Refuses a git command that would throw away uncommitted work. A directory or
-// path that cannot be known from the text is never refused: that would be a
-// verdict about some other repository.
-function guardDiscards(command: string, cwd: string): void {
+// Walks the command segment by segment, following `cd` and `git -C`. Returns why
+// something could not be judged, or ''.
+function walkGit(command: string, cwd: string, visit: Visit): string {
   let note = '';
   const warn = (why: string) => void (note = why);
   let scope: Scope = { dir: cwd, stash: 0, top: '' };
@@ -546,7 +523,7 @@ function guardDiscards(command: string, cwd: string): void {
   let glue = false;
   let tick = false;
   const run = () => {
-    judgeSegment(words, scope, warn);
+    readSegment(words, scope, warn, visit);
     words = [];
   };
   const push = () => {
@@ -559,7 +536,10 @@ function guardDiscards(command: string, cwd: string): void {
     if (frame) ({ words, scope } = frame);
   };
   for (const item of tokenize(command)) {
-    if ('words' in item) {
+    if ('text' in item) {
+      const found = item.text.findIndex(isGit);
+      if (found >= 0) readGit('text', item.text.slice(found + 1), { scope, dir: scope.dir, args: [], warn }, visit);
+    } else if ('words' in item) {
       // The rest of a quoted word resumes after its substitution.
       if (glue && item.words.length > 0) words.push((words.pop() ?? '') + item.words.shift());
       glue = false;
@@ -585,12 +565,90 @@ function guardDiscards(command: string, cwd: string): void {
     }
   }
   run();
-  if (note) {
-    console.warn(
-      `UNCHECKED: git-police could not tell what this command would discard (${note}), so it allowed it. ` +
-        `Run git status in the target repository first, or name it with a literal path: git -C /absolute/path ...`,
-    );
+  return note;
+}
+
+function warnUnchecked(why: string): void {
+  if (!why) return;
+  console.warn(
+    `UNCHECKED: git-police could not judge part of this command (${why}), so it allowed it. ` +
+      `Check the target repository first, or name it with a literal path: git -C /absolute/path ...`,
+  );
+}
+
+type PushFacts = { force: boolean; target: string; pushDirs: (string | null)[]; commitDirs: (string | null)[] };
+
+// A word without its redirection, ${x:-word} and ${x:+word} read as word.
+function plainWord(word: string): string {
+  const cut = word.replace(/[<>][\s\S]*$/, '');
+  return /^\$\{[A-Za-z_]\w*:?[-+=]([\s\S]*)\}$/.exec(cut)?.[1] ?? cut;
+}
+
+function readPush(raw: string[], dir: string | null, facts: PushFacts): void {
+  const words = raw.map(plainWord);
+  const positional: string[] = [];
+  let literal = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (literal) positional.push(word);
+    else if (word === '--') literal = true;
+    else if (['-o', '--push-option', '--repo', '--receive-pack', '--exec'].includes(word)) i++;
+    else if (word === '--recurse-submodules') {
+      if (/^(check|on-demand|only|no)$/.test(words[i + 1] ?? '')) i++;
+    } else if (/^--(force$|force=|force-with-lease|force-if-includes$)/i.test(word)) facts.force = true;
+    else if (word.startsWith('--')) continue;
+    else if (word.length > 1 && word.startsWith('-')) {
+      const flags = /^-([^o]*)(o(.*))?/.exec(word)!;
+      facts.force ||= /f/i.test(flags[1]!);
+      if (flags[2] !== undefined && !flags[3]) i++;
+    } else if (word.startsWith('+')) {
+      facts.force = true;
+      positional.push(word.slice(1));
+    } else if (word) positional.push(word);
   }
+  // Branch protection guards origin; a push naming another remote is a mirror sync.
+  const [remote, ...specs] = positional;
+  if (remote !== undefined && remote !== 'origin') return;
+  facts.pushDirs.push(dir);
+  for (const spec of specs) {
+    const name = spec.slice(spec.lastIndexOf(':') + 1).replace(/^refs\//, '').replace(/^heads\//, '');
+    if (PROTECTED_BRANCHES.includes(name.toLowerCase())) facts.target = name.toLowerCase();
+  }
+}
+
+function pushFacts(command: string, cwd: string): PushFacts {
+  const facts: PushFacts = { force: false, target: '', pushDirs: [], commitDirs: [] };
+  if (/git/i.test(command) && /push|commit/i.test(command)) {
+    walkGit(command, cwd, (_kind, sub, git) => {
+      if (sub.toLowerCase() === 'commit') facts.commitDirs.push(git.dir);
+      else if (sub.toLowerCase() === 'push') readPush(git.args, git.dir, facts);
+    });
+  }
+  return facts;
+}
+
+// Throws when any of these directories has a protected branch checked out.
+function refuseOnProtected(dirs: (string | null)[], message: (branch: string) => string): void {
+  for (const dir of dirs) {
+    if (dir === null) {
+      warnUnchecked('its directory is a variable or does not exist yet');
+      continue;
+    }
+    const branch = getCurrentBranch(dir);
+    if (branch && PROTECTED_BRANCHES.includes(branch)) throw new Error(message(branch));
+  }
+}
+
+// Refuses a git command that would throw away uncommitted work. A directory or
+// path that cannot be known from the text is never refused: that would be a
+// verdict about some other repository.
+function guardDiscards(command: string, cwd: string): void {
+  warnUnchecked(
+    walkGit(command, cwd, (kind, sub, git) => {
+      // Only a git that leads its segment runs here for certain.
+      if (kind === 'run') DISCARD_JUDGES[sub]?.(git);
+    }),
+  );
 }
 
 function discardOverridden(command: string): boolean {
@@ -634,7 +692,11 @@ export default async function gitPolice(ctx: PluginInput) {
         );
       }
 
-      if (isForcePush(stripped)) {
+      const workdir = output.args.workdir as string | undefined;
+      const cwd = workdir ? resolve(ctx.directory, workdir) : ctx.directory;
+      const facts = pushFacts(command, cwd);
+
+      if (facts.force) {
         throw new Error(
           `BLOCKED: Force push is forbidden.\n` +
             `Force pushing rewrites history and can destroy work.\n` +
@@ -644,45 +706,38 @@ export default async function gitPolice(ctx: PluginInput) {
 
       // Above the allowed-repos exemption, which lifts branch protection only.
       if (!discardOverridden(command) && /git/.test(command) && /reset|checkout|switch|restore|clean/.test(command)) {
-        const workdir = output.args.workdir as string | undefined;
-        guardDiscards(command, workdir ? resolve(ctx.directory, workdir) : ctx.directory);
+        guardDiscards(command, cwd);
       }
 
       if (isAllowedRepo(ctx.directory)) return;
 
-      if (isGitPushToProtected(stripped)) {
+      if (facts.target) {
         throw new Error(
           `BLOCKED: Pushing directly to a protected branch (${PROTECTED_BRANCHES.join('/')}) is forbidden.\n` +
             `Create a feature branch and raise a PR instead.`,
         );
       }
 
-      if (/\bgit\b.*\bpush\b/i.test(stripped) && !isGitPushToProtected(stripped)) {
-        const branch = getCurrentBranch(ctx.directory);
-        if (branch && PROTECTED_BRANCHES.includes(branch)) {
-          throw new Error(
-            `BLOCKED: You are on '${branch}'. Pushing from a protected branch is forbidden.\n` +
-              `Create a feature branch first:\n` +
-              `  git checkout -b feat/your-feature-name\n` +
-              `Then push from there and raise a PR.`,
-          );
-        }
-      }
+      refuseOnProtected(
+        facts.pushDirs,
+        (branch) =>
+          `BLOCKED: You are on '${branch}'. Pushing from a protected branch is forbidden.\n` +
+          `Create a feature branch first:\n` +
+          `  git checkout -b feat/your-feature-name\n` +
+          `Then push from there and raise a PR.`,
+      );
+
+      refuseOnProtected(
+        facts.commitDirs,
+        (branch) =>
+          `BLOCKED: Committing directly to '${branch}' is forbidden.\n` +
+          `You are on the ${branch} branch. Create a feature branch first:\n` +
+          `  git checkout -b feat/your-feature-name\n` +
+          `Then commit your changes there and raise a PR.`,
+      );
 
       if (isGitCheckoutProtected(stripped)) {
         return;
-      }
-
-      if (isGitCommitCommand(stripped)) {
-        const branch = getCurrentBranch(ctx.directory);
-        if (branch && PROTECTED_BRANCHES.includes(branch)) {
-          throw new Error(
-            `BLOCKED: Committing directly to '${branch}' is forbidden.\n` +
-              `You are on the ${branch} branch. Create a feature branch first:\n` +
-              `  git checkout -b feat/your-feature-name\n` +
-              `Then commit your changes there and raise a PR.`,
-          );
-        }
       }
 
       // 7. Stale branch protection
