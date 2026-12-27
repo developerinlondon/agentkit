@@ -111,6 +111,19 @@ const ANYWHERE = [
   "cat > deploy.sh <<'EOF'\ngit push -f\nEOF",
   'x=$(git push origin main 2>&1); echo "$x"',
   'if true; then git push origin HEAD:refs/heads/main; fi',
+  // A substitution or an earlier quote leaves the word it is in intact.
+  'cat > "$(git rev-parse --show-toplevel)/scripts/t.sh" <<E\ngit push origin main\nE',
+  'cat > "$(dirname "$X")/t.sh" <<E\ngit push origin main\nE',
+  'cat > "$D/$(basename "$X" .py).sh" <<E\ngit push origin main\nE',
+  'sudo tee "$(brew --prefix)/bin/t.sh" >/dev/null <<E\ngit push origin main\nE',
+  '"$(git rev-parse --show-toplevel)/t.sh" <<E\ngit push origin main\nE',
+  'install -m 755 /dev/stdin "$(dirname "$X")/t.sh" <<E\ngit push origin main\nE',
+  'echo "a\n\nb" && tee "$D"/t.sh <<E\ngit push origin main\nE',
+  'echo "a\n\nb" && sudo tee "$D"/t.sh <<E\ngit push origin main\nE',
+  'psql -c "\nselect 1" && sudo ./run.sh <<E\ngit push origin main\nE',
+  'echo "a\nb" && dd of="$D"/t.sh <<E\ngit push origin main\nE',
+  'gh pr create --body "$(cat f\n)" && cat > "$D"/t.sh <<E\ngit push origin main\nE',
+  '$(true) ./t.sh <<E\ngit push origin main\nE',
 ];
 
 // Refused on main: it is where the command runs that makes it forbidden.
@@ -237,6 +250,11 @@ const ON_FEATURE = [
   'git checkout main && git pull && X=1 git checkout feat/x && git commit -m x',
   'git checkout main && git pull && git checkout feat/x && git branch -d old && git commit -m x',
   'bash -c "git checkout main"; bash -c "git commit -m x"',
+  // Text quoted earlier on the line is not the command being run.
+  'git commit -m "a\n\nsee deploy.sh" && cat > n.md <<E\nThen run git push origin main\nE',
+  'echo "a\nrun.sh" > l; cat > n.md <<E\nThen run git push origin main\nE',
+  'chmod +x "$(git rev-parse --show-toplevel)/t.sh"; cat > n.md <<E\nThen run git push origin main\nE',
+  'echo "wrote $(date): a.sh" && cat > n.md <<E\nThen run git push origin main\nE',
 ];
 
 describe.each(['bash', 'plugin'] as const)('git-police keeps refusing what it refused: %s', (run) => {

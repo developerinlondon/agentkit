@@ -94,35 +94,51 @@ const isScript = (word: string) => /\.(sh|bash|zsh)$/.test(word);
 
 // An opening line as unquoted words, command by command, with the words that
 // follow a `>`. It starts inside `quote`; a $( within double quotes is fresh.
-function openingWords(line: string, quote: string): { commands: string[][]; redirected: string[] } {
-  const commands: string[][] = [[]];
+function openingWords(line: string, quote: string, up: number): { commands: string[][]; redirected: string[] } {
+  const commands: string[][] = [];
   const redirected: string[] = [];
-  let word: string | null = null;
-  let subs = 0;
+  const outer: { words: string[]; word: string | null; to: '' | '>' | '<'; quote: string; parens: number }[] = [];
+  let words: string[] = quote ? ['?'] : [];
+  let word: string | null = quote ? '' : null;
+  let parens = 0;
   let to: '' | '>' | '<' = '';
   const end = () => {
     if (word === null) return;
     if (to === '>') redirected.push(word);
-    else if (to === '') commands.at(-1)!.push(word);
+    else if (to === '') words.push(word);
     word = null;
     to = '';
   };
+  const done = () => {
+    end();
+    commands.push(words);
+    words = [];
+    to = '';
+  };
   for (let i = 0; i < line.length; i++) {
-    let c = line[i]!;
-    if (quote === '"' && c === '$' && line[i + 1] === '(') {
-      subs++;
+    const c = line[i]!;
+    if (quote !== "'" && c === '$' && line[i + 1] === '(') {
+      outer.push({ words, word, to, quote, parens });
+      words = [];
+      word = null;
+      to = '';
       quote = '';
-      c = line[++i]!;
-    } else if (!quote && c === ')' && subs > 0) {
-      subs--;
-      end();
-      commands.push([]);
-      quote = '"';
-      continue;
-    }
-    if (quote) {
+      parens = 0;
+      i++;
+    } else if (!quote && c === ')' && parens === 0 && (outer.length > 0 || up > 0)) {
+      done();
+      const back = outer.pop();
+      if (back) ({ words, word, to, quote, parens } = back);
+      else {
+        up--;
+        words = ['?'];
+        quote = '"';
+      }
+      // An unquoted substitution may print nothing, and then is no word.
+      if (quote) word ??= '';
+    } else if (quote) {
       if (c === quote) quote = '';
-      else word += c === '\\' && quote === '"' ? (line[++i] ?? '') : c;
+      else word = (word ?? '') + (c === '\\' && quote === '"' ? (line[++i] ?? '') : c);
     } else if (c === "'" || c === '"') {
       quote = c;
       word ??= '';
@@ -130,14 +146,14 @@ function openingWords(line: string, quote: string): { commands: string[][]; redi
     else if (!' \t;&|()<>'.includes(c)) word = (word ?? '') + c;
     else {
       end();
+      if (c === '(') parens++;
+      else if (c === ')' && parens > 0) parens--;
       if (c === '>' || c === '<') to = c;
-      else if (';&|()'.includes(c) && !(c === '|' && line[i - 1] === '>')) {
-        commands.push([]);
-        to = '';
-      }
+      else if (';&|()'.includes(c) && !(c === '|' && line[i - 1] === '>')) done();
     }
   }
-  end();
+  done();
+  for (const o of outer) commands.push(o.words);
   return { commands, redirected };
 }
 
@@ -156,8 +172,8 @@ function commandAt(words: string[]): number {
 }
 
 // The scripts an opening line writes, by file name, and whether it feeds one.
-function readOpening(line: string, quote: string): { run: boolean; files: string[] } {
-  const { commands, redirected } = openingWords(line, quote);
+function readOpening(line: string, quote: string, up: number): { run: boolean; files: string[] } {
+  const { commands, redirected } = openingWords(line, quote, up);
   const written = [...redirected];
   let run = false;
   for (const words of commands) {
@@ -219,6 +235,7 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
   let ansi = false;
   // The quote the current physical line started inside.
   let lineQuote = '';
+  let lineUp = 0;
   const put = (c: string) => void (word = (word ?? '') + c);
   const endWord = () => {
     if (word !== null) words.push(word);
@@ -250,7 +267,10 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
     const next = command[i + 1] ?? '';
-    if (command[i - 1] === '\n') lineQuote = quote;
+    if (command[i - 1] === '\n') {
+      lineQuote = quote;
+      lineUp = open.filter((o) => o === 'quoted').length;
+    }
     if (quote) {
       if (c === quote) {
         quote = '';
@@ -287,7 +307,7 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
       // With no line ending it this was no heredoc: read on as commands.
       if (bodies === null) continue;
       i = bodies.end;
-      const { run, files } = readOpening(opening, lineQuote);
+      const { run, files } = readOpening(opening, lineQuote, lineUp);
       const shell = run || SHELL_READER.test(opening) || SCRIPT_RUN.test(opening);
       if (shell || files.length > 0) {
         const rest = command.slice(i + 1).replace(/["'\\]/g, '');

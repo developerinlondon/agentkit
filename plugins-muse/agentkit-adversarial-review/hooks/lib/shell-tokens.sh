@@ -51,17 +51,29 @@ agentkit_tokenize() {
 	}
 	# Splits an opening line into unquoted words, command by command. q is the
 	# quote the line starts inside; a $( within double quotes is fresh text.
-	function opening(line, q, C, k, c, w, has, nc, to, len, L, subs) {
-		len = split(line, L, ""); w = ""; has = 0; nc = 0; to = 0; nt = 0; run = 0; subs = 0
+	function opening(line, q, up, C, k, c, w, has, nc, to, len, L, d, j, S, N, W, H, T, Q, P) {
+		len = split(line, L, ""); w = ""; has = 0; nc = 0; to = 0; nt = 0; run = 0; d = 0; P[0] = 0
+		if (q != "") { C[nc = 1] = "?"; has = 1 }
 		for (k = 1; k <= len + 1; k++) {
 			c = k > len ? ";" : L[k]
-			if (q == "\"" && c == "$" && L[k + 1] == "(") {
-				subs++; q = ""; k++; c = "("
-			} else if (q == "" && c == ")" && subs) {
-				subs--; q = "\""; if (has && to == 0) C[++nc] = w; else if (has && to == 1) target(w)
-				command_words(C, nc); nc = 0; w = ""; has = 0; to = 0
+			if (q != "\047" && c == "$" && L[k + 1] == "(") {
+				for (j = 1; j <= nc; j++) S[d, j] = C[j]
+				N[d] = nc; W[d] = w; H[d] = has; T[d] = to; Q[d] = q
+				P[++d] = 0; nc = 0; w = ""; has = 0; to = 0; q = ""; k++; continue
+			}
+			if (q == "" && c == ")" && P[d] == 0 && (d || up)) {
+				if (has && to == 1) target(w)
+				else if (has && to == 0) C[++nc] = w
+				command_words(C, nc)
+				if (d) {
+					d--; nc = N[d]; w = W[d]; to = T[d]; q = Q[d]
+					for (j = 1; j <= nc; j++) C[j] = S[d, j]
+					has = H[d]
+				} else { up--; C[nc = 1] = "?"; w = ""; has = 1; to = 0; q = "\"" }
 				continue
 			}
+			if (q == "" && c == "(") P[d]++
+			if (q == "" && c == ")" && P[d]) P[d]--
 			if (q != "") {
 				if (c == q) q = ""
 				else if (c == "\\" && q == "\"") w = w L[++k]
@@ -81,6 +93,7 @@ agentkit_tokenize() {
 			else if (c == "<") to = 2
 			else if (index(";&|()", c) && !(c == "|" && L[k - 1] == ">")) { command_words(C, nc); nc = 0; to = 0 }
 		}
+		while (d) { d--; for (j = 1; j <= N[d]; j++) C[j] = S[d, j]; command_words(C, N[d]) }
 	}
 	# only: the body is written to a script nothing here runs, so a directory
 	# named inside a quoted string on the line is one that cannot be known.
@@ -99,11 +112,11 @@ agentkit_tokenize() {
 	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
 	BEGIN { RS = "\001" }
 	{
-		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0; sp = 0; lq = ""
+		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0; sp = 0; lq = ""; up = 0
 		if (gsub(/[;&|(){}`\n]|<</, "&", s) > maxsep) { printf "\006\002"; exit }
 		for (i = 1; i <= n; i++) {
 			c = ch[i]
-			if (ch[i - 1] == "\n") lq = q
+			if (ch[i - 1] == "\n") { lq = q; up = 0; for (k = 1; k <= sp; k++) up += st[k] == "q" }
 			if (q == "" && c == "#" && !intok) {
 				while (i < n && ch[i + 1] != "\n") i++
 				continue
@@ -130,7 +143,7 @@ agentkit_tokenize() {
 				shell = line ~ /(^|[;&|(){} \t\/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/ || line ~ /(^|[;&|(])[ \t]*[^ \t;&|<>"\047=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/
 				# Otherwise a script counts where the body is written to it or fed to
 				# it, not where another command on the line merely mentions it.
-				opening(line, lq)
+				opening(line, lq, up)
 				if (run) shell = 1
 				# The plain pattern stays beside the reader: either one is enough.
 				if (match(line, /(>|(^|[ \t;&|])tee([ \t]+-a)?)[ \t]*["\047]?[^ \t;&|<>"\047]*\.(sh|bash|zsh)([ \t;&|<>)"\047]|$)/)) {
