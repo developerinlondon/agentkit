@@ -49,11 +49,19 @@ agentkit_tokenize() {
 			else if (C[k] ~ /(^|\/)dd$/ && C[j] ~ /^of=/) target(substr(C[j], 4))
 		}
 	}
-	# Splits an opening line into unquoted words, command by command.
-	function opening(line, C, k, c, q, w, has, nc, to, len, L) {
-		len = split(line, L, ""); q = ""; w = ""; has = 0; nc = 0; to = 0; nt = 0; run = 0
+	# Splits an opening line into unquoted words, command by command. q is the
+	# quote the line starts inside; a $( within double quotes is fresh text.
+	function opening(line, q, C, k, c, w, has, nc, to, len, L, subs) {
+		len = split(line, L, ""); w = ""; has = 0; nc = 0; to = 0; nt = 0; run = 0; subs = 0
 		for (k = 1; k <= len + 1; k++) {
 			c = k > len ? ";" : L[k]
+			if (q == "\"" && c == "$" && L[k + 1] == "(") {
+				subs++; q = ""; k++; c = "("
+			} else if (q == "" && c == ")" && subs) {
+				subs--; q = "\""; if (has && to == 0) C[++nc] = w; else if (has && to == 1) target(w)
+				command_words(C, nc); nc = 0; w = ""; has = 0; to = 0
+				continue
+			}
 			if (q != "") {
 				if (c == q) q = ""
 				else if (c == "\\" && q == "\"") w = w L[++k]
@@ -91,10 +99,11 @@ agentkit_tokenize() {
 	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
 	BEGIN { RS = "\001" }
 	{
-		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0; sp = 0
+		s = $0; n = split(s, ch, ""); nb = 0; intok = 0; q = ""; nhd = 0; reopen = 0; sp = 0; lq = ""
 		if (gsub(/[;&|(){}`\n]|<</, "&", s) > maxsep) { printf "\006\002"; exit }
 		for (i = 1; i <= n; i++) {
 			c = ch[i]
+			if (ch[i - 1] == "\n") lq = q
 			if (q == "" && c == "#" && !intok) {
 				while (i < n && ch[i + 1] != "\n") i++
 				continue
@@ -121,8 +130,15 @@ agentkit_tokenize() {
 				shell = line ~ /(^|[;&|(){} \t\/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/ || line ~ /(^|[;&|(])[ \t]*[^ \t;&|<>"\047=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/
 				# Otherwise a script counts where the body is written to it or fed to
 				# it, not where another command on the line merely mentions it.
-				opening(line)
+				opening(line, lq)
 				if (run) shell = 1
+				# The plain pattern stays beside the reader: either one is enough.
+				if (match(line, /(>|(^|[ \t;&|])tee([ \t]+-a)?)[ \t]*["\047]?[^ \t;&|<>"\047]*\.(sh|bash|zsh)([ \t;&|<>)"\047]|$)/)) {
+					file = substr(line, RSTART, RLENGTH)
+					sub(/[ \t;&|<>)"\047]$/, "", file)
+					sub(/^.*[ \t>\/"\047]/, "", file)
+					found_file[++nt] = file
+				}
 				start = i; nl = 0; unended = 0
 				for (h = 1; h <= nhd; h++) {
 					found = 0

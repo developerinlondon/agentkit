@@ -88,15 +88,17 @@ function resolveDir(base: string | null, path: string): string | null {
 
 const SHELL_READER = /(^|[;&|(){} \t/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/;
 const SCRIPT_RUN = /(^|[;&|(])[ \t]*[^ \t;&|<>"'=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/;
+const SCRIPT_TARGET = /(?:>|(?:^|[ \t;&|])tee(?:[ \t]+-a)?)[ \t]*["']?([^ \t;&|<>"']*\.(?:sh|bash|zsh))(?:[ \t;&|<>)"']|$)/;
+
 const isScript = (word: string) => /\.(sh|bash|zsh)$/.test(word);
 
 // An opening line as unquoted words, command by command, with the words that
-// follow a `>`.
-function openingWords(line: string): { commands: string[][]; redirected: string[] } {
+// follow a `>`. It starts inside `quote`; a $( within double quotes is fresh.
+function openingWords(line: string, quote: string): { commands: string[][]; redirected: string[] } {
   const commands: string[][] = [[]];
   const redirected: string[] = [];
   let word: string | null = null;
-  let quote = '';
+  let subs = 0;
   let to: '' | '>' | '<' = '';
   const end = () => {
     if (word === null) return;
@@ -106,7 +108,18 @@ function openingWords(line: string): { commands: string[][]; redirected: string[
     to = '';
   };
   for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
+    let c = line[i]!;
+    if (quote === '"' && c === '$' && line[i + 1] === '(') {
+      subs++;
+      quote = '';
+      c = line[++i]!;
+    } else if (!quote && c === ')' && subs > 0) {
+      subs--;
+      end();
+      commands.push([]);
+      quote = '"';
+      continue;
+    }
     if (quote) {
       if (c === quote) quote = '';
       else word += c === '\\' && quote === '"' ? (line[++i] ?? '') : c;
@@ -143,8 +156,8 @@ function commandAt(words: string[]): number {
 }
 
 // The scripts an opening line writes, by file name, and whether it feeds one.
-function readOpening(line: string): { run: boolean; files: string[] } {
-  const { commands, redirected } = openingWords(line);
+function readOpening(line: string, quote: string): { run: boolean; files: string[] } {
+  const { commands, redirected } = openingWords(line, quote);
   const written = [...redirected];
   let run = false;
   for (const words of commands) {
@@ -156,6 +169,9 @@ function readOpening(line: string): { run: boolean; files: string[] } {
     if (/(^|\/)tee$/.test(head) || words.includes('/dev/stdin')) written.push(...rest);
     else if (/(^|\/)dd$/.test(head)) written.push(...rest.filter((w) => w.startsWith('of=')).map((w) => w.slice(3)));
   }
+  // The plain pattern stays beside the reader: either one is enough.
+  const plain = SCRIPT_TARGET.exec(line)?.[1];
+  if (plain !== undefined) written.push(plain);
   return { run, files: written.filter(isScript).map((w) => w.slice(w.lastIndexOf('/') + 1)) };
 }
 
@@ -201,6 +217,8 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
   let word: string | null = null;
   let quote = '';
   let ansi = false;
+  // The quote the current physical line started inside.
+  let lineQuote = '';
   const put = (c: string) => void (word = (word ?? '') + c);
   const endWord = () => {
     if (word !== null) words.push(word);
@@ -232,6 +250,7 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!;
     const next = command[i + 1] ?? '';
+    if (command[i - 1] === '\n') lineQuote = quote;
     if (quote) {
       if (c === quote) {
         quote = '';
@@ -268,7 +287,7 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
       // With no line ending it this was no heredoc: read on as commands.
       if (bodies === null) continue;
       i = bodies.end;
-      const { run, files } = readOpening(opening);
+      const { run, files } = readOpening(opening, lineQuote);
       const shell = run || SHELL_READER.test(opening) || SCRIPT_RUN.test(opening);
       if (shell || files.length > 0) {
         const rest = command.slice(i + 1).replace(/["'\\]/g, '');

@@ -104,7 +104,9 @@ whole command. A switch to another branch counts only when it is a plain `git ch
 `;`, so `git checkout main; git log; git checkout feat/x; git commit` is refused. A later move that
 cannot be followed (`-`, `-f`, a variable, a subshell) clears that memory and the branch checked out
 is judged, so from a feature branch `git checkout main && git checkout "$B" && git commit` passes
-even when `$B` holds `main`. `git checkout <ref> --
+even when `$B` holds `main`. A script fed a heredoc behind `if`,
+`while`, `{`, `flock` or `sponge` is not judged. After a visit to `main`,
+`git checkout feat || git checkout -b feat && git commit` is refused. `git checkout <ref> --
 <file>` naming one untracked file overwrites it without refusal.
 
 The discard rule of `git-police` reads the command text and looks at the tree as it is before the
