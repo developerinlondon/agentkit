@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # git-police.sh — Claude Code PreToolUse hook (matcher: Bash)
 # Blocks: force push, --no-verify, AI attribution (commit trailers AND MR/PR/issue
-# content), commits to protected branches, stale branch creation
+# content), commits to protected branches, stale branches, discarded work
 # OpenCode counterpart: plugins/git-police.ts (the text rules match; the
 # target-repository and crash handling below exist only here)
 set -euo pipefail
@@ -26,7 +26,7 @@ on_unexpected_exit() {
 	[[ $code -eq 0 ]] && return 0
 	trap - EXIT
 	local judged="${STRIPPED:-${COMMAND:-}}"
-	if [[ -n "$judged" ]] && grep -qiE '\bgit\b.*\b(commit|push)\b|\bglab[[:space:]]+(mr|issue)\b|\bgh[[:space:]]+(pr|issue|release)\b|\b(glab|gh)[[:space:]]+api\b' < <(printf '%s\n' "$judged"); then
+	if [[ -n "$judged" ]] && grep -qiE '\bgit\b.*\b(commit|push|reset|checkout|switch|restore|clean)\b|\bglab[[:space:]]+(mr|issue)\b|\bgh[[:space:]]+(pr|issue|release)\b|\b(glab|gh)[[:space:]]+api\b' < <(printf '%s\n' "$judged"); then
 		local reason="BLOCKED: git-police failed (exit $code) before it could judge this command, and a guard that crashed has approved nothing. Re-run the hook under bash -x to see where it died."
 		printf '{"decision":"%s","reason":"%s","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(agentkit_deny_decision)" "$reason" "$reason"
 	else
@@ -179,7 +179,14 @@ deny() {
 # reaches Claude only on "deny", and stdout on exit 0 is discarded).
 advise() {
 	local msg="$1"
+	[[ -z "${DISCARD_NOTE:-}" || "$msg" == "$DISCARD_NOTE" ]] || msg="$DISCARD_NOTE $msg"
 	agentkit_advise_json "$msg"
+	exit 0
+}
+
+# Every allowing exit, so advice the discard rule collected is not dropped.
+finish() {
+	[[ -z "${DISCARD_NOTE:-}" ]] || advise "$DISCARD_NOTE"
 	exit 0
 }
 
@@ -280,15 +287,34 @@ if ! agentkit_lacks "$STRIPPED" push && grep -qiE "${GIT_PUSH_RE}"'.*(-f\b|--for
 	deny "BLOCKED: Force push is forbidden. Force pushing rewrites history and can destroy work. If a history rewrite is truly required, prepare the branch and ask the user to run the force push themselves."
 fi
 
-# allowed-repos lifts the rules below, which read repository state. The text
-# rules (attribution, --no-verify, force push) are judged above it, and a
+# Block commands that would throw away uncommitted work (lib/discard-guard.sh).
+DISCARD_NOTE=""
+DISCARD_OK="${AGENTKIT_ALLOW_DISCARD:-}"
+if ! agentkit_lacks "$COMMAND" AGENTKIT_ALLOW_DISCARD=1 && grep -qE '(^|[[:space:];&|])AGENTKIT_ALLOW_DISCARD=1' < <(printf '%s\n' "$COMMAND"); then
+	DISCARD_OK=1
+fi
+if [[ "$DISCARD_OK" != "1" ]] && ! agentkit_lacks "$COMMAND" git \
+	&& ! agentkit_lacks "$COMMAND" reset checkout switch restore clean; then
+	DISCARD_LIB="${BASH_SOURCE[0]%/*}/lib"
+	# Asked first: bash 3.2 can leave a failed `source` with status 0, which the
+	# EXIT trap reads as a clean run.
+	[[ -r "$DISCARD_LIB/shell-tokens.sh" && -r "$DISCARD_LIB/discard-guard.sh" ]] || deny "BLOCKED: git-police failed: lib/discard-guard.sh or lib/shell-tokens.sh is missing or unreadable, so this command could not be judged. Reinstall agentkit hooks."
+	# shellcheck source=lib/shell-tokens.sh
+	source "$DISCARD_LIB/shell-tokens.sh"
+	# shellcheck source=lib/discard-guard.sh
+	source "$DISCARD_LIB/discard-guard.sh"
+	agentkit_discard_guard "$COMMAND"
+fi
+
+# allowed-repos lifts the branch rules below, which read repository state. The
+# rules above (attribution, --no-verify, force push, discard) ignore it, and a
 # repository the hook could not resolve is never taken for an allowed one.
 if [[ ${#ALLOWED_REPOS[@]} -gt 0 && -z "$TARGET_NOTE" ]]; then
 	REPO_URL=$(tgit remote get-url origin 2>/dev/null || echo "")
 	REPO_NAME=$(echo "${REPO_URL%.git}" | sed -E 's|.*[:/]([^/]+/[^/]+)$|\1|')
 	for allowed in "${ALLOWED_REPOS[@]+"${ALLOWED_REPOS[@]}"}"; do
 		if [[ "$REPO_NAME" == *"$allowed"* ]]; then
-			exit 0
+			finish
 		fi
 	done
 fi
@@ -633,4 +659,4 @@ if ! agentkit_lacks "$STRIPPED" checkout switch pull \
 	fi
 fi
 
-exit 0
+finish

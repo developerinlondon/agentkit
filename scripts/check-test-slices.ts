@@ -46,6 +46,7 @@ export const TEST_SLICES = {
     'tests/hooks/branch-wip-cap.test.ts',
     'tests/hooks/dispatch-police.test.ts',
     'tests/hooks/editor-police.test.ts',
+    'tests/hooks/git-police-discard.test.ts',
     'tests/hooks/issue-police.test.ts',
     'tests/hooks/pipefail-early-exit.test.ts',
     'tests/hooks/police/batch-degraded.test.ts',

@@ -11,6 +11,12 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **git-police refuses commands that would discard uncommitted work**: `git reset --hard`, forced
+  checkout or switch, `checkout`/`restore` of a directory, glob or `.` with tracked changes under
+  it, and `git clean -f` over untracked files. A clean tree, files named one by one and a discard
+  chained with `&&` after `git stash` pass. Override with `AGENTKIT_ALLOW_DISCARD=1`. Claude, Muse
+  and OpenCode; the `allowed-repos` exemption does not lift it.
+
 ## v0.9.12 — 2026-12-25
 
 - **Muse runs one core hook before each tool call.** The launcher groups 12 checks, skips

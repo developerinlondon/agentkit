@@ -16,11 +16,15 @@
 # and copies it on every concatenation, so characters are read from a split
 # array and output is collected in one, never grown in place. The stream ends
 # with a lone \007 record; a reader that never sees it is reading a tokenizer
-# that died part-way.
+# that died part-way. A second argument of 1 also reports what joined the
+# segments, as \004<operator> records ("(q" and ")q" for a substitution inside
+# double quotes), and keeps a brace inside a word and the & or | of a
+# redirection as part of that word.
 agentkit_tokenize() {
-	LC_ALL=C awk -v maxsep="$1" '
+	LC_ALL=C awk -v maxsep="$1" -v ops="${2:-0}" '
 	function put(x) { buf[++nb] = x }
 	function endtok() { if (intok) { put("\003"); intok = 0 } }
+	function op(o) { if (ops) printf "\004%s\002", o }
 	function flush(mark, k) { printf "%s", mark; for (k = 1; k <= nb; k++) printf "%s", buf[k]; printf "\002"; nb = 0 }
 	BEGIN { RS = "\001" }
 	{
@@ -61,7 +65,7 @@ agentkit_tokenize() {
 			if (q != "") {
 				if (c == q) { q = "" }
 				else if (q == "\"" && (c == "`" || (c == "$" && ch[i + 1] == "("))) {
-					endtok(); flush(""); q = ""; reopen = 1
+					endtok(); flush(""); op("(q"); q = ""; reopen = 1
 					if (c == "$") i++
 				}
 				else if (q == "\"" && c == "\\" && ch[i + 1] == "\n") { i++ }
@@ -73,11 +77,15 @@ agentkit_tokenize() {
 			if (c == "\\" && ch[i + 1] == "\n") { i++; continue }
 			if (c == "\\") { i++; put(ch[i]); intok = 1; continue }
 			if (c == " " || c == "\t") { endtok(); continue }
+			if (ops && (c == "{" || c == "}") && (intok || (c == "{" && ch[i + 1] !~ /[ \t\n]/))) { put(c); intok = 1; continue }
+			if (ops && c == "&" && (ch[i - 1] == ">" || ch[i - 1] == "<" || ch[i + 1] == ">")) { put(c); intok = 1; continue }
+			if (ops && c == "|" && ch[i - 1] == ">") { put(c); intok = 1; continue }
 			if (c == ";" || c == "|" || c == "&" || c == "(" || c == ")" || c == "{" || c == "}" || c == "`" || c == "\n") {
 				endtok(); flush("")
-				if (reopen && (c == "`" || c == ")")) { q = "\""; reopen = 0; intok = 1; continue }
+				if (reopen && (c == "`" || c == ")")) { op(")q"); q = "\""; reopen = 0; intok = 1; continue }
 				d = ch[i + 1]
-				if ((c == "&" && d == "&") || (c == "|" && d == "|")) i++
+				if ((c == "&" && d == "&") || (c == "|" && d == "|")) { i++; op(c d) }
+				else op(c)
 				continue
 			}
 			put(c); intok = 1
