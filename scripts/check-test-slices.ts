@@ -49,6 +49,7 @@ export const TEST_SLICES = {
     'tests/hooks/git-police-discard.test.ts',
     'tests/hooks/git-police-parity.test.ts',
     'tests/hooks/git-police-refusals.test.ts',
+    'tests/hooks/git-segments.test.ts',
     'tests/hooks/issue-police.test.ts',
     'tests/hooks/pipefail-early-exit.test.ts',
     'tests/hooks/police/batch-degraded.test.ts',

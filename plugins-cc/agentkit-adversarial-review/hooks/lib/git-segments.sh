@@ -263,7 +263,23 @@ dg_skip() {
 	return 0
 }
 
+# False for a segment with nothing the walk acts on: no word that could be git,
+# gh, glab, a directory change, a wrapper or a shell. Substrings, so it errs
+# towards the full walk, which a long segment always takes.
+dg_may_matter() {
+	[[ "${#1}" -le 256 ]] || return 0
+	case "$1" in
+	*[gG][iI][tT]* | *gh* | *glab* | *cd* | *popd* | *sh* | *su* | *eval* | \
+		*env* | *time* | *nice* | *nohup* | *setsid* | *stdbuf* | *command* | *builtin* | \
+		*exec* | *coproc* | *xargs* | *flock* | *-run*) return 0 ;;
+	esac
+	return 1
+}
+
 dg_run() {
+	# All such a segment can change is DG_AFTER_OR, so only while that is set
+	# does it need splitting into words.
+	[[ "$DG_AFTER_OR" == 1 ]] || dg_may_matter "$1" || return 0
 	local -a DG_WORDS
 	local at=0 word env_dir=0 here="$DG_DIR"
 	dg_words "$1"
