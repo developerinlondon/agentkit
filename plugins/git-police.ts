@@ -529,9 +529,16 @@ function restoresFile(dir: string, target: string): boolean {
 }
 
 // Forgets the branch the chain switched to, so the one checked out is judged.
-function loseBranch(git: Git): void {
+function dropCredit(git: Git): void {
   git.scope.safe = undefined;
   git.repo.broke = true;
+}
+
+// After a move that cannot be followed, a remembered switch to a protected
+// branch may no longer hold either.
+function loseBranch(git: Git, top: string | undefined): void {
+  dropCredit(git);
+  if (git.repo.sticky?.top === top && git.repo.sticky?.walk === git.walk) git.repo.sticky = undefined;
 }
 
 // Other git commands that can leave a different branch checked out.
@@ -543,7 +550,11 @@ function noteOtherMove(sub: string, git: Git): void {
     sub === 'bisect' ||
     sub === 'symbolic-ref' ||
     (sub === 'rebase' && git.args.filter((a) => !a.startsWith('-')).length > 1);
-  if (moves) loseBranch(git);
+  if (!moves) return;
+  // Deleting a branch moves nothing by itself: main stays remembered unless a
+  // switch away from it had been believed.
+  if (sub === 'branch' && /^(-[dD]|--delete$)/.test(first) && !git.scope.safe) dropCredit(git);
+  else loseBranch(git, repoTop(git.dir));
 }
 
 // Notes where a checkout or switch leaves the repository. One form is believed:
@@ -558,7 +569,9 @@ function noteSwitch(sub: string, git: Git): void {
   git.repo.switched = true;
   // -b and -c fail on a name that exists, so a variable there names a new branch.
   const outright = ['-b', '-c', '--create'].includes(flag) || /^[A-Za-z0-9._/][A-Za-z0-9._/-]*$/.test(target);
-  if (move.odd || !git.plain || !outright) return loseBranch(git);
+  // A switch a || may skip earns nothing, and may not have moved at all.
+  if (git.afterOr) return dropCredit(git);
+  if (move.odd || !git.plain || !outright) return loseBranch(git, top);
   if (!flag && sub === 'checkout' && restoresFile(git.dir!, target)) return;
   git.repo.broke = false;
   const name = protectedName(target);

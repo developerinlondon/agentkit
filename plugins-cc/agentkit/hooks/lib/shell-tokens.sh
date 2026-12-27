@@ -28,6 +28,52 @@ agentkit_tokenize() {
 	function put(x) { buf[++nb] = x }
 	function endtok() { if (intok) { put("\003"); intok = 0 } }
 	function op(o) { if (ops) printf "\004%s\002", o }
+	function script(w) { return w ~ /\.(sh|bash|zsh)$/ }
+	function target(w) { if (script(w)) { sub(/^.*\//, "", w); found_file[++nt] = w } }
+	# Takes one simple command of a heredoc opening line: notes the scripts it
+	# writes and whether the command it names is itself a script.
+	function command_words(C, nc, k, j, w, stdin) {
+		for (k = 1; k <= nc; k++) {
+			w = C[k]
+			if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || w ~ /^(then|do|else|!|\.)$/) continue
+			if (w !~ /^(sudo|env|time|nice|timeout|nohup|setsid|stdbuf|ionice|command|exec|xargs)$/) break
+			while (k < nc && (C[k + 1] ~ /^-/ || C[k + 1] ~ /^[0-9.]+[smhd]?$/)) {
+				k++; if (C[k] ~ /^-[ugC]$/) k++
+			}
+		}
+		if (k > nc) return
+		if (script(C[k])) run = 1
+		for (j = 1; j <= nc; j++) if (C[j] == "/dev/stdin") stdin = 1
+		for (j = k + 1; j <= nc; j++) {
+			if (C[k] ~ /(^|\/)tee$/ || stdin) target(C[j])
+			else if (C[k] ~ /(^|\/)dd$/ && C[j] ~ /^of=/) target(substr(C[j], 4))
+		}
+	}
+	# Splits an opening line into unquoted words, command by command.
+	function opening(line, C, k, c, q, w, has, nc, to, len, L) {
+		len = split(line, L, ""); q = ""; w = ""; has = 0; nc = 0; to = 0; nt = 0; run = 0
+		for (k = 1; k <= len + 1; k++) {
+			c = k > len ? ";" : L[k]
+			if (q != "") {
+				if (c == q) q = ""
+				else if (c == "\\" && q == "\"") w = w L[++k]
+				else w = w c
+				if (k <= len) continue
+				c = ";"
+			}
+			if (c == "\047" || c == "\"") { q = c; has = 1; continue }
+			if (c == "\\") { w = w L[++k]; has = 1; continue }
+			if (index(" \t;&|()<>", c) == 0) { w = w c; has = 1; continue }
+			if (has) {
+				if (to == 1) target(w)
+				else if (to == 0) C[++nc] = w
+				w = ""; has = 0; to = 0
+			}
+			if (c == ">") to = 1
+			else if (c == "<") to = 2
+			else if (index(";&|()", c) && !(c == "|" && L[k - 1] == ">")) { command_words(C, nc); nc = 0; to = 0 }
+		}
+	}
 	# only: the body is written to a script nothing here runs, so a directory
 	# named inside a quoted string on the line is one that cannot be known.
 	function body(line, only, p, w, j, k, np, nw, away) {
@@ -73,14 +119,10 @@ agentkit_tokenize() {
 				for (j = i - 1; j > 0 && ch[j] != "\n"; j--) ;
 				line = substr(s, j + 1, i - j - 1)
 				shell = line ~ /(^|[;&|(){} \t\/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/ || line ~ /(^|[;&|(])[ \t]*[^ \t;&|<>"\047=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/
-				# Otherwise a .sh name counts where the body is written to it, not
-				# where another command on the line merely mentions it.
-				file = ""
-				if (match(line, /(>|(^|[ \t;&|])tee([ \t]+-a)?)[ \t]*["\047]?[^ \t;&|<>"\047]*\.(sh|bash|zsh)([ \t;&|<>)"\047]|$)/)) {
-					file = substr(line, RSTART, RLENGTH)
-					sub(/[ \t;&|<>)"\047]$/, "", file)
-					sub(/^.*[ \t>\/"\047]/, "", file)
-				}
+				# Otherwise a script counts where the body is written to it or fed to
+				# it, not where another command on the line merely mentions it.
+				opening(line)
+				if (run) shell = 1
 				start = i; nl = 0; unended = 0
 				for (h = 1; h <= nhd; h++) {
 					found = 0
@@ -95,8 +137,10 @@ agentkit_tokenize() {
 				}
 				# With no line ending it this was no heredoc: read on as commands.
 				if (ops && unended) i = start
-				else if (ops && (shell || file != "")) {
-					only = !shell && !index(substr(s, i + 1), file)
+				else if (ops && (shell || nt > 0)) {
+					rest = substr(s, i + 1); gsub(/["\047\\]/, "", rest)
+					only = !shell
+					for (k = 1; k <= nt; k++) if (index(rest, found_file[k])) only = 0
 					for (k = 1; k <= nl; k++) body(held[k], only)
 				}
 				nhd = 0; i--; continue

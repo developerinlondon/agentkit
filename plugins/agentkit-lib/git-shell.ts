@@ -37,6 +37,8 @@ export type Git = {
   recurse?: boolean;
   // git is the segment's first word, outside any subshell or substitution.
   plain?: boolean;
+  // A || may skip this segment.
+  afterOr?: boolean;
   // Which script this is: the command itself, or one handed to another shell.
   walk?: number;
   warn: (why: string) => void;
@@ -86,9 +88,76 @@ function resolveDir(base: string | null, path: string): string | null {
 
 const SHELL_READER = /(^|[;&|(){} \t/`])(bash|sh|zsh|dash|ksh|ssh|su|xargs|source|eval)([ \t;&|<>)]|$)/;
 const SCRIPT_RUN = /(^|[;&|(])[ \t]*[^ \t;&|<>"'=]*\.(sh|bash|zsh)([ \t;&|<>)]|$)/;
-// A .sh name counts where the body is written to it, not where another command
-// on the line merely mentions it.
-const SCRIPT_TARGET = /(?:>|(?:^|[ \t;&|])tee(?:[ \t]+-a)?)[ \t]*["']?([^ \t;&|<>"']*\.(?:sh|bash|zsh))(?:[ \t;&|<>)"']|$)/;
+const isScript = (word: string) => /\.(sh|bash|zsh)$/.test(word);
+
+// An opening line as unquoted words, command by command, with the words that
+// follow a `>`.
+function openingWords(line: string): { commands: string[][]; redirected: string[] } {
+  const commands: string[][] = [[]];
+  const redirected: string[] = [];
+  let word: string | null = null;
+  let quote = '';
+  let to: '' | '>' | '<' = '';
+  const end = () => {
+    if (word === null) return;
+    if (to === '>') redirected.push(word);
+    else if (to === '') commands.at(-1)!.push(word);
+    word = null;
+    to = '';
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (quote) {
+      if (c === quote) quote = '';
+      else word += c === '\\' && quote === '"' ? (line[++i] ?? '') : c;
+    } else if (c === "'" || c === '"') {
+      quote = c;
+      word ??= '';
+    } else if (c === '\\') word = (word ?? '') + (line[++i] ?? '');
+    else if (!' \t;&|()<>'.includes(c)) word = (word ?? '') + c;
+    else {
+      end();
+      if (c === '>' || c === '<') to = c;
+      else if (';&|()'.includes(c) && !(c === '|' && line[i - 1] === '>')) {
+        commands.push([]);
+        to = '';
+      }
+    }
+  }
+  end();
+  return { commands, redirected };
+}
+
+// Where the command starts, past assignments, keywords and wrappers.
+function commandAt(words: string[]): number {
+  let k = 0;
+  for (; k < words.length; k++) {
+    const word = words[k]!;
+    if (/^[A-Za-z_]\w*=/.test(word) || /^(then|do|else|!|\.)$/.test(word)) continue;
+    if (!/^(sudo|env|time|nice|timeout|nohup|setsid|stdbuf|ionice|command|exec|xargs)$/.test(word)) break;
+    while (k + 1 < words.length && /^-|^[0-9.]+[smhd]?$/.test(words[k + 1]!)) {
+      if (/^-[ugC]$/.test(words[++k]!)) k++;
+    }
+  }
+  return k;
+}
+
+// The scripts an opening line writes, by file name, and whether it feeds one.
+function readOpening(line: string): { run: boolean; files: string[] } {
+  const { commands, redirected } = openingWords(line);
+  const written = [...redirected];
+  let run = false;
+  for (const words of commands) {
+    const at = commandAt(words);
+    const head = words[at];
+    if (head === undefined) continue;
+    run ||= isScript(head);
+    const rest = words.slice(at + 1);
+    if (/(^|\/)tee$/.test(head) || words.includes('/dev/stdin')) written.push(...rest);
+    else if (/(^|\/)dd$/.test(head)) written.push(...rest.filter((w) => w.startsWith('of=')).map((w) => w.slice(3)));
+  }
+  return { run, files: written.filter(isScript).map((w) => w.slice(w.lastIndexOf('/') + 1)) };
+}
 
 // The git-naming parts of a heredoc body. only: the body is written to a script
 // nothing here runs, so a directory named inside a quoted string is unknown.
@@ -199,10 +268,11 @@ function tokenize(command: string, warn: (why: string) => void): Item[] {
       // With no line ending it this was no heredoc: read on as commands.
       if (bodies === null) continue;
       i = bodies.end;
-      const shell = SHELL_READER.test(opening) || SCRIPT_RUN.test(opening);
-      const file = SCRIPT_TARGET.exec(opening)?.[1]?.split('/').at(-1);
-      if (shell || file !== undefined) {
-        items.push(...bodyText(bodies.lines, !shell && !command.slice(i + 1).includes(file!)));
+      const { run, files } = readOpening(opening);
+      const shell = run || SHELL_READER.test(opening) || SCRIPT_RUN.test(opening);
+      if (shell || files.length > 0) {
+        const rest = command.slice(i + 1).replace(/["'\\]/g, '');
+        items.push(...bodyText(bodies.lines, !shell && !files.some((file) => rest.includes(file))));
       }
     } else if (c === "'" || c === '"') {
       ansi = c === "'" && command[i - 1] === '$';
@@ -263,6 +333,7 @@ type Walk = {
   at: number;
   depth: number;
   plain: boolean;
+  afterOr: boolean;
 };
 
 const isGit = (word: string) => /(^|\/)git$/i.test(word);
@@ -350,8 +421,8 @@ function readGit(walk: Walk, kind: Kind, args: string[], from: string | null): v
   if (at >= args.length) return;
   const sub = args[at]!;
   const rest = args.slice(at + 1);
-  const { scope, repo, warn, plain, at: script } = walk;
-  walk.visit(kind, sub, { scope, repo, warn, dir, recurse, args: rest, plain, walk: script });
+  const { scope, repo, warn, plain, afterOr, at: script } = walk;
+  walk.visit(kind, sub, { scope, repo, warn, dir, recurse, args: rest, plain, afterOr, walk: script });
   queueGitRuns(walk, dir, sub, rest);
 }
 
@@ -395,6 +466,7 @@ function readSegment(walk: Walk, raw: string[]): void {
   const [head, ...args] = words.slice(at);
   walk.plain = at === 0 && walk.depth === 0;
   if (head !== undefined) readCommand(walk, head, args, envDir);
+  if (raw.length > 0) walk.afterOr = false;
   // A wrapper changes directory for its own command only; cd stays.
   if (!['cd', 'pushd', 'popd'].includes(head ?? '')) walk.scope.dir = here;
 }
@@ -410,8 +482,9 @@ function substitution(words: string[], dir: string | null): string | null {
 function walkScript(walk: Walk, script: Script): void {
   walk.scope = { dir: script.dir, stash: 0, top: '', addAll: '', committed: [] };
   walk.depth = 0;
+  walk.afterOr = false;
   walk.repo.broke = false;
-  const frames: { words: string[]; scope: Scope }[] = [];
+  const frames: { words: string[]; scope: Scope; afterOr: boolean }[] = [];
   let words: string[] = [];
   let glue = false;
   let tick = false;
@@ -420,7 +493,7 @@ function walkScript(walk: Walk, script: Script): void {
     words = [];
   };
   const push = () => {
-    frames.push({ words, scope: { ...walk.scope } });
+    frames.push({ words, scope: { ...walk.scope }, afterOr: walk.afterOr });
     words = [];
     walk.depth = frames.length;
   };
@@ -431,6 +504,7 @@ function walkScript(walk: Walk, script: Script): void {
     if (!frame) return;
     ({ words } = frame);
     walk.scope = frame.scope;
+    walk.afterOr = frame.afterOr;
     walk.depth = frames.length;
     // A branch moved inside stays moved, whatever the outer chain believed.
     if (walk.repo.broke) walk.scope.safe = undefined;
@@ -464,6 +538,7 @@ function walkScript(walk: Walk, script: Script): void {
       run();
       Object.assign(walk.scope, { stash: 0, addAll: '', committed: [], safe: undefined });
       walk.repo.broke = false;
+      if (item.op === '||') walk.afterOr = true;
     }
   }
   run();
@@ -482,6 +557,7 @@ export function walkGit(command: string, cwd: string, visit: Visit): string {
     at: 0,
     depth: 0,
     plain: false,
+    afterOr: false,
   };
   // The queue grows as scripts handed to another shell are met.
   for (let at = 0; at < walk.queue.length; at++) {

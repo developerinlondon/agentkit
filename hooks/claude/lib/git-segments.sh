@@ -13,7 +13,8 @@
 # DG_STASH is what an &&-joined step has saved: 0 nothing, 1 tracked, 2
 # untracked as well. It, DG_ADDALL, DG_COMMITTED and DG_SAFE (a branch an &&
 # chain switched to) are the visitor's to set and last only along that chain.
-# DG_C_RECURSE carries `-c submodule.recurse`.
+# DG_C_RECURSE carries `-c submodule.recurse`. DG_AFTER_OR is 1 for the
+# segment a || may skip.
 agentkit_git_segments() {
 	local DG_VISIT="$1" at=0
 	DG_Q_TEXT=("$2") DG_Q_DIR=("$PWD") DG_NESTED=0
@@ -34,9 +35,9 @@ dg_chain_end() {
 dg_walk() {
 	local rec pending="" glue=0 complete=0
 	dg_chain_end
-	DG_STASH_TOP="" DG_C_RECURSE="" DG_DEPTH=0 DG_TICK=0
+	DG_STASH_TOP="" DG_C_RECURSE="" DG_DEPTH=0 DG_TICK=0 DG_AFTER_OR=0
 	DG_F_WORDS=() DG_F_DIR=() DG_F_STASH=() DG_F_TOP=() DG_F_ADDALL=() DG_F_COMMITTED=()
-	DG_F_SAFE=() DG_F_SAFE_TOP=()
+	DG_F_SAFE=() DG_F_SAFE_TOP=() DG_F_AFTER_OR=()
 	while IFS= read -r -d $'\002' rec; do
 		case "$rec" in
 		$'\007') complete=1 ;;
@@ -96,6 +97,7 @@ dg_operator() {
 		dg_run "$pending"
 		pending=""
 		dg_chain_end
+		[[ "$1" != '||' ]] || DG_AFTER_OR=1
 		;;
 	esac
 	return 0
@@ -124,6 +126,7 @@ dg_push() {
 	DG_F_COMMITTED[DG_DEPTH]="$DG_COMMITTED"
 	DG_F_SAFE[DG_DEPTH]="$DG_SAFE"
 	DG_F_SAFE_TOP[DG_DEPTH]="$DG_SAFE_TOP"
+	DG_F_AFTER_OR[DG_DEPTH]="$DG_AFTER_OR"
 	DG_DEPTH=$((DG_DEPTH + 1))
 	pending=""
 }
@@ -140,6 +143,7 @@ dg_pop() {
 	DG_COMMITTED="${DG_F_COMMITTED[DG_DEPTH]}"
 	DG_SAFE="${DG_F_SAFE[DG_DEPTH]}"
 	DG_SAFE_TOP="${DG_F_SAFE_TOP[DG_DEPTH]}"
+	DG_AFTER_OR="${DG_F_AFTER_OR[DG_DEPTH]}"
 	# A branch moved inside stays moved, whatever the outer chain believed.
 	[[ "$DG_BROKE" == 0 ]] || DG_SAFE="" DG_SAFE_TOP=""
 	# The word the substitution stood in ends in the $ that marked it.
@@ -285,6 +289,7 @@ dg_run() {
 	if [[ "$at" -lt "${#DG_WORDS[@]}" ]]; then
 		dg_command "$env_dir" "$at"
 	fi
+	[[ "${#DG_WORDS[@]}" -eq 0 ]] || DG_AFTER_OR=0
 	# A wrapper changes directory for its own command only; cd stays.
 	[[ "${DG_WORDS[at]:-}" == cd || "${DG_WORDS[at]:-}" == pushd || "${DG_WORDS[at]:-}" == popd ]] || DG_DIR="$here"
 	return 0

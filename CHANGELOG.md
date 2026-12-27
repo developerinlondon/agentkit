@@ -15,7 +15,8 @@ pin the diagrams module.
   branch when they go to origin, since each can update `main`.
 - **git-police refuses fewer valid commands.** `git checkout -b <branch> && git commit` passes from
   `main`, a push from `main` is judged by its destination, and a heredoc written to a file that is
-  not a script is data. A switch to `main` earlier in the command refuses the commit after it.
+  not a script is data. A switch to `main` earlier in the command refuses the commit after it,
+  until a later move that cannot be followed; a switch a `||` may skip is not believed.
 - **git-police reads more of what runs.** Scripts given to `bash -c`, `sh -c`, `eval`, `ssh`,
   `git submodule foreach` and `git rebase --exec`, commands behind `sudo -u` and other wrappers, and
   what follows nested quoted substitutions. `$PWD` and `$(git rev-parse --show-toplevel)` are read

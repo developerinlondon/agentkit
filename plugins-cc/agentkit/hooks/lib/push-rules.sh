@@ -33,7 +33,7 @@ gp_visit() {
 		shift 2
 		case "$1" in
 		checkout | switch) gp_switch "$dir" "$@" ;;
-		*) gp_other_move "$@" ;;
+		*) gp_other_move "$dir" "$@" ;;
 		esac
 		;;
 	esac
@@ -68,23 +68,45 @@ gp_on() {
 }
 
 # Forgets the branch the chain switched to, so the one checked out is judged.
-gp_lose() {
+gp_drop_credit() {
 	DG_SAFE="" DG_SAFE_TOP="" DG_BROKE=1
 }
 
-# Other git commands that can leave a different branch checked out.
+# After a move in $1 that cannot be followed, a remembered switch to a
+# protected branch may no longer hold either.
+gp_lose() {
+	gp_drop_credit
+	if [[ "$GP_STICKY_TOP" == "$1" && "$GP_STICKY_WALK" == "$DG_WALK" ]]; then
+		GP_STICKY="" GP_STICKY_TOP=""
+	fi
+}
+
+# Other git commands in $1 that can leave a different branch checked out.
 gp_other_move() {
+	local dir="$1" word names=0 top
+	shift
 	case "$1 ${2:-}" in
-	'branch -'[dDmM]* | 'branch --delete' | 'branch --move' | 'stash branch' | 'bisect '* | 'symbolic-ref '*) gp_lose ;;
+	'branch -'[dDmM]* | 'branch --delete' | 'branch --move' | 'stash branch' | 'bisect '* | 'symbolic-ref '*) ;;
 	'rebase '*)
-		local word names=0
-		shift
-		for word in "$@"; do
+		for word in "${@:2}"; do
 			[[ "$word" == -* ]] || names=$((names + 1))
 		done
-		[[ "$names" -lt 2 ]] || gp_lose
+		[[ "$names" -ge 2 ]] || return 0
+		;;
+	*) return 0 ;;
+	esac
+	# Deleting a branch moves nothing by itself: main stays remembered unless a
+	# switch away from it had been believed.
+	case "$1 ${2:-}" in
+	'branch -'[dD]* | 'branch --delete')
+		if [[ -z "$DG_SAFE" ]]; then
+			gp_drop_credit
+			return 0
+		fi
 		;;
 	esac
+	[[ "$dir" != "?" ]] && top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=""
+	gp_lose "$top"
 	return 0
 }
 
@@ -126,6 +148,11 @@ gp_switch() {
 	[[ "$dir" != "?" ]] || return 0
 	top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
 	GP_SWITCHED=1
+	# A switch a || may skip earns nothing, and may not have moved at all.
+	if [[ "$DG_AFTER_OR" == 1 ]]; then
+		gp_drop_credit
+		return 0
+	fi
 	[[ "$DG_PLAIN" == 1 ]] || odd=1
 	case "$flag" in
 	# -b and -c fail on a name that exists, so a variable there names a new branch.
@@ -133,7 +160,7 @@ gp_switch() {
 	*) [[ "$target" =~ $RE_PLAIN_NAME ]] || odd=1 ;;
 	esac
 	if [[ "$odd" == 1 ]]; then
-		gp_lose
+		gp_lose "$top"
 		return 0
 	fi
 	# A word git has in its index restores that file.

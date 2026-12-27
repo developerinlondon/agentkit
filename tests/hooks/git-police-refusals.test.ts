@@ -210,6 +210,7 @@ describe.each([
     'git checkout -q -B feat/x && git commit -m x && git push -u origin HEAD',
     'git checkout -b "$NAME" && git commit -m x',
     'git switch other && git commit -m x',
+    'true || false && git checkout -b feat/y && git commit -m x',
     'git checkout -b feat/x && git checkout -- sub && git commit -m x',
     'git checkout -b feat/x && git checkout main sub && git commit -m x',
     'git checkout -b feat/x && git checkout -p && git commit -m x',
@@ -252,6 +253,8 @@ describe.each([
     'git switch main && git commit -m x',
     'git checkout main; git commit -m x',
     'git checkout master\ngit commit -m x',
+    'git checkout main && git branch -d old && git commit -m x',
+    'git checkout main && true || git checkout feat/x && git commit -m x',
   ])('refuses a commit after a switch to a protected branch: %s', async (command) => {
     await gives('commit', command);
   });
