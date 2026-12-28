@@ -14,11 +14,11 @@
   })();
 </script>
 <style>
-  /* AgentKit Pages house deck theme — deep neutral default, light via toggle. */
+  /* AgentKit Pages house deck theme — shared light and dark surfaces. */
   :root {
-    --navy: #131417; --navy-deep: #0a0a0c; --card: #1b1d22; --code-bg: #16181c;
-    --line: #2a2d34; --ink: #eeeeee; --muted: #9aa0aa;
-    --accent: #79a8e7; --accent-soft: #152438; --gold: #f5a742; --red: #e06c75;
+    --navy: #121829; --navy-deep: #0c1120; --card: #1b2338; --code-bg: #1b2338;
+    --line: #2b3750; --ink: #e8ebf4; --muted: #acb8d0;
+    --accent: #b4c0ff; --accent-soft: #262e5e; --gold: #ffce83; --red: #ffadc1;
     --fig-glow: #182233; --node-hi: #232733; --node-lo: #16181f; --node-border: #3a4150;
     --tile-side: #050506;
     /* Ground for baked-palette diagram SVGs (excalidraw); flips with the
@@ -27,21 +27,21 @@
     /* Callout severities. Ink and ground are paired per severity because the
        label sits ON the ground — the shared --gold/--red miss 4.5:1 there in
        light mode, so these carry their own darker light-mode inks. */
-    --note-ink: #79a8e7;
-    --warn-ink: #f5a742;
-    --alarm-ink: #e06c75;
-    --ok-ink: #74c69d;
+    --note-ink: #b4c0ff;
+    --warn-ink: #ffce83;
+    --alarm-ink: #ffadc1;
+    --ok-ink: #72e6ba;
   }
   html[data-theme="light"] {
-    --navy: #faf9f5; --navy-deep: #f2f1ea; --card: #ffffff; --code-bg: #f1efe8;
-    --line: #e2ded2; --ink: #141413; --muted: #5b584f;
-    --accent: #2d64ba; --accent-soft: #e3ecf8; --gold: #8f6c16; --red: #d1383d;
+    --navy: #ffffff; --navy-deep: #f6f8fc; --card: #ffffff; --code-bg: #f1f4f9;
+    --line: #dee5ef; --ink: #0f172a; --muted: #50617a;
+    --accent: #4035be; --accent-soft: #ebefff; --gold: #914100; --red: #b51649;
     --diagram-bg: #eef0f4; --fig-glow: #e4e9f1; --node-hi: #ffffff; --node-lo: #f0f3f7; --node-border: #c3cbd6;
     --tile-side: #c9d0da;
-    --note-ink: #2d64ba;
-    --warn-ink: #7f5f12;
-    --alarm-ink: #c02a30;
-    --ok-ink: #1f7a4d;
+    --note-ink: #4035be;
+    --warn-ink: #914100;
+    --alarm-ink: #b51649;
+    --ok-ink: #08614a;
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }

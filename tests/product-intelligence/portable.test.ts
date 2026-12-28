@@ -88,12 +88,10 @@ describe('portable brief page', () => {
     expect(html).not.toMatch(/\b(?:fetch|importScripts|EventSource|XMLHttpRequest|WebSocket)\s*\(/);
   });
 
-  // Pins the one allowance the check above grants, so a theme that starts
-  // linking a CDN cannot hide behind "it is only an anchor".
-  test('the only outbound link is the theme footer', async () => {
+  test('the theme adds no outbound links to a portable brief', async () => {
     const html = await renderBriefHtml(mixed);
     const outbound = [...html.matchAll(/<a\b[^>]*href="(https?:\/\/[^"]*)"/gi)].map((m) => m[1]);
-    expect(outbound).toEqual(['https://agentkit.sbs']);
+    expect(outbound).toEqual([]);
   });
 
   test('carries the brief, the evidence anchors and the findings', async () => {
@@ -141,7 +139,7 @@ describe('portable brief page', () => {
     const outbound = [...html.matchAll(/<a\b[^>]*href="([^"]*)"/gi)]
       .map((m) => m[1])
       .filter((href) => !href.startsWith('#'));
-    expect(outbound).toEqual(['https://agentkit.sbs']);
+    expect(outbound).toEqual([]);
   });
 
   // The page must come from the theme shipped beside the script. publish.ts
