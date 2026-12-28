@@ -19,40 +19,7 @@ import { baseRef, bashes, extractTree, pool, type Result, runScript, utf8Locale 
 // and police-batch.sh must answer what the separate runs combine to. A change
 // meant to alter what a police says names that police and case here, with the
 // reason; every other case stays compared.
-const ACCEPTED_DIFFS: Record<string, string> = Object.fromEntries(
-  (
-    [
-      [
-        'a push is judged by where it goes, not by the branch checked out',
-        ['git-police.sh on push option naming main', 'git-police.sh on stale push allowed inline'],
-      ],
-      [
-        'a heredoc read by no shell is data',
-        ['git-police.sh on heredoc, unquoted tag'],
-      ],
-      [
-        'a commit is judged where its own segment runs',
-        ['git-police.sh on commit after two cd'],
-      ],
-      [
-        'a directory that cannot be read is UNCHECKED, not judged elsewhere',
-        ['git-police.sh on commit after cd to an echo option', 'git-police.sh on wiki commit', 'git-police.sh on other commit'],
-      ],
-      [
-        'bash would run no push for this spelling',
-        ['git-police.sh on long s spelling push', 'git-police.sh on echo escapes under xpg_echo'],
-      ],
-      [
-        'a forge CLI that fails is reported UNCHECKED instead of exiting 1 in silence',
-        ['mr-police.sh on glab mr with assignee', 'mr-police.sh on gh pr create', 'mr-police.sh on prose in a PR body'],
-      ],
-      [
-        "bash's warning names the line the payload is read on, which moved",
-        ['mr-police.sh on NUL in the command'],
-      ],
-    ] as [string, string[]][]
-  ).flatMap(([reason, cases]) => cases.map((c) => [c, reason])),
-);
+const ACCEPTED_DIFFS: Record<string, string> = {};
 
 interface Scenario {
   name: string;

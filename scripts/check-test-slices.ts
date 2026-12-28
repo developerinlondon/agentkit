@@ -70,6 +70,7 @@ export const TEST_SLICES = {
     'tests/version-police.test.ts',
   ],
   install: [
+    'tests/codex-git-police.test.ts',
     'tests/install-claude-plugin.test.ts',
     'tests/install-hooks.test.ts',
     'tests/install-muse-plugin.test.ts',

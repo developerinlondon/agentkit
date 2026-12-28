@@ -51,6 +51,16 @@ if agentkit_input command; then COMMAND=$AGENTKIT_INPUT; else COMMAND=$(agentkit
 
 [[ -z "$COMMAND" ]] && exit 0
 
+# Codex runs a hook in the session directory; the directory the command will run
+# in arrives only as the payload's cwd.
+CWD_NOTE=""
+if [[ "${AGENTKIT_HOOK_TARGET:-}" == codex ]]; then
+	CODEX_CWD=$(agentkit_workdir)
+	if [[ "$CODEX_CWD" != /* ]] || ! cd "$CODEX_CWD" >/dev/null 2>&1; then
+		CWD_NOTE="UNCHECKED: git-police cannot use the working directory Codex sent, so it judged the session's directory instead."
+	fi
+fi
+
 load_allowed_repos() {
 	# `return` alone propagates the failed test's status 1, and this runs as a
 	# plain command under `set -e`: with no config file the hook exited 1 with
@@ -278,7 +288,7 @@ fi
 
 # The segment reader and the rules built on it load only for a command that
 # could need them.
-UNCHECKED_NOTE=""
+UNCHECKED_NOTE="$CWD_NOTE"
 load_segments() {
 	local lib="${BASH_SOURCE[0]%/*}/lib" name
 	for name in shell-tokens git-segments "$1"; do

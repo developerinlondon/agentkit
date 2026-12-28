@@ -1,5 +1,5 @@
 ---
-globs: "**/*.{ts,tsx,js,jsx,py,rb,go,rs,java,kt,cs,cpp,c,h,hpp,swift,scala,vue,svelte,sh,bash,yaml,yml,toml,Dockerfile,Dockerfile.*}"
+globs: ["**/*.{ts,tsx,js,jsx,py,rb,go,rs,java,kt,cs,cpp,c,h,hpp,swift,scala,vue,svelte,sh,bash,yaml,yml,toml,Dockerfile,Dockerfile.*}", "**/Dockerfile*"]
 paths:
   - "**/*.{ts,tsx,js,jsx,py,rb,go,rs,java,kt,cs,cpp,c,h,hpp,swift,scala,vue,svelte,sh,bash,yaml,yml,toml}"
   - "**/Dockerfile*"

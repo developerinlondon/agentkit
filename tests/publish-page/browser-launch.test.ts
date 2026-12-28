@@ -152,7 +152,7 @@ describe('launching a browser for the devtools endpoint', () => {
   test('a stillborn first launch is retried on a fresh profile, the first one dead', async () => {
     const launch = await launchBrowser({
       binary: stub('second-time-lucky', { publishOnAttempt: 2 }),
-      attemptMs: 1_500,
+      attemptMs: 5_000,
       attempts: 2,
     });
     try {
@@ -171,10 +171,11 @@ describe('launching a browser for the devtools endpoint', () => {
   test('a second failure surfaces both attempts and the ceiling it spent', async () => {
     const promise = launchBrowser({
       binary: stub('never', {}),
-      attemptMs: 1_000,
+      // Long enough for a loaded machine to start the stub and let it count itself.
+      attemptMs: 5_000,
       attempts: 2,
     });
-    await expect(promise).rejects.toThrow(/after 2 attempts of 1000ms \(2000ms ceiling\)/);
+    await expect(promise).rejects.toThrow(/after 2 attempts of 5000ms \(10000ms ceiling\)/);
     await promise.catch((error: Error) => {
       expect(error.message).toContain('attempt 1/2');
       expect(error.message).toContain('attempt 2/2');

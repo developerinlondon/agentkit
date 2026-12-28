@@ -111,8 +111,9 @@ describe('Claude Code and Codex hook wiring', () => {
 
       const codexDir = join(home, '.codex');
       const codexHooks = JSON.parse(readFileSync(join(codexDir, 'hooks.json'), 'utf-8'));
-      expect(codexHooks.hooks.PreToolUse).toHaveLength(2);
-      for (const kit of codexHooks.hooks.PreToolUse) {
+      expect(codexHooks.hooks.PreToolUse).toHaveLength(3);
+      expect(codexHooks.hooks.PreToolUse[0].hooks[0].command).toEndWith('/git-police.sh');
+      for (const kit of codexHooks.hooks.PreToolUse.slice(1)) {
         expect(kit.hooks).toHaveLength(1);
         expect(kit.hooks[0].command).toContain(
           `'${realpathSync(join(codexDir, 'hooks'))}'/review-police.sh`,
@@ -184,7 +185,6 @@ describe('Claude Code and Codex hook wiring', () => {
         join(claudeDir, 'hooks', 'memory-index.sh'),
         join(claudeDir, 'tools', 'review-gate'),
         join(claudeDir, 'tools', 'review-profile'),
-        join(home, '.codex', 'hooks.json'),
         join(home, '.codex', 'hooks', 'review-police.sh'),
         join(home, '.codex', 'hooks', 'fail-closed-hook.sh'),
         join(home, '.codex', 'tools', 'review-gate'),
@@ -491,7 +491,7 @@ describe('Claude Code and Codex hook wiring', () => {
         preToolCommands.filter((command: string) =>
           command.includes('AGENTKIT_HOOK_TARGET=codex'),
         ),
-      ).toHaveLength(2);
+      ).toHaveLength(3);
     } finally {
       rmSync(home, { force: true, recursive: true });
     }
@@ -583,6 +583,7 @@ describe('Claude Code and Codex hook wiring', () => {
 
       const codexHooks = JSON.parse(readFileSync(join(codexHome, 'hooks.json'), 'utf-8'));
       const command = codexHooks.hooks.PreToolUse[0].hooks[0].command;
+      expect(command).toEndWith('/git-police.sh');
       const hook = spawnSync('bash', ['-c', command], {
         cwd: home,
         encoding: 'utf-8',
@@ -630,6 +631,31 @@ install_codex_review_hooks "$2"`,
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('jq is required to install the Codex review hook');
       expect(result.stdout).not.toContain('skipping Codex review hook wiring');
+      expect(existsSync(codexHome)).toBe(false);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  test('leaves git-police unwired with a warning, not a failed install, without jq', () => {
+    const root = mkdtempSync(join(tmpdir(), 'agentkit-hooks-no-jq-'));
+    const codexHome = join(root, 'codex-home');
+
+    try {
+      const result = spawnSync(
+        'bash',
+        [
+          '-c',
+          `set -euo pipefail\nREPO_DIR="$1"\n${codexFunctions}\ninstall_codex_git_police "$2"`,
+          'agentkit-codex-no-jq',
+          repoRoot,
+          codexHome,
+        ],
+        { encoding: 'utf-8', env: { ...process.env, PATH: '' }, timeout: 5_000 },
+      );
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain('git-police is NOT wired into Codex');
       expect(existsSync(codexHome)).toBe(false);
     } finally {
       rmSync(root, { force: true, recursive: true });

@@ -11,6 +11,10 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- **Codex runs git-police before every shell command**, installed by default and independent of the
+  review gate. Trust it once under `/hooks`: until then Codex skips it, and `codex exec` does so without saying so. An install that
+  already has the review gate has to trust the gate again.
+- **The installer keeps the mode of a config file it rewrites**, and leaves a symlinked one linked.
 - **Claude Code loads four file-specific rules only when a matching file is touched**, which takes
   about 15 KB out of every session's start. They declared their files with `globs:`, which Claude
   Code ignores; they now carry `paths:` too. `writing-discipline.md` names the kinds of phrase to

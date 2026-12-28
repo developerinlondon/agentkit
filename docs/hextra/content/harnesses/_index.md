@@ -16,7 +16,7 @@ guard only where its extension mechanism can express the check.
 | **Claude Code** | symlinked from `~/.agentkit` into `~/.claude` | hook scripts, registered in `settings.json`                  |
 | **Grok CLI**    | symlinked into `~/.grok`                      | the same hook scripts, through its Claude-compatibility path |
 | **OpenCode**    | symlinked into `~/.agents`                    | TypeScript plugins, copied and refreshed on install          |
-| **Codex CLI**   | prompts copied into `~/.codex`                | exec policies matching literal argv prefixes                 |
+| **Codex CLI**   | prompts copied into `~/.codex`                | `git-police` hook, plus exec policies on argv prefixes       |
 
 Skills and rules are **symlinks** to the canon, so editing one file reaches every harness that
 links it. Codex prompts, the OpenCode plugins and the executables on your `PATH` are real copies,
@@ -38,11 +38,15 @@ timeout is treated as a refusal only where a fail-closed budget is declared.
 {{< wiring-table >}}
 
 {{< callout type="warning" >}}
-**Codex reads argv, not shell.** Its policies match literal command prefixes rather than parsing a
+**Codex exec policies read argv, not shell.** They match literal command prefixes rather than parsing a
 shell payload, so the same intent written a different way — through a pipe, a script, an API call —
 is outside what they match. [Boundaries](/guide/concepts/boundaries/) states every such limit
 in one place.
 {{< /callout >}}
+
+**Codex hooks need your trust.** `git-police` runs before every Codex shell command, and the review
+gate when its kit is selected. Codex skips a new or changed hook until you approve it under
+`/hooks`, and `codex exec` does not say that it did. Text typed into an already running shell reaches no hook.
 
 ## Platform differences
 

@@ -76,7 +76,7 @@ marker or to agentkit ownership, with the rest of the file left alone:
 | `~/.claude/CLAUDE.md`              | `<!-- agentkit:<name>:start/end -->` blocks, and legacy ones  |
 | `~/.config/opencode/opencode.json` | only the `instructions[]` entries pointing at the shared root |
 | `$CODEX_HOME/config.toml`          | `developer_instructions`, only when it is the agentkit prompt |
-| `$CODEX_HOME/hooks.json`           | only entries tagged `AGENTKIT_HOOK_TARGET=codex`              |
+| `$CODEX_HOME/hooks.json`           | only agentkit's `git-police` and review gate entries          |
 | `~/.bashrc`                        | the `agentkit session shims` block                            |
 
 Kept on purpose: `~/.config/agentkit/config.yaml` unless you pass `--purge-config`, Codex rules files

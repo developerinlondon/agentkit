@@ -6,6 +6,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "AGENTKIT_HOOK_TARGET=codex __AGENTKIT_CODEX_HOOKS_ROOT__/git-police.sh",
+            "timeout": 20
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
             "command": "AGENTKIT_HOOK_TARGET=codex __AGENTKIT_CODEX_HOOKS_ROOT__/fail-closed-hook.sh 45 __AGENTKIT_CODEX_HOOKS_ROOT__/review-police.sh",
             "timeout": 60
           }
