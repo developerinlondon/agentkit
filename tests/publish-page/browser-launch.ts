@@ -87,6 +87,7 @@ async function reap(child: Bun.Subprocess): Promise<void> {
   child.kill();
   await Promise.race([child.exited, Bun.sleep(REAP_MS)]);
   killGroup(child.pid);
+  live.delete(child.pid);
   await Promise.race([child.exited, Bun.sleep(REAP_MS)]);
 }
 
@@ -96,10 +97,19 @@ async function reap(child: Bun.Subprocess): Promise<void> {
 function killGroup(leader: number): void {
   try {
     process.kill(-leader, 'SIGKILL');
-  } catch (error) {
+  } catch {
     // Nothing left to kill: no group, or on macOS a group of zombies (EPERM).
-    if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
   }
+}
+
+// A browser in its own group no longer receives the runner's Ctrl-C, so an
+// interrupted run would leave it behind. Take it down, then die as asked.
+const live = new Set<number>();
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+  process.once(signal, () => {
+    for (const leader of live) killGroup(leader);
+    process.kill(process.pid, signal);
+  });
 }
 
 // A child that left the browser's group is not killed with it, so remove again
@@ -174,6 +184,7 @@ export async function launchBrowser(options: LaunchOptions): Promise<Launched> {
       stderr: 'pipe',
       detached: true,
     });
+    live.add(child.pid);
     const reading = Promise.all([drain(child.stdout), drain(child.stderr, stderr)]);
     try {
       const endpoint = await waitForEndpoint(profile, Date.now() + attemptMs);

@@ -94,7 +94,7 @@ function stub(name: string, options: StubOptions = {}): string {
       + (options.ignoreTerm
         ? `trap '' TERM\nwhile : ; do sleep 0.2; done\n`
         : options.writeBackAfterDeath
-        ? `trap '${writeBackScript()} "\$profile" & exit 0' TERM\nwhile : ; do sleep 0.1; done\n`
+        ? `trap '${writeBackScript()} "\$profile" & echo \$! > "${path}.orphan"; exit 0' TERM\nwhile : ; do sleep 0.1; done\n`
         // exec so a kill reaches this process: a lingering child would hold the
         // stderr pipe open and the launcher would wait on an EOF that never came.
         : `exec sleep 60\n`),
@@ -102,6 +102,15 @@ function stub(name: string, options: StubOptions = {}): string {
   chmodSync(path, 0o755);
   for (const stale of [counter, log]) if (existsSync(stale)) rmSync(stale);
   return path;
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function runs(name: string): { attempt: string; pid: string; profile: string; previous: string }[] {
@@ -247,16 +256,44 @@ describe('launching a browser for the devtools endpoint', () => {
     expect(existsSync(launch.profile)).toBe(false);
   }, 60_000);
   test('a profile written back to after the browser dies is still removed', async () => {
-    const launch = await launchBrowser({
-      binary: stub('write-backer', { publishOnAttempt: 1, writeBackAfterDeath: true }),
-      attemptMs: 5_000,
-      attempts: 1,
-    });
+    const binary = stub('write-backer', { publishOnAttempt: 1, writeBackAfterDeath: true });
+    const launch = await launchBrowser({ binary, attemptMs: 5_000, attempts: 1 });
     await launch.close();
+    const orphan = Number(readFileSync(`${binary}.orphan`, 'utf-8'));
+    expect(orphan).toBeGreaterThan(1);
+    expect(alive(orphan)).toBe(false);
     expect(existsSync(launch.profile)).toBe(false);
     // The orphan's write is due after close returns; the directory has to stay
     // gone, not merely have been gone once.
     await Bun.sleep(2_000);
     expect(existsSync(launch.profile)).toBe(false);
   }, 30_000);
+
+  test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const)('a runner stopped by %s takes its browser with it', async (signal) => {
+    const name = `interrupted-${signal}`;
+    const binary = stub(name, { publishOnAttempt: 1 });
+    const helper = join(import.meta.dir, 'browser-launch.ts');
+    const runner = Bun.spawn([
+      process.execPath,
+      '-e',
+      `const { launchBrowser } = await import(${JSON.stringify(helper)});`
+      + `await launchBrowser({ binary: ${JSON.stringify(binary)} });`
+      + `console.log('up'); await Bun.sleep(60_000);`,
+    ], { stdout: 'pipe', stderr: 'inherit' });
+    const { value } = await runner.stdout.getReader().read();
+    expect(new TextDecoder().decode(value)).toContain('up');
+    const [run] = runs(name);
+    const browser = Number(run!.pid);
+    try {
+      expect(alive(browser)).toBe(true);
+      runner.kill(signal);
+      await runner.exited;
+      expect(runner.signalCode).toBe(signal);
+      for (let waited = 0; alive(browser) && waited < 5_000; waited += 50) await Bun.sleep(50);
+      expect(alive(browser)).toBe(false);
+    } finally {
+      if (alive(browser)) process.kill(browser, 'SIGKILL');
+      rmSync(run!.profile, { force: true, recursive: true });
+    }
+  }, 60_000);
 });
