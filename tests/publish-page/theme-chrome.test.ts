@@ -413,10 +413,10 @@ describe('editorial typography', () => {
     expect(doc).toContain('.chip.hot { border-color: var(--accent);');
   });
 
-  test('light mode is warm paper, not an inverted dark theme', () => {
+  test('light mode keeps text and semantic labels legible on white', () => {
     const light = tokens(doc, 'light');
-    expect(light['--navy']).toBe('#faf9f5');
-    expect(light['--ink']).toBe('#141413');
+    expect(light['--navy']).toBe('#ffffff');
+    expect(light['--ink']).toBe('#0f172a');
     // Every pair the theme renders must still clear its floor on the new ground.
     for (const [rule, ink, bg] of INK_PAIRS) {
       expect({ rule, pass: ratio(light[ink], light[bg]) >= 4.5 }).toEqual({ rule, pass: true });
