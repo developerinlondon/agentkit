@@ -85,18 +85,25 @@ async function drain(stream: unknown, keep?: string[]): Promise<void> {
 // hence the bounded grace: a browser ignoring it must not outlast the ceiling.
 async function reap(child: Bun.Subprocess): Promise<void> {
   child.kill();
-  const settled = await Promise.race([
-    child.exited.then(() => true),
-    Bun.sleep(REAP_MS).then(() => false),
-  ]);
-  if (settled) return;
-  child.kill('SIGKILL');
+  await Promise.race([child.exited, Bun.sleep(REAP_MS)]);
+  killGroup(child.pid);
   await Promise.race([child.exited, Bun.sleep(REAP_MS)]);
 }
 
-// Chrome's renderer and GPU children outlive the browser process that was
-// killed, and write profile state back after the directory is deleted — so one
-// removal leaves it behind. Remove again while anything recreates it.
+// Chrome's renderer and GPU children outlive the browser process and can write
+// the profile back at any later time. No wait is long enough on a loaded
+// machine, so they are killed with the group the browser was started in.
+function killGroup(leader: number): void {
+  try {
+    process.kill(-leader, 'SIGKILL');
+  } catch (error) {
+    // Nothing left to kill: no group, or on macOS a group of zombies (EPERM).
+    if (!['ESRCH', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+  }
+}
+
+// A child that left the browser's group is not killed with it, so remove again
+// while anything recreates the directory.
 async function removeProfile(profile: string): Promise<void> {
   const deadline = Date.now() + PROFILE_RM_MS;
   let goneAt = Date.now();
@@ -165,6 +172,7 @@ export async function launchBrowser(options: LaunchOptions): Promise<Launched> {
     const child = Bun.spawn([options.binary, ...chromeArgs(profile)], {
       stdout: 'pipe',
       stderr: 'pipe',
+      detached: true,
     });
     const reading = Promise.all([drain(child.stdout), drain(child.stderr, stderr)]);
     try {

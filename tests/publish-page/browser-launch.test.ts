@@ -50,10 +50,11 @@ interface StubOptions {
 }
 
 // Stands in for the renderer and GPU children that outlive a killed Chrome: an
-// orphan writing profile state back once its parent is already gone.
+// orphan writing profile state back once its parent is already gone. It writes
+// after the launcher's one quiet second, so only killing the orphan stops it.
 function writeBackScript(): string {
   const path = join(scratch, 'write-back.sh');
-  writeFileSync(path, '#!/bin/sh\nmkdir -p "$1/Default"\necho state > "$1/Default/Network Persistent State"\n');
+  writeFileSync(path, '#!/bin/sh\nsleep 1.5\nmkdir -p "$1/Default"\necho state > "$1/Default/Network Persistent State"\n');
   chmodSync(path, 0o755);
   return path;
 }
@@ -253,9 +254,9 @@ describe('launching a browser for the devtools endpoint', () => {
     });
     await launch.close();
     expect(existsSync(launch.profile)).toBe(false);
-    // The orphan's write lands after the first delete; the directory has to
-    // stay gone, not merely have been gone once.
-    await Bun.sleep(1_500);
+    // The orphan's write is due after close returns; the directory has to stay
+    // gone, not merely have been gone once.
+    await Bun.sleep(2_000);
     expect(existsSync(launch.profile)).toBe(false);
   }, 30_000);
 });
