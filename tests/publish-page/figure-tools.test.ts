@@ -409,6 +409,77 @@ function near(actual: number, exact: number): boolean {
 }
 
 describe.if(chrome !== null)('a figure in a real browser', () => {
+  test('the published branch example works with section links, phone navigation and the expanded viewer', async () => {
+    const guide = readFileSync(join(themes, '..', 'SKILL.md'), 'utf8');
+    const example = guide.match(/<div class="figure branch-map">[\s\S]*?\n<\/div>/)?.[0];
+    expect(example).toBeDefined();
+    const source = [
+      '# Routing',
+      '<h2 id="kept" data-nav="Queues" data-icon="route">How requests are routed</h2>',
+      example,
+      '## Evidence',
+      '| Queue | Proof |\n| --- | --- |\n| Billing | ' + 'x'.repeat(160) + ' |',
+      '## Next steps',
+    ].join('\n\n');
+    const html = await renderThemed({
+      source, isMd: true, template: 'doc', title: 'Routing', themePath: bundledThemePath('doc'),
+    });
+    const launch = await launchBrowser({ binary: chrome as string });
+    let session: Session | undefined;
+    try {
+      session = await attach(launch.endpoint);
+      await resize(session, 1440, 900);
+      const file = join(launch.profile, 'report.html');
+      writeFileSync(file, html);
+      await session.send('Page.navigate', { url: `file://${file}` });
+      const deadline = Date.now() + DECORATED_MS;
+      while (Date.now() < deadline && !await evaluate(session, '!!document.querySelector(".fig-tool")')) {
+        await Bun.sleep(50);
+      }
+      const probe = (code: string) => evaluate(session!, `(() => {
+        const $ = sel => document.querySelector(sel);
+        const nav = $('.secnav'), menu = $('.report-menu');
+        ${code}
+      })()`);
+      expect(await probe('return nav.offsetWidth > 0 && menu.offsetWidth === 0')).toBe(true);
+      expect(await probe('return [...nav.querySelectorAll("a")].map(a => [a.hash, a.textContent])')).toEqual([
+        ['#overview', 'Overview'], ['#kept', 'Queues'], ['#s2', 'Evidence'], ['#s3', 'Next steps'],
+      ]);
+      expect(await probe('return !!$(\'a[href="#kept"] svg\')')).toBe(true);
+      expect(await probe('return document.querySelectorAll(".branch-lines path").length')).toBe(3);
+      expect(await probe('return $(".branch-detail").innerText')).toContain('account team');
+      expect(await probe(`
+        const last = $('.branches button:last-child');
+        last.dataset.detail = '<b>literal</b>';
+        last.click();
+        return [last.getAttribute('aria-pressed'), $('.branch-detail').innerText, $('.fig-lightbox').hidden];
+      `)).toEqual(['true', 'Bugs · <b>literal</b>', true]);
+      expect(await probe(`
+        $('.fig-tool').click();
+        $('.fig-lightbox .branches button').click();
+        return $('.fig-lightbox .branch-detail').innerText;
+      `)).toContain('account team');
+      await probe('$(".fig-lightbox-close").click()');
+      await resize(session, 390, 844);
+      expect(await probe(`
+        const table = $('.report-table');
+        return [nav.offsetWidth, document.documentElement.scrollWidth, table.scrollWidth > table.clientWidth];
+      `)).toEqual([0, 390, true]);
+      expect(await probe('menu.click(); return nav.contains(document.activeElement)')).toBe(true);
+      expect(await probe(`
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        return [document.activeElement === menu, menu.getAttribute('aria-expanded'), nav.offsetWidth];
+      `)).toEqual([true, 'false', 0]);
+      expect(await probe(`
+        menu.click(); nav.querySelector('a[href="#kept"]').click();
+        return [document.activeElement.id, nav.offsetWidth];
+      `)).toEqual(['kept', 0]);
+    } finally {
+      session?.close();
+      await launch.close();
+    }
+  }, CASE_TIMEOUT_MS);
+
   for (const template of ['doc', 'deck'] as const) {
     test(`${template}: a 717x1292 figure fits the screen at both viewports, aspect kept`, async () => {
       const { wide, narrow, errors } = await measured(template);

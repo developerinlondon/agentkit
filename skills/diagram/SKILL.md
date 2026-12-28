@@ -14,6 +14,11 @@ original.
 
 ## 1 — Classify, then decide the depth
 
+For a Pages document explaining one source and two or three destinations,
+use the **publish-page** skill's interactive branch example when each choice
+reveals a different explanation. Keep the conclusion visible without interaction.
+Use the following selection rules for more complex relationships.
+
 **Open `references/selection.md` and copy the notation recipe for the type you
 land on.** It defines the three axes, crosses altitude against relationship
 into the named type, and holds the recipes — crow's-foot cardinality, C4
@@ -295,24 +300,21 @@ about whether the figure argues anything.
 
 ## Size & density budget
 
-- **Canvas ≤ 1000 × 1400 px** for a page figure, **1000 × 620** for a deck
-  slide — the page column renders figures at ~979 px, so authoring at display
-  size means the diagram never scales below ~0.98. Hard ceiling 1200 px wide,
-  and only with every font raised proportionally (≥18 px — at 1200→979 px the
-  scale is 0.816, so 18 px lands at 14.7 px) so nothing falls below the 14 px
-  floor after scaling.
+- **Canvas**. For a Pages document aim for 770 × 540 px. The 820 px column
+  includes figure padding. Use 1000 × 620 for a deck slide. Scale labels up for
+  larger drawings so they remain at least 14 px after fitting.
 - **Font floors**: annotations/legends 14 px, evidence/mono artifacts 13 px,
   labels 16–18, zone titles 20–24, hero title 28–32. Nothing below 13 px.
 - **Density**: at most 3 zones, ~12 labeled nodes, ~25 text elements per
   diagram. Exceeding any of the three means **split, don't shrink** — one
   argument per figure; a fourth zone is a second figure with its own caption.
 - **Fit to the screen, not to the canvas.** A published figure is read fitted
-  into the column (~979 px) _and_ into ~60 % of the viewport height (540 px at
+  into the column (~770 px) _and_ into ~60 % of the viewport height (540 px at
   1280 × 900). A per-figure toolbar zooms it and opens it full size, but that is
   the reader's choice, never the author's plan: the fitted read is the one that
-  has to work. The height cap binds on any canvas taller than ~0.55 × its width,
+  has to work. The height cap binds on any canvas taller than ~0.70 × its width,
   and it binds hard — 1000 × 1400 lands at 386 × 540, a 0.39 scale that puts a
-  14 px label at 5.4 px. Author at or below ~1000 × 550 and only the width cap
+  14 px label at 5.4 px. Author at or below ~770 × 540 and only the width cap
   ever applies. Go taller and the render must be judged at its fitted size:
   split the figure if a label does not survive it.
 - Vertical space was free while nothing capped height. Under the 60 vh fit
@@ -345,7 +347,7 @@ Each round, in order:
    another floats in emptiness; text too small at render size; a lopsided
    whole.
 3. **Page-scale pass** — view the PNG downscaled to the size the page reader
-   actually gets: ~979 px wide, and no more than 540 px tall, whichever cap
+   actually gets: ~770 px wide, and no more than 540 px tall, whichever cap
    binds first. Confirm every label is still readable there; judge the diagram
    at reading size, not authoring size.
 4. **Fix in JSON** — widen containers for clipped text; shift `x`/`y` for

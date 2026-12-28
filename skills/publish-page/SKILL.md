@@ -33,34 +33,54 @@ bun <skill-dir>/publish.ts --name <name> --unshare   # revoke the share link
 ```
 
 5. **Verify before reporting**: load the printed URL in headless Chromium at
-   ~1280 px wide, screenshot BOTH themes (flip via the toggle), and Read every
-   figure. A clipped, illegible, or wrong-theme figure means fix and re-publish.
+   desktop and phone widths in light and dark mode. Inspect the full page, test
+   the section menu and figure controls with keyboard and touch, check long
+   labels, table scrolling, status contrast and the printed result.
    Never report the URL of an unviewed page.
 6. **Give the user the URL** it prints (`https://pages.agentkit.sbs/<slug>`).
    That URL is live immediately.
 
 ## Page design — the house style is built in
 
-Pages should look designed, not dumped. The doc/deck themes carry the house
-identity automatically (**deep neutral** ground `#0a0a0c→#131417`, ink `#eeeeee`,
-blue accent `#79a8e7`, amber `#f5a742`, panels `#1b1d22`, lines `#2a2d34`,
-mono eyebrows; light mode goes white-ground with a deep-blue accent and
-auto-inverts baked diagrams) — never re-explain or re-style these basics. Also automatic, no
-agent action needed: a **dark/light theme toggle** (persisted; mermaid
-re-renders on flip), a **labelled section nav** — a sticky top bar built from the
-page's `h2` titles, with the current section highlighted — on docs with ≥3 `h2`
-sections. **Name every tab yourself whenever a title runs past ~28 characters** —
-write the heading as raw HTML, which markdown passes straight through:
-`<h2 data-nav="Estimate">Two to four weeks, not two months</h2>`. A derived tab
-is a guess and is marked with an ellipsis to say so; a page whose nav reads
-`Estimate · SSH · Language · Architecture` is doing the reader's work, one that
-reads `Two to four weeks… · SSH is a day of work…` is not. Tabs are labels, not
-sentences: one or two words, no trailing punctuation, and the full title stays
-on hover, one persistent **deck nav bar** (progress, slide counter,
-prev/next, toggle) with arrow/space/Home/End keys and swipe (backward swipe
-may be claimed by the browser's history gesture),
-**click-to-expand** on every `.figure`, and **hover lift/glow** on every card
-and diagram node. Add `data-tip="text"` to any node for a hover tooltip.
+Use the default `doc` template for illustrated reports. Start with one clear
+title, a short answer and the visual that explains it best. Follow with evidence,
+exceptions and the next decision. Keep short answers short. Use real section
+names and only the data the reader may see. Leave out invented badges, privacy
+claims, product names and decorative logos.
+
+The document template embeds DM Sans, follows the reader's colour scheme until they
+choose a theme, and keeps figures expandable. Three or more H2s add a sidebar
+that folds into a Sections menu on phones. A leading H1 becomes Overview.
+Use `data-nav` to shorten a long heading. Keep stable IDs when republishing.
+Use `<div class="brand">Field notes</div>` only for an author-supplied title.
+Decks retain slide navigation, keyboard shortcuts, swipe and theme controls.
+
+Use icons alongside visible labels and repeat each meaning consistently.
+`<h2 data-nav="Wait times" data-icon="clock" data-tone="info">How long did people wait?</h2>`
+also sets the navigation icon. Available icons are `book`, `map`, `spark`, `inbox`,
+`route`, `clock`, `check`, `key`, `card`, `bug`, `chat` and `table`.
+Use `info` for context, `accent` for a category, `ok` for success, `warn` for a
+constraint and `alarm` for failure. Pair colour with words, for example
+`<span class="chip" data-tone="warn">Over target</span>` in a table cell.
+
+### Interactive branches in documents
+
+When one source leads to two or three destinations, give each a short label
+and one plain-text explanation in `data-detail`. Escape attribute values.
+Keep the main conclusion in the text so print readers get it too. Example
+with fictional data, to replace with the report's facts:
+
+```html
+<div class="figure branch-map">
+  <div class="branch-root" data-icon="inbox">Support inbox</div>
+  <div class="branches">
+    <button data-icon="key" data-tone="accent" data-detail="Send sign-in questions to the account team."><span>Access</span><small>126 requests</small></button>
+    <button data-icon="card" data-tone="ok" data-detail="Include the order number with refunds."><span>Billing</span><small>84 requests</small></button>
+    <button data-icon="bug" data-tone="warn" data-detail="Include steps to reproduce the error."><span>Bugs</span><small>30 requests</small></button>
+  </div>
+  <div class="figcaption">Select a queue to see how to route the request.</div>
+</div>
+```
 
 **Be illustrative by default.** Structure every doc page as sections and pick the
 strongest component for each idea — don't produce walls of prose.
@@ -84,15 +104,12 @@ A table beats a diagram when any of these holds: cells are full sentences; the
 relation is "X has property Y", not "X acts on Y"; ≥6 uniform rows; the
 reader's task is lookup, not path-following; item order is arbitrary.
 
-**Figure budget.** Exactly one centerpiece diagram — the figure that answers the
-page title's question — plus 2–5 supporting figures; a doc with ≥6 h2 sections
-but fewer than 3 figures is under-illustrated. Never diagram
+**Figure budget.** Lead with one figure if it clarifies the answer. Add
+supporting figures only where they explain a separate relationship. Never diagram
 two-nodes-one-arrow (a sentence), items without relationships (`.cards`), or a
 single before/after (`.callout`). Captions are one sentence with no "and"
-joining two subjects — a caption that needs "and" is two figures. Ask the
-`diagram` skill for canvases ≤1000 px wide (its hard ceiling is 1200 px with
-all fonts ≥18 px): the column renders figures at ~979 px, and wider canvases
-scale handwriting below legibility. Mermaid inlines
+joining two subjects — a caption that needs "and" is two figures. For `doc`, aim for a 770 px wide canvas inside
+the 820 px column. Check label size after the height cap applies. Mermaid inlines
 ~3.4 MB once — if the page already carries 3+ inline SVG figures, draw the
 sequence/state diagram with the `diagram` skill instead.
 
@@ -161,12 +178,9 @@ sequence/state diagram with the `diagram` skill instead.
   — `.fbox` variants: `.gate` (amber), `.ok` (blue), `.deny` (red).
 - **Facts with columns**: markdown tables (themed automatically).
 
-All of these work inside markdown files — markdown passes raw HTML through. Raw
-pages: full freedom — dashboards and one-off visualizations may reuse the house
-tokens above, but a design doc, proposal, or PD published raw goes through the
-**designer** skill first: it carries the bespoke per-subject token system,
-component grammar, and surface-mockup form that the house theme deliberately
-does not.
+Markdown passes HTML fragments through. Use the **designer** skill for
+product mockups. Reserve `--template raw` for complete HTML documents that
+supply their own layout, controls and accessible theme.
 
 ### Decks — the slide grammar
 

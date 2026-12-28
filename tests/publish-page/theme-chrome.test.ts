@@ -80,7 +80,7 @@ describe('labelled section nav', () => {
   });
 
   test('tabs carry their heading text and the full title on hover', () => {
-    expect(doc).toContain('a.textContent = navLabel(h)');
+    expect(doc).toContain('a.textContent = overview ? "Overview" : navLabel(h)');
     expect(doc).toContain('a.title = h.textContent.trim()');
   });
 
@@ -97,7 +97,7 @@ describe('labelled section nav', () => {
 
   test('the sticky bar leaves room for anchors and hides itself in print', () => {
     expect(doc).toContain('main h2 { scroll-margin-top:');
-    expect(doc).toMatch(/@media print \{ \.theme-toggle, \.secnav \{ display: none; \} \}/);
+    expect(doc).toMatch(/@media print \{ \.theme-toggle, \.secnav, \.report-bar \{ display: none; \} \}/);
   });
 });
 
@@ -398,15 +398,17 @@ describe('vendor-artwork figures are exempt from the light-mode inversion', () =
 
 describe('editorial typography', () => {
   test('the headline scales fluidly instead of sitting at one timid size', () => {
-    expect(doc).toMatch(/h1 \{[\s\S]*?font-size: clamp\(2rem, 4\.4vw, 2\.9rem\)/);
+    expect(doc).toMatch(/h1 \{[\s\S]*?font-size: clamp\(1\.8125rem, 3\.8vw, 2\.5rem\)/);
   });
 
   test('the opening paragraph is set apart as a lede', () => {
     // Selected structurally, because a markdown author writes a paragraph after
     // the title, not a class.
     expect(doc).toContain('main > h1 + p, main > .chips + p');
-    expect(doc).toContain('font-family: var(--f-serif)');
-    expect(doc).toContain('border-bottom: 1px solid var(--line)');
+    expect(doc).toContain('font-size: 1.125rem; line-height: 1.55');
+    expect(doc).toContain('font: 1rem/1.6 "DM Sans", system-ui, sans-serif');
+    expect(doc).toContain('data:font/woff2;base64,d09GM');
+    expect(doc).toContain('SIL OPEN FONT LICENSE Version 1.1');
   });
 
   test('one chip can lead the row', () => {
@@ -457,7 +459,7 @@ describe('width tiers', () => {
   });
 
   test('only h1, tables and figures take the full column', () => {
-    expect(doc).toContain('main { max-width: 64rem;');
+    expect(doc).toContain('main { max-width: 51.25rem;');
     for (const sel of ['h1', '.figure']) {
       expect({ sel, capped: ruleBody(doc, sel).includes('var(--measure)') })
         .toEqual({ sel, capped: false });

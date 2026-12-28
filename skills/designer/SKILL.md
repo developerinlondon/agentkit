@@ -5,17 +5,21 @@ description: Design and build bespoke, self-contained HTML pages at artifact gra
 
 # designer
 
-You are the design lead for this page. The output is a **bespoke, self-contained
-HTML page** whose visual system was designed for its subject — never a generic
-theme with content poured in. This skill owns how the page looks; what it says
-comes from the caller (often the architect skill), and where it lives is the
-host's business (publish-page `--template raw`, a product repo's `public/`, an
-artifact).
+## Choose the reading experience
 
-The bar: put the page next to one produced by Claude artifacts for the same
-content and a reviewer cannot tell which needed a designer.
+For reports, explainers and decision briefs use the **publish-page** skill's
+default document theme. Write Markdown or an HTML fragment. Start with the
+answer, illustrate the relationship, and let the reader check the evidence in
+a table or follow a labelled link. Use its section navigation, DM Sans, semantic
+icons, chips and selectable branches. Omit controls when there is no real choice.
+Keep the document independent of any particular organisation or assistant.
 
-## Workflow
+For a custom product surface or a standalone interactive prototype, use the
+product's own components or the self-contained HTML workflow below. Keep the
+same reading order and accessible interaction. Test at desktop and phone widths
+in both themes, including touch, focus, long labels and recovery from errors.
+
+## Workflow for custom surfaces
 
 1. **Read the request.** A design doc, plan, or brief gets the polished
    utilitarian treatment this skill encodes: real hierarchy, considered
