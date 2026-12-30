@@ -78,16 +78,18 @@ if [[ "$retry" == 0 && -f "$state" && "$(<"$state")" == "$signature" ]]; then
 fi
 
 platform="$(uname -s)"
-run_target() {
+run_target() (
+	local name variables
+	variables="$(git rev-parse --local-env-vars)" || return 69
+	while read -r name; do unset "$name" || return 69; done <<<"$variables"
 	local -a command=(mise exec -- moon run "$1")
 	if [[ "$platform" == Linux ]]; then
 		"$tool_dir/bounded-run" --profile default --wait-seconds "$wait" --timing -- "${command[@]}"
 	else
 		"${command[@]}"
 	fi
-}
+)
 
-rm -f "$state"
 for target in "${targets[@]}"; do
 	printf 'agentkit-check: %s\n' "$target"
 	if run_target "$target"; then
@@ -102,3 +104,4 @@ for target in "${targets[@]}"; do
 		exit "$rc"
 	fi
 done
+rm -f "$state"

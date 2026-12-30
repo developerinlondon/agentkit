@@ -428,7 +428,8 @@ The check compares HEAD to its merge base with the specified ref (default `origi
 Keep the ref fresh. Each matched target runs once in order on a clean checkout. Unmatched
 paths run nothing. Required CI checks still apply. A failed target blocks the same
 revision and target list until you commit a fix or run with `--retry` after diagnosis.
-Usage errors, runner refusals and unavailable commands (64, 69, 75, 126, 127) leave no failure marker.
+Usage errors, runner refusals and unavailable commands (64, 69, 75, 126, 127) leave the
+failure marker unchanged.
 
 To opt into automatic checks, use `exec agentkit-check --pre-push --base origin/main`
 in an executable Git pre-push hook after the shebang. Preserve existing hooks and

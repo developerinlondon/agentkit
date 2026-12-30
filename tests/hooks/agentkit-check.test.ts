@@ -17,6 +17,7 @@ function run(command: string, args: string[], input = '', code = 0) {
       HOME: root,
       XDG_CONFIG_HOME: join(root, '.config'),
       GIT_CONFIG_NOSYSTEM: '1',
+      GIT_DIR: join(repo, '.git'),
       PATH: root + ':' + process.env.PATH,
       RESULT: String(code),
       RECORD: join(root, 'calls'),
@@ -59,7 +60,9 @@ beforeEach(() => {
   writeFileSync(join(root, 'calls'), '');
   copyFileSync(join(import.meta.dir, '../../tools/agentkit-check'), join(root, 'agentkit-check'));
   for (const name of ['bounded-run', 'mise']) {
-    writeFileSync(join(root, name), '#!/bin/sh\necho "$*" >> "$RECORD"\nexit "$RESULT"\n', { mode: 0o755 });
+    writeFileSync(join(root, name), '#!/bin/sh\n[ -z "$GIT_DIR" ] || exit 99\necho "$*" >> "$RECORD"\nexit "$RESULT"\n', {
+      mode: 0o755,
+    });
   }
 });
 
@@ -92,6 +95,14 @@ test('refuses a blind retry, rechecks on explicit retry or a new commit, and nev
   commit('src/fix');
   expect(check().status).toBe(0);
   expect(calls()).toHaveLength(4);
+});
+
+test('a refused retry does not erase the previous failure on the same revision', () => {
+  commit('src/file');
+  expect(check(7).status).toBe(7);
+  expect(check(75, ['--retry']).status).toBe(75);
+  expect(check().stderr).toContain('--retry');
+  expect(calls()).toHaveLength(2);
 });
 
 test('a passing target cannot approve a different working tree', () => {
