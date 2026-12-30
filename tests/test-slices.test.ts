@@ -27,6 +27,7 @@ import {
   validateTestSlices,
 } from '../scripts/check-test-slices';
 import { broke, runUnit } from '../scripts/run-test-slices';
+import { testConcurrency } from '../scripts/test-concurrency';
 
 const repoRoot = join(import.meta.dir, '..');
 
@@ -69,6 +70,7 @@ const CRITICAL_INPUTS = [
   'scripts/run-test-slices.ts',
   'scripts/skill-kits.ts',
   'scripts/sync-cc-plugin.sh',
+  'scripts/test-concurrency.ts',
   'skills/KITS',
   'skills/adversarial-review/**/*',
   'skills/autonomous-workflow/**/*',
@@ -90,7 +92,7 @@ const CRITICAL_INPUTS = [
 
 type MoonConfig = {
   fileGroups: Record<string, string[]>;
-  tasks: Record<string, { inputs?: string[] }>;
+  tasks: Record<string, { command: string; inputs?: string[] }>;
 };
 
 function readMoonConfig(): MoonConfig {
@@ -264,7 +266,58 @@ describe('the full-suite runner judges each file by its own bun run', () => {
   });
 });
 
+describe('test worker limits', () => {
+  const capacity = (files: Record<string, string>) => testConcurrency(32, (path) => files[path]);
+  const group = { '/proc/self/cgroup': '0::/work.slice/run.scope' };
+  const parent = '/sys/fs/cgroup/work.slice';
+  const unit = `${parent}/run.scope`;
+
+  test('a two-CPU slice bounds a 32-core host even if the child has no quota', () => {
+    expect(capacity({
+      ...group,
+      [`${unit}/cpu.max`]: 'max 100000',
+      [`${parent}/cpu.max`]: '200000 100000',
+      [`${unit}/pids.max`]: '256',
+      [`${unit}/pids.current`]: '8',
+    })).toBe(2);
+  });
+
+  test('a tighter child or a fractional quota still permits one worker', () => {
+    expect(capacity({
+      ...group,
+      [`${parent}/cpu.max`]: '800000 100000',
+      [`${unit}/cpu.max`]: '50000 100000',
+    })).toBe(1);
+  });
+
+  test('use remaining tasks in the parent, including those consumed by siblings', () => {
+    const files = {
+      ...group,
+      [`${unit}/pids.max`]: 'max',
+      [`${parent}/pids.max`]: '256',
+      [`${parent}/pids.current`]: '203',
+    };
+    expect(capacity(files)).toBe(3);
+    expect(capacity({ ...files, [`${parent}/pids.current`]: '255' })).toBe(1);
+  });
+
+  test('honour CPU affinity even without cgroup v2', () => {
+    expect(capacity({ '/proc/self/status': 'Name:\tbun\nCpus_allowed_list:\t0,2-3,6\n' })).toBe(4);
+  });
+
+  test('missing or unlimited controllers leave host capacity unchanged', () => {
+    expect(capacity({})).toBe(32);
+    expect(capacity({ ...group, [`${unit}/cpu.max`]: 'max 100000', [`${unit}/pids.max`]: 'max' })).toBe(32);
+  });
+});
+
 describe('test slice routing', () => {
+  test('the complete installer slice shares the runner with a second Moon task', () => {
+    const { fileGroups, tasks } = readMoonConfig();
+    expect(tasks['test-install'].command).toBe('bun run scripts/run-test-slices.ts --lanes=3 install');
+    expect(fileGroups.ciConfig).toContain('scripts/test-concurrency.ts');
+  });
+
   test('direct slice runs use the same bounded default as the authoritative runner', () => {
     expect(DEFAULT_TEST_TIMEOUT_MS).toBe(60_000);
     expect(sliceCommand('review')).toEqual([

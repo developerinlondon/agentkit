@@ -11,6 +11,15 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+## v0.10.1 — 2026-12-30
+
+- Installer tests run up to three files at once. On Linux, each worker pool estimates
+  capacity from CPU affinity, cgroup CPU quotas and available process slots.
+- `agentkit-check` warns when a target fails repeatedly across revisions. Use
+  `--summary` to see recent outcomes and elapsed time by ticket.
+- `agentkit-delivery` turns recorded PEG milestones into a progress update.
+  Agents can report the time from the original request or ticket creation to verification.
+
 ## v0.10.0 — 2026-12-30
 
 This minor release adds a shared pre-push command and new runner options across the

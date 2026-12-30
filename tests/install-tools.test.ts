@@ -42,9 +42,11 @@ describe('standalone tool installation', () => {
       expect(statSync(pathTool).mode & 0o111).not.toBe(0);
       expect(statSync(claudeTool).mode & 0o111).not.toBe(0);
       for (const dir of [join(home, '.local', 'bin'), join(home, '.claude', 'tools')]) {
-        const installed = join(dir, 'agentkit-check');
-        expect(readFileSync(installed, 'utf-8')).toBe(readFileSync(join(repoRoot, 'tools', 'agentkit-check'), 'utf-8'));
-        expect(statSync(installed).mode & 0o111).not.toBe(0);
+        for (const tool of ['agentkit-check', 'agentkit-delivery']) {
+          const installed = join(dir, tool);
+          expect(readFileSync(installed, 'utf-8')).toBe(readFileSync(join(repoRoot, 'tools', tool), 'utf-8'));
+          expect(statSync(installed).mode & 0o111).not.toBe(0);
+        }
       }
       const compatAlias = join(home, '.local', 'bin', 'agentkit-run');
       expect(lstatSync(compatAlias).isSymbolicLink()).toBe(true);

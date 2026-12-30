@@ -199,7 +199,7 @@ describe('Muse plugin trees (generated from canonical Claude wiring)', () => {
   });
 
   test('portable tools ride along beside the hooks that resolve them', () => {
-    for (const t of ['agentkit-check', 'bounded-run', 'plan-gate', 'wait-for', 'wiki-editor', 'wip']) {
+    for (const t of ['agentkit-check', 'agentkit-delivery', 'bounded-run', 'plan-gate', 'wait-for', 'wiki-editor', 'wip']) {
       const p = join(repoRoot, 'plugins-muse', 'agentkit', 'tools', t);
       expect(existsSync(p)).toBe(true);
       expect(statSync(p).mode & 0o111).not.toBe(0);

@@ -380,6 +380,7 @@ On Linux, global installs place the bounded runner on `~/.local/bin/` and preser
 | Tool                   | Description                                                                                                 |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
 | **agentkit-check**     | Selects Moon targets for a committed branch using local Git rules                                           |
+| **agentkit-delivery**  | Calculates elapsed time between recorded PEG milestones and prepares a progress update                      |
 | **bounded-run**        | Linux-only direct-argv workload runner for the bounded `agent-work.slice` service                           |
 | **review-gate**        | Portable strict review-policy and evidence-record validator used by `review-police`                         |
 | **review-profile**     | Resolves configurable review lanes and verification effort for the current task                             |
@@ -435,6 +436,33 @@ To opt into automatic checks, use `exec agentkit-check --pre-push --base origin/
 in an executable Git pre-push hook after the shebang. Preserve existing hooks and
 provide each consumer the original stdin. Only pushes of the checked-out commit to
 branches are supported. Tags and deletions are ignored. The installer leaves hooks alone.
+
+The check keeps the last 128 target attempts in private Git metadata shared by the
+checkout's worktrees. It stores a timestamp, ticket key if known, hashed target, outcome
+and whole elapsed seconds including any wait. A repeated failure of the same target
+triggers a warning, even across revisions. A pass resets the warning. A busy history
+file can skip a record with a warning. After an interrupted write, check for a stale
+`agentkit-check.history.lock` directory in the common Git directory. Before clearing
+a stale lock, confirm that no worktree is writing history. A repeated target failure
+can have different causes. Exit codes 64, 69, 75, 126 and 127 are ambiguous because a
+command can return a runner error code. These results count separately and leave the
+last known result intact.
+
+Checks pick up one unambiguous uppercase key in the branch name. Set `AGENTKIT_ITEM`
+explicitly to override it. Run `AGENTKIT_ITEM=APP-42 agentkit-check --summary` to
+filter by ticket. Without the variable the summary covers all retained attempts.
+
+### Delivery timing in PEG
+
+Pipe one PEG `show` result to `agentkit-delivery` (Bash and jq). It emits a JSON
+`progress` request for the same item. The agent submits this through its approved
+connection after verifying the item ID. The tool itself has no network access.
+
+Use `--requested-at 2026-12-30T09:00:00Z` when the original request time is known.
+Otherwise the clock starts at ticket creation. The report uses current-round review
+advances and links only observed milestones. Record them promptly. Late updates measure
+the delay in recording progress too. Treat check time as a separate, potentially
+overlapping measurement. The report cannot identify model time or idle time.
 
 ### Measuring build contention on Linux
 

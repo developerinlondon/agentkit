@@ -75,6 +75,12 @@ Before pushing, run the repository's focused checks for the combined changes. Pr
 all required CI checks. At each handoff, share the revision, test results, evidence
 links and remaining work.
 
+For a PEG assignment, record milestones when they happen. After verification, feed
+the item's current `show` result to `agentkit-delivery` if installed. Supply the original
+UTC request time with `--requested-at` when known. Check the returned item ID and submit
+the generated progress update through your own approved PEG connection before review.
+Keep check time separate from elapsed delivery time.
+
 RED and GREEN are fast feedback loops, so keep their checks focused. Before
 freezing the source head, resolve review effort with `review-profile`. Run the
 affected suite for `local-checks: affected`, or the full suite for

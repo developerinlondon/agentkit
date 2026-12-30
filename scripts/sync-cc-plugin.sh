@@ -199,7 +199,7 @@ echo "[sync] kit plugins -> .claude-plugin/marketplace.json"
 
 # Portable tools used by bundled hooks. Keep this allowlist explicit: other
 # top-level tools are not necessarily plugin-facing commands.
-for tool in agentkit-check bounded-run plan-gate wait-for wiki-editor wip; do
+for tool in agentkit-check agentkit-delivery bounded-run plan-gate wait-for wiki-editor wip; do
 	cp "$REPO_DIR/tools/$tool" "$PLUGIN_DIR/tools/$tool"
 	chmod +x "$PLUGIN_DIR/tools/$tool"
 done

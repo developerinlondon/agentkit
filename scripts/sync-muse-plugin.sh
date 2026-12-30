@@ -113,7 +113,7 @@ for kit in core adversarial-review brain neutron; do
 	# the files ride along in the package because hooks invoke them by path
 	# ($HOOK_DIR/../tools/<name>, $CLAUDE_PLUGIN_ROOT/tools/<name>).
 	case "$kit" in
-	core) kit_tools="agentkit-check bounded-run plan-gate wait-for wiki-editor wip" ;;
+	core) kit_tools="agentkit-check agentkit-delivery bounded-run plan-gate wait-for wiki-editor wip" ;;
 	adversarial-review) kit_tools="review-gate review-profile" ;;
 	*) kit_tools="" ;;
 	esac
