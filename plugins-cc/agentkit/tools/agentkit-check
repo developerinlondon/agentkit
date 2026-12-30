@@ -26,6 +26,8 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+[[ "$wait" =~ ^(0|[1-9][0-9]{0,4})$ && "$wait" -le 86400 ]] ||
+	fail '--wait-seconds requires an integer from 0 to 86400'
 tool_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
@@ -62,8 +64,13 @@ if [[ ${#targets[@]} == 0 ]]; then
 	echo 'agentkit-check: no matching targets'
 	exit 0
 fi
-status="$(git status --porcelain --untracked-files=normal)"
-[[ -z "$status" ]] || fail 'commit or set aside local edits before checking this revision'
+verify_checkout() {
+	local status
+	status="$(git status --porcelain --untracked-files=normal)"
+	[[ -z "$status" ]] || fail 'commit or set aside local edits before checking this revision'
+	[[ "$(git rev-parse --verify HEAD)" == "$head" ]] || fail 'HEAD changed during checks'
+}
+verify_checkout
 state="$(git rev-parse --git-path agentkit-check.failed)"
 signature="$(printf '%s\n' "$head" "${targets[@]}" | git hash-object --stdin)"
 if [[ "$retry" == 0 && -f "$state" && "$(<"$state")" == "$signature" ]]; then
@@ -84,11 +91,12 @@ rm -f "$state"
 for target in "${targets[@]}"; do
 	printf 'agentkit-check: %s\n' "$target"
 	if run_target "$target"; then
+		verify_checkout
 		continue
 	else
 		rc=$?
 		case "$rc" in
-		69 | 75 | 126 | 127) ;;
+		64 | 69 | 75 | 126 | 127) ;;
 		*) printf '%s\n' "$signature" >"$state" ;;
 		esac
 		exit "$rc"

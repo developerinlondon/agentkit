@@ -411,6 +411,10 @@ open.
 
 ### Focused checks before push
 
+The examples assume a global install. For a project install, invoke
+`./.claude/tools/agentkit-check`. The Claude plugin provides
+`$CLAUDE_PLUGIN_ROOT/tools/agentkit-check`.
+
 In a trusted checkout with mise and Moon on PATH, map Git pathspecs to test targets.
 Use one whitespace-free pattern and one `project:task` per rule.
 
@@ -424,7 +428,7 @@ The check compares HEAD to its merge base with the specified ref (default `origi
 Keep the ref fresh. Each matched target runs once in order on a clean checkout. Unmatched
 paths run nothing. Required CI checks still apply. A failed target blocks the same
 revision and target list until you commit a fix or run with `--retry` after diagnosis.
-Runner refusals and unavailable commands (69, 75, 126, 127) leave no failure marker.
+Usage errors, runner refusals and unavailable commands (64, 69, 75, 126, 127) leave no failure marker.
 
 To opt into automatic checks, use `exec agentkit-check --pre-push --base origin/main`
 in an executable Git pre-push hook after the shebang. Preserve existing hooks and

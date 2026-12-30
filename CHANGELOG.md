@@ -13,6 +13,9 @@ pin the diagrams module.
 
 ## v0.10.0 — 2026-12-30
 
+This minor release adds a shared pre-push command and new runner options across the
+installer and plugin bundles.
+
 - **Run focused Moon checks before pushing.** `agentkit-check` selects targets from local
   Git rules and stops repeated failures on the same revision until an explicit retry.
 - **Wait for a bounded-run slot with a deadline.** Optional private timing records

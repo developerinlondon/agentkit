@@ -14,8 +14,8 @@ function run(command: string, args: string[], input = '', code = 0) {
     input,
     encoding: 'utf8',
     env: {
-      ...process.env,
       HOME: root,
+      XDG_CONFIG_HOME: join(root, '.config'),
       GIT_CONFIG_NOSYSTEM: '1',
       PATH: root + ':' + process.env.PATH,
       RESULT: String(code),
@@ -94,12 +94,23 @@ test('refuses a blind retry, rechecks on explicit retry or a new commit, and nev
   expect(calls()).toHaveLength(4);
 });
 
+test('a passing target cannot approve a different working tree', () => {
+  commit('src/file');
+  for (const name of ['bounded-run', 'mise']) {
+    writeFileSync(join(root, name), '#!/bin/sh\necho dirty > src/file\n');
+  }
+  expect(check().status).not.toBe(0);
+});
+
 test('gate refusal is not a failing test and never triggers a raw fallback', () => {
   commit('src/file');
+  expect(check(64, ['--wait-seconds', '01']).status).not.toBe(0);
+  expect(calls()).toEqual([]);
+  expect(check(64).status).toBe(64);
   expect(check(75).status).toBe(75);
-  expect(calls()).toHaveLength(1);
-  expect(check().status).toBe(0);
   expect(calls()).toHaveLength(2);
+  expect(check().status).toBe(0);
+  expect(calls()).toHaveLength(3);
 });
 
 test('rejects invalid mappings, unknown bases and dirty or mismatched push revisions', () => {
