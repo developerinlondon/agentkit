@@ -25,8 +25,8 @@ permissions:
 # The pinned Moon and proto releases default to the old moonrepo GHCR
 # namespace. Use their versioned GitHub release assets throughout the job.
 env:
-  MOON_PLUGINS_USE_URL_DIST: 'true'
-  PROTO_PLUGINS_USE_URL_DIST: 'true'
+  MOON_PLUGINS_USE_URL_DIST: "true"
+  PROTO_PLUGINS_USE_URL_DIST: "true"
 
 concurrency:
   # The event is part of the group so a scheduled or manual run on main never
