@@ -644,12 +644,14 @@ for ((slot = 1; slot <= slots; slot++)); do
 		# and systemd counts those signal deaths as success, so a stopped
 		# command would report 0. Waiting instead surfaces the end as a
 		# plain 128+signal exit code, and the traps give a stop aimed at
-		# the whole unit the same honest codes.
+		# the whole unit the same honest codes. The background launch
+		# needs <&0: a non-interactive bash gives a background command
+		# /dev/null as stdin, which would lose input piped to the runner.
 		trap "exit 143" TERM
 		trap "exit 130" INT
 		trap "exit 129" HUP
 		trap "exit 141" PIPE
-		"$@" &
+		"$@" <&0 &
 		wait $!
 		exit $?
 		;;

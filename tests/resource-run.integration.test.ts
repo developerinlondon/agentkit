@@ -100,6 +100,18 @@ base="/sys/fs/cgroup$cgroup"
     }
   }, 90_000);
 
+  test('passes piped standard input through to the workload', () => {
+    const result = spawnSync(runner, ['--profile', 'canary', '--', '/bin/cat'], {
+      encoding: 'utf-8',
+      env: process.env,
+      input: 'piped-through-runner\n',
+      timeout: 90_000,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('piped-through-runner');
+  }, 90_000);
+
   test('returns 143 when a running workload is stopped with SIGTERM', async () => {
     const pidFile = join(root, 'stopped-workload.pid');
     const command = join(root, 'stopped-workload');

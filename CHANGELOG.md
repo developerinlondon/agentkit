@@ -16,7 +16,8 @@ pin the diagrams module.
   `timeout` re-raises the signal, and systemd counts those signal deaths as a clean
   finish. The runner now waits on the workload and exits 128+signal (143 for SIGTERM),
   so a stopped build or test run cannot look green. Normal exit codes and the
-  time-limit code are unchanged.
+  time-limit code are unchanged, and input piped into the runner still reaches
+  the workload.
 
 ## v0.10.1 — 2026-12-30
 

@@ -210,6 +210,10 @@ describe('bounded-run argument contract', () => {
     expect(source).toContain('trap "exit 129" HUP');
     expect(source).toContain('trap "exit 141" PIPE');
     expect(source).toContain('wait $!');
+    // A background command in a non-interactive bash reads /dev/null, so
+    // the launch must explicitly inherit the runner's stdin or piped
+    // input is silently lost.
+    expect(source).toContain('"$@" <&0 &');
     expect(source).not.toContain('exec "$@"');
   });
 });
