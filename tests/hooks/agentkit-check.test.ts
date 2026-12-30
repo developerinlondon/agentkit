@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 let root: string;
 let repo: string;
 let base: string;
+let item: string | undefined;
 
 function run(command: string, args: string[], input = '', code = 0) {
   return spawnSync(command, args, {
@@ -20,6 +21,7 @@ function run(command: string, args: string[], input = '', code = 0) {
       GIT_DIR: join(repo, '.git'),
       PATH: root + ':' + process.env.PATH,
       RESULT: String(code),
+      ...(item === undefined ? {} : { AGENTKIT_ITEM: item }),
       RECORD: join(root, 'calls'),
     },
   });
@@ -44,6 +46,7 @@ function commit(name: string) {
 const calls = () => readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean);
 
 beforeEach(() => {
+  item = undefined;
   root = mkdtempSync(join(tmpdir(), 'agentkit-check-'));
   repo = join(root, 'repo');
   mkdirSync(repo);
@@ -103,6 +106,73 @@ test('a refused retry does not erase the previous failure on the same revision',
   expect(check(75, ['--retry']).status).toBe(75);
   expect(check().stderr).toContain('--retry');
   expect(calls()).toHaveLength(2);
+});
+
+test('diagnoses repeated target failures across revisions, ignoring refusals and resetting after a pass', () => {
+  commit('src/file');
+  expect(check(3).stderr).not.toContain('failed again');
+  expect(check(75, ['--retry']).status).toBe(75);
+  commit('src/fix');
+  const second = check(7);
+  expect(second.status).toBe(7);
+  expect(second.stderr).toContain('app:test failed again');
+  expect(check(0, ['--retry']).status).toBe(0);
+  expect(check(4).stderr).not.toContain('failed again');
+  git('config', '--replace-all', 'agentkit.check', 'src/* web:test');
+  const different = check(5);
+  expect(different.status).toBe(5);
+  expect(different.stderr).not.toContain('failed again');
+});
+
+test('infers a single branch key, respects overrides and never guesses between two tickets', () => {
+  commit('src/file');
+  git('branch', '-m', 'perf/AK-4-delivery');
+  expect(check(7).status).toBe(7);
+  git('branch', '-m', 'perf/AK-4-AK-5');
+  expect(check(75, ['--retry']).status).toBe(75);
+  item = 'AK-5';
+  expect(check(0, ['--retry']).status).toBe(0);
+  const summary = () => check(0, ['--summary']);
+  expect(summary().stdout).toContain('AK-5 pass=1 fail=0 refused=0');
+  item = 'AK-4';
+  expect(summary().stdout).toContain('AK-4 pass=0 fail=1 refused=0');
+  item = 'AK-6';
+  expect(summary().stdout).toContain('AK-6 pass=0 fail=0 refused=0 elapsed_seconds=0');
+  item = '';
+  expect(summary().status).toBe(2);
+  item = 'AK-4 secret';
+  expect(summary().status).toBe(2);
+  item = undefined;
+  expect(summary().stdout).toContain('all pass=1 fail=1 refused=1');
+  expect(check(0, ['--summary', '--pre-push']).status).toBe(2);
+  expect(calls()).toHaveLength(3);
+});
+
+test('bounds private history, totals observed seconds and omits command and revision details', () => {
+  commit('src/file');
+  const history = join(repo, '.git', 'agentkit-check.history');
+  writeFileSync(history, ('100 AK-4 ' + 'a'.repeat(40) + ' pass 3\n').repeat(128));
+  item = 'AK-4';
+  expect(check(0, ['--summary']).stdout).toContain('elapsed_seconds=384');
+  item = 'AK-5';
+  expect(check().status).toBe(0);
+  const records = readFileSync(history, 'utf8').trim().split('\n');
+  expect(records).toHaveLength(128);
+  expect(records.at(-1)).toMatch(/^\d+ AK-5 [a-f0-9]{40,64} pass \d+$/);
+  expect(records.at(-1)).not.toContain(git('rev-parse', 'HEAD'));
+  expect(statSync(history).mode & 0o777).toBe(0o600);
+  item = 'AK-4';
+  expect(check(0, ['--summary']).stdout).toContain('elapsed_seconds=381');
+});
+
+test('unavailable history never masks the target status or alters retry handling', () => {
+  commit('src/file');
+  mkdirSync(join(repo, '.git', 'agentkit-check.history.lock'));
+  const failed = check(9);
+  expect(failed.status).toBe(9);
+  expect(failed.stderr).toContain('local history unavailable');
+  expect(check().stderr).toContain('--retry');
+  expect(check(0, ['--retry']).status).toBe(0);
 });
 
 test('a passing target cannot approve a different working tree', () => {

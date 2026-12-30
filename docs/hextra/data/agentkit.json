@@ -603,6 +603,7 @@
   "tools": [
     "agent-session",
     "agentkit-check",
+    "agentkit-delivery",
     "bounded-run",
     "cheap-worker",
     "fix-ascii-boxes.py",
@@ -623,6 +624,12 @@
     },
     {
       "name": "agentkit-check",
+      "platforms": [
+        "portable"
+      ]
+    },
+    {
+      "name": "agentkit-delivery",
       "platforms": [
         "portable"
       ]
@@ -785,7 +792,7 @@
     "skills": 33,
     "coreSkills": 21,
     "kits": 10,
-    "tools": 11,
+    "tools": 12,
     "rules": 8,
     "instructions": 7,
     "plugins": 9,

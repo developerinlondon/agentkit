@@ -3,12 +3,15 @@ title: CLI and tools
 weight: 3
 ---
 
-Eight executables ship in `tools/`. Two of them are Linux-only and the installer omits them
-elsewhere; two of them only arrive with the explicit `adversarial-review` kit.
+Twelve executables ship in `tools/`. The installer omits Linux-only tools elsewhere.
 
 | Tool                 | Platform   | Ships with                  |
 | -------------------- | ---------- | --------------------------- |
 | `bounded-run`        | Linux only | every install               |
+| `agentkit-check`     | portable   | every install               |
+| `agentkit-delivery`  | portable   | every install               |
+| `cheap-worker`       | portable   | `--with routing`            |
+| `wait-for`           | portable   | every install               |
 | `agent-session`      | Linux only | every install               |
 | `wip`                | portable   | every install               |
 | `plan-gate`          | portable   | every install               |
@@ -27,26 +30,43 @@ Project installs expose them at `<project>/.claude/tools/`. `agentkit-run` remai
 `bounded-run` from the tool's previous name.
 
 The Claude plugins carry their own copies, from an explicit allowlist in
-`scripts/sync-cc-plugin.sh`: the core `agentkit` plugin gets `bounded-run`, `wip`, `plan-gate` and
-`wiki-editor`, and
+`scripts/sync-cc-plugin.sh`. The core `agentkit` plugin gets `agentkit-check`, `agentkit-delivery`,
+`bounded-run`, `wait-for`, `wip`, `plan-gate` and `wiki-editor`. The routing plugin gets `cheap-worker`.
 `review-gate`/`review-profile` go to `agentkit-adversarial-review` instead. `resource-police` accepts
 `$CLAUDE_PLUGIN_ROOT/tools/bounded-run` as a trusted runner and names that path when it denies an
 unbounded command — the runner is trusted by installed path, never by filename.
 
+## Focused checks and delivery time
+
+`agentkit-check --pre-push` runs Moon targets selected by local `agentkit.check`
+rules. The last 128 attempts are shared across worktrees. A repeated target failure
+prints a diagnostic. Use `AGENTKIT_ITEM=APP-42 agentkit-check --summary` for one
+ticket or omit the variable for all retained results.
+
+Feed one PEG `show` result to `agentkit-delivery` with jq installed. It prints a
+progress payload to submit through the agent's approved connection. Pass
+`--requested-at 2026-12-30T09:00:00Z` to measure from a known request time.
+The default is ticket creation. Recorded intervals include all elapsed time
+between milestones and can overlap local check durations.
+
 ## `bounded-run`
 
 ```
-bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
+bounded-run [--profile canary|default|compile|browser] [--wait-seconds N] [--timing] -- COMMAND [ARG...]
 ```
 
 Runs one resource-intensive command in a transient systemd user service inside
 `agent-work.slice`. The command is passed as argv and never shell-evaluated. Concurrency is a lock,
 not a queue: each command takes the first free slot lock in `$XDG_RUNTIME_DIR` (`agentkit-run.lock`
 for slot 1, then `agentkit-run.lock.2` to `.N`), and exits 75 when every slot is taken. N is `SLOTS` from
-`/etc/agentkit/resource-guard.conf`, an integer from 1 to 4, and 1 when unset. Concurrent commands
+`/etc/agentkit/resource-guard.conf`, an integer from 1 to 6, and 1 when unset. Concurrent commands
 share the one `agent-work.slice` ceiling; the headroom check runs per command. Upgrade every
 `bounded-run` copy on a host before adding `SLOTS`: a build from before the key dies on it as an
 unknown key.
+
+`--wait-seconds` allows up to 86400 seconds to acquire a slot. The default is zero.
+`--timing` records slot wait and command duration separately on stderr and in
+`$XDG_RUNTIME_DIR/bounded-run.jsonl` when available.
 
 | Profile   | MemoryHigh / MemoryMax | CPUQuota | TasksMax | Command timeout | RuntimeMaxSec |
 | --------- | ---------------------- | -------- | -------- | --------------- | ------------- |
@@ -72,7 +92,7 @@ Before the command runs, `bounded-run` verifies:
    MemoryHigh 20G, MemoryMax 24G, MemorySwapMax 0, `CPUQuotaPerSecUSec` of `8s` (i.e. 800%), and
    TasksMax 1536. A host sized
    differently pins its own values in root-owned `/etc/agentkit/resource-guard.conf`; an unknown key
-   or malformed line in that file aborts the run, as does a `SLOTS` value outside 1 to 4.
+   or malformed line in that file aborts the run, as does a `SLOTS` value outside 1 to 6.
 5. Host headroom: available memory covers the profile's `MemoryMax` **plus** 25% of total RAM;
    one-minute load is at most 2× CPU count; memory pressure `avg10` is at most `some=10`,
    `full=2`.

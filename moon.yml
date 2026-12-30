@@ -10,6 +10,7 @@ fileGroups:
     - "package.json"
     - "scripts/check-test-slices.ts"
     - "scripts/run-test-slices.ts"
+    - "scripts/test-concurrency.ts"
 
   criticalInputs:
     - ".agentkit/config.yaml"
@@ -48,6 +49,7 @@ fileGroups:
     - "scripts/run-test-slices.ts"
     - "scripts/skill-kits.ts"
     - "scripts/sync-cc-plugin.sh"
+    - "scripts/test-concurrency.ts"
     - "skills/KITS"
     - "skills/adversarial-review/**/*"
     - "skills/autonomous-workflow/**/*"
@@ -109,6 +111,7 @@ fileGroups:
 
   hookInputs:
     - "tools/agentkit-check"
+    - "tools/agentkit-delivery"
     - ".claude-plugin/**/*"
     - "hooks/**/*"
     - "plugins/**/*"
@@ -310,7 +313,8 @@ tasks:
       - "group://hookInputs"
 
   test-install:
-    command: "bun run scripts/check-test-slices.ts install"
+    # macOS runs another Moon task alongside this slice.
+    command: "bun run scripts/run-test-slices.ts --lanes=3 install"
     inputs:
       - "group://ciConfig"
       - "group://installInputs"

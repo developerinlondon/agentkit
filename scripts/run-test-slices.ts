@@ -1,4 +1,4 @@
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -6,10 +6,14 @@ import {
   type TestSlice,
   bunSummary,
   bunTestCommand,
+  discoverProductionSurfaces,
   discoverTestFiles,
   plainOutput,
+  testTaskInputPatterns,
+  validateProductionRouting,
   validateTestSlices,
 } from './check-test-slices';
+import { testConcurrency } from './test-concurrency';
 
 const repoRoot = join(import.meta.dir, '..');
 
@@ -250,7 +254,11 @@ async function main(): Promise<never> {
 
   // Only the slice inventory is executed, so a test file missing from it would
   // silently stop running the moment the suite stopped being one `bun test`.
-  const routing = validateTestSlices(discoverTestFiles());
+  const moon = readFileSync(join(repoRoot, 'moon.yml'), 'utf-8');
+  const routing = [
+    ...validateTestSlices(discoverTestFiles()),
+    ...validateProductionRouting(discoverProductionSurfaces(), testTaskInputPatterns(moon)),
+  ];
   if (routing.length > 0) {
     for (const error of routing) console.error(error);
     process.exit(1);
@@ -264,7 +272,9 @@ async function main(): Promise<never> {
   // An empty variable is how a shell spells "unset"; treating it as a value
   // would abort the run over an exported-but-blank name.
   const envLanes = process.env.AGENTKIT_TEST_CONCURRENCY || undefined;
-  const lanes = options.serial ? 1 : Math.min(concurrency(options.lanes ?? envLanes), total);
+  const lanes = options.serial
+    ? 1
+    : Math.min(concurrency(options.lanes ?? envLanes), testConcurrency(), total);
   const results: UnitResult[] = [];
 
   const started = Bun.nanoseconds();

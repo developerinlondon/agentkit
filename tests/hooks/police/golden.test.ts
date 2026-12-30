@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
+import { testConcurrency } from '../../../scripts/test-concurrency.ts';
 import { type Case, CORPUS, payload } from './corpus.ts';
 import {
   BATCH,
@@ -110,7 +110,7 @@ async function scratchless(): Promise<string[]> {
     }
     return `${label(job)}: with scratch ${show(usual)}; without ${show(without)}`;
   });
-  return (await pool(jobs, Math.max(2, availableParallelism()))).filter((d): d is string => d !== null);
+  return (await pool(jobs, testConcurrency())).filter((d): d is string => d !== null);
 }
 
 // With all eleven, git-police's own UNCHECKED advice is always there to
@@ -213,7 +213,7 @@ async function subsets(): Promise<string[]> {
       });
     }
   }
-  return (await pool(jobs, Math.max(2, availableParallelism()))).filter((d): d is string => d !== null);
+  return (await pool(jobs, testConcurrency())).filter((d): d is string => d !== null);
 }
 
 beforeAll(async () => {
@@ -235,7 +235,7 @@ beforeAll(async () => {
       fresh: await sequence(job, NEW_HOOKS),
       batch: await batch(job),
     })),
-    Math.max(2, availableParallelism()),
+    testConcurrency(),
   );
   subsetDiffs = await subsets();
   scratchlessDiffs = await scratchless();

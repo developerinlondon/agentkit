@@ -27,9 +27,9 @@ comments, or formatting. Do not refactor what is not broken. Match the existing 
 Define success criteria up front, then loop until verified. Strong success criteria let you
 iterate independently — do not follow steps blindly.
 
-When delegation is allowed, give independent edits separate owners. After a test fails
-as expected, one agent can implement the fix while another writes edge cases. Run heavy
-jobs one at a time on a shared host.
+When delegation is allowed and the work splits cleanly, agree on the interface and
+give implementation and edge-case tests separate owners. Work in parallel on separate
+files, then verify the combined revision once. Run heavy jobs one at a time on a shared host.
 
 ## 5. Use the model for judgment, not deterministic work
 
@@ -61,6 +61,14 @@ before retrying. Identify what changed or what the next run will test.
 Keep milestone handoffs short. Record the revision, changes, checks and results, blockers,
 and next action. Link to evidence instead of copying logs. If you lose track, stop and
 reconstruct the current state before continuing.
+
+For your own PEG items, record each review milestone as it happens. After verification,
+pipe the current PEG `show` result to `agentkit-delivery` when available. Pass
+`--requested-at` with the original UTC request time when known. Confirm the returned
+item ID matches your assignment and submit the generated progress call through your
+approved PEG connection before requesting review. Include `AGENTKIT_ITEM=KEY-123
+agentkit-check --summary` for the actual key when checks ran. Report missing evidence
+and logging failures. Never infer model time from an unmeasured gap.
 
 ## 10. Match the codebase's conventions
 
