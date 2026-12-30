@@ -33,6 +33,7 @@ export const TEST_SLICES = {
   ],
   site: ['tests/site/links.test.ts'],
   hooks: [
+    'tests/hooks/agentkit-check.test.ts',
     'tests/agentkit-plugin.test.ts',
     'tests/coding-police-hook.test.ts',
     'tests/coding-police.test.ts',

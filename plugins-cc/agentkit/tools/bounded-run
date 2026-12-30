@@ -31,11 +31,14 @@ readonly TIMEOUT_BIN=/usr/bin/timeout
 
 usage() {
 	cat <<'USAGE'
-Usage: bounded-run [--profile canary|default|compile|browser] -- COMMAND [ARG...]
+Usage: bounded-run [--profile canary|default|compile|browser] [--wait-seconds N] [--timing] -- COMMAND [ARG...]
 
 Run one resource-intensive command in a bounded systemd user service. The command
 is passed as argv without shell evaluation. At most SLOTS bounded-runs may run at
 once: 1 unless the host's resource-guard config sets SLOTS (up to 6).
+--wait-seconds N waits up to N seconds for a free slot (0-86400, default 0).
+--timing emits JSON on stderr and appends to $XDG_RUNTIME_DIR/bounded-run.jsonl.
+No command arguments are logged.
 USAGE
 }
 
@@ -97,6 +100,16 @@ parse_args() {
 			[[ $# -ge 2 ]] || die '--profile requires a value' "$EX_USAGE"
 			PROFILE="$2"
 			shift 2
+			;;
+		--wait-seconds)
+			[[ $# -ge 2 && "$2" =~ ^(0|[1-9][0-9]{0,4})$ && "$2" -le 86400 ]] \
+				|| die '--wait-seconds requires an integer from 0 to 86400' "$EX_USAGE"
+			WAIT_SECONDS="$2"
+			shift 2
+			;;
+		--timing)
+			TIMING=1
+			shift
 			;;
 		--help | -h)
 			usage
@@ -603,24 +616,43 @@ inspect_command_arguments() {
 # workload: fd 9 survives the final exec and is inherited by everything it starts.
 # Slot 1 keeps the pre-SLOTS lock name so old and new runners still exclude each other.
 # shellcheck disable=SC2016  # expanded by the in-unit shell, not here.
-readonly SLOT_PICKER='flock_bin=$1 lock_base=$2 slots=$3
-shift 3
+readonly SLOT_PICKER='flock_bin=$1 lock_base=$2 slots=$3 report=$4 deadline=$5
+shift 5
+if [[ -n "$report" ]]; then
+	exec 8>"$report" || exit 69
+	/usr/bin/rm -- "$report" || exit 69
+fi
 for ((slot = 1; slot <= slots; slot++)); do
 	lock=$lock_base
 	((slot == 1)) || lock=$lock_base.$slot
 	exec 9>"$lock" || { printf "bounded-run: cannot open slot lock %s\n" "$lock" >&2; exit 69; }
 	"$flock_bin" --nonblock --conflict-exit-code=75 9
 	case $? in
-	0) exec "$@" ;;
+	0)
+		if [[ -n "$report" ]]; then
+			read -r uptime _ </proc/uptime || exit 69
+			# Unit startup can cross the deadline after the host probe.
+			if ((deadline && 10#${uptime/./} * 10 >= deadline)); then
+				break
+			fi
+			printf "%s\n" "$uptime" >&8 || exit 69
+			exec 8>&-
+		fi
+		exec "$@"
+		;;
 	75) ;;
 	*) printf "bounded-run: cannot lock %s\n" "$lock" >&2; exit 69 ;;
 	esac
 done
-printf "bounded-run: all %s bounded-run slots are busy\n" "$slots" >&2
+if [[ -n "$report" ]]; then
+	printf "busy\n" >&8 || exit 69
+else
+	printf "bounded-run: all %s bounded-run slots are busy\n" "$slots" >&2
+fi
 exit 75'
 
 run_bounded() {
-	local unit="bounded-run-${PROFILE}-$$"
+	local unit="bounded-run-${PROFILE}-$$${1:-}"
 	local lock_base="$CONTROL_RUNTIME_DIR/$LOCK_NAME"
 	local status
 	set +e
@@ -650,6 +682,7 @@ run_bounded() {
 		--wait --collect --pipe --quiet \
 		-- "${CLEAN_ENV[@]}" \
 		"$BASH_BIN" -p -c "$SLOT_PICKER" bounded-run-slot "$FLOCK_BIN" "$lock_base" "$SLOTS" \
+		"$SLOT_REPORT" "$DEADLINE_MS" \
 		"$TIMEOUT_BIN" --signal=TERM --kill-after=10s "$COMMAND_TIMEOUT" \
 		"${COMMAND[@]}"
 	status=$?
@@ -657,13 +690,117 @@ run_bounded() {
 	return "$status"
 }
 
+# /proc/uptime is monotonic and reports hundredths of a second.
+clock_ms() {
+	local uptime
+	read -r uptime _ </proc/uptime || die 'monotonic clock unavailable'
+	NOW_MS=$((10#${uptime/./} * 10))
+}
+
+check_slot_deadline() {
+	clock_ms
+	if ((NOW_MS >= DEADLINE_MS)); then
+		OUTCOME=busy
+		die "all $SLOTS bounded-run slots are busy" 75
+	fi
+}
+
+# Probe outside the unit so waiting consumes no command budget. Only the picker
+# inside the unit can grant a slot, since another caller can win this race.
+wait_for_slot() {
+	local slot lock
+	while :; do
+		for ((slot = 1; slot <= SLOTS; slot++)); do
+			check_slot_deadline
+			lock="$CONTROL_RUNTIME_DIR/$LOCK_NAME"
+			((slot == 1)) || lock="$lock.$slot"
+			if "$FLOCK_BIN" --timeout 0.1 --conflict-exit-code=75 9 9>>"$lock"; then
+				return 0
+			else
+				[[ $? == 75 ]] || die "cannot probe slot lock $lock"
+			fi
+		done
+	done
+}
+
+append_timing() {
+	local log="$CONTROL_RUNTIME_DIR/bounded-run.jsonl"
+	[[ ! -L "$log" ]] || return 1
+	if [[ -e "$log" ]]; then
+		[[ -f "$log" && -O "$log" && "$("$STAT_BIN" -c %a -- "$log")" == 600 ]] || return 1
+	fi
+	umask 077
+	printf '%s\n' "$1" >>"$log"
+}
+
+finish_run() {
+	local status=$? wait_ms=0 command_ms=0 record
+	if [[ -n "$SLOT_REPORT" && -e "$SLOT_REPORT" ]]; then
+		/usr/bin/rm -f -- "$SLOT_REPORT"
+	fi
+	if ((TIMING)); then
+		clock_ms
+		if ((COMMAND_MS)); then
+			command_ms=$((NOW_MS - COMMAND_MS))
+			NOW_MS=$COMMAND_MS
+		fi
+		if ((WAIT_MS)); then
+			wait_ms=$((NOW_MS - WAIT_MS))
+		fi
+		printf -v record '{"event":"bounded-run","at":%(%s)T,"profile":"%s","slot_wait_ms":%d,"command_ms":%d,"status":%d,"outcome":"%s"}' \
+			-1 "$PROFILE" "$wait_ms" "$command_ms" "$status" "$OUTCOME"
+		printf '\n%s\n' "$record" >&2
+		if [[ -n "$CONTROL_RUNTIME_DIR" ]]; then
+			append_timing "$record" || printf 'bounded-run: could not append private timing log\n' >&2
+		fi
+	fi
+}
+
+run_measured() {
+	local status event attempt=0
+	while :; do
+		# The picker unlinks this private file before exec. A child returning 75
+		# cannot be mistaken for a busy slot, even if it prints the same message.
+		SLOT_REPORT="$(/usr/bin/mktemp "$CONTROL_RUNTIME_DIR/bounded-run.XXXXXXXX")" || die 'cannot create slot report'
+		exec 8<"$SLOT_REPORT"
+		status=0
+		run_bounded "-$attempt" || status=$?
+		read -r event <&8 || event=""
+		exec 8<&-
+		if [[ "$event" =~ ^[0-9]+\.[0-9][0-9]$ ]]; then
+			COMMAND_MS=$((10#${event/./} * 10))
+			OUTCOME="command"
+			return "$status"
+		fi
+		[[ "$event" == busy && "$status" == 75 ]] || return "$status"
+		if ((attempt == 0)); then
+			clock_ms
+			WAIT_MS=$NOW_MS
+			DEADLINE_MS=$((NOW_MS + WAIT_SECONDS * 1000))
+		fi
+		wait_for_slot
+		load_guard_expectations
+		verify_aggregate_slice
+		resolve_command
+		inspect_command_arguments
+		refuse_cargo_target_on_tmpfs
+		verify_host_headroom
+		check_slot_deadline
+		attempt=$((attempt + 1))
+	done
+}
+
+declare WAIT_SECONDS=0 TIMING=0 SLOT_REPORT="" WAIT_MS=0 COMMAND_MS=0 OUTCOME=error NOW_MS DEADLINE_MS=0
 declare -a COMMAND=()
 declare -a CLEAN_ENV=()
 declare PROFILE MEMORY_HIGH MEMORY_MAX MEMORY_MAX_KIB CPU_QUOTA TASKS_MAX COMMAND_TIMEOUT RUNTIME_MAX
-declare CONTROL_RUNTIME_DIR CONTROL_BUS_ADDRESS CHILD_INDEX=0 CANONICAL_CHILD="" SLOTS
+declare CONTROL_RUNTIME_DIR="" CONTROL_BUS_ADDRESS CHILD_INDEX=0 CANONICAL_CHILD="" SLOTS
 declare EXPECTED_MEMORY_HIGH EXPECTED_MEMORY_MAX EXPECTED_MEMORY_SWAP_MAX EXPECTED_CPU_QUOTA EXPECTED_TASKS_MAX
 
 parse_args "$@"
+if ((WAIT_SECONDS || TIMING)); then
+	trap finish_run EXIT
+fi
 if [[ "${AGENTKIT_RUN_ACTIVE:-0}" == 1 ]]; then
 	die 'nested bounded-run commands are not allowed' "$EX_USAGE"
 fi
@@ -676,4 +813,10 @@ verify_aggregate_slice
 refuse_cargo_target_on_tmpfs
 verify_host_headroom
 build_clean_environment
-run_bounded
+if ((WAIT_SECONDS || TIMING)); then
+	verify_control_binary /usr/bin/mktemp
+	verify_control_binary /usr/bin/rm
+	run_measured
+else
+	run_bounded
+fi

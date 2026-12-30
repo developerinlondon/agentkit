@@ -11,6 +11,14 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+## v0.10.0 — 2026-12-30
+
+- **Run focused Moon checks before pushing.** `agentkit-check` selects targets from local
+  Git rules and stops repeated failures on the same revision until an explicit retry.
+- **Wait for a bounded-run slot with a deadline.** Optional private timing records
+  separate contention from command time. The default still fails fast.
+- **Coordinate independent edits and tests.** Shared instructions cover focused checks,
+  failure diagnosis and concise handoffs across Codex, Claude Code and Muse.
 - **Codex runs git-police before every shell command**, installed by default and independent of the
   review gate. Trust it once under `/hooks`: until then Codex skips it, and `codex exec` does so without saying so. An install that
   already has the review gate has to trust the gate again.

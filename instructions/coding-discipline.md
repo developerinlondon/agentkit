@@ -27,6 +27,10 @@ comments, or formatting. Do not refactor what is not broken. Match the existing 
 Define success criteria up front, then loop until verified. Strong success criteria let you
 iterate independently — do not follow steps blindly.
 
+When delegation is allowed, give independent edits separate owners. After a test fails
+as expected, one agent can implement the fix while another writes edge cases. Run heavy
+jobs one at a time on a shared host.
+
 ## 5. Use the model for judgment, not deterministic work
 
 Use the agent for classification, drafting, summarization, extraction. Do not route, retry, or
@@ -48,10 +52,15 @@ structured the way it is, ask.
 Tests must encode why the behavior matters, not only what the code does. A test that cannot
 fail when the underlying business rule changes is the wrong test.
 
+Before pushing, run the repository's focused checks for the changed behavior. Keep all
+required CI checks. If the same command fails twice for the same reason, diagnose it
+before retrying. Identify what changed or what the next run will test.
+
 ## 9. Checkpoint after every significant step
 
-Summarize what was done, what is verified, and what is left. Do not continue from a state you
-cannot describe back. If you lose track, stop and restate.
+Keep milestone handoffs short. Record the revision, changes, checks and results, blockers,
+and next action. Link to evidence instead of copying logs. If you lose track, stop and
+reconstruct the current state before continuing.
 
 ## 10. Match the codebase's conventions
 
