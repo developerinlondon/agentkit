@@ -52,6 +52,15 @@ test('link only current-round milestones and floor elapsed intervals independent
   );
 });
 
+test('a missing jq reports the dependency before trying to parse the item', () => {
+  const result = spawnSync('/bin/bash', [tool], {
+    env: { PATH: '/nonexistent' }, input: '{}', encoding: 'utf8',
+  });
+  expect(result.status).toBe(127);
+  expect(result.stderr).toContain('jq is required');
+  expect(result.stdout).toBe('');
+});
+
 test('refuse incomplete or invalid records without emitting a progress payload', () => {
   const valid = show([advance(1, '12:02:00'), advance(4, '12:03:00')]);
   const cases: [unknown, ...string[]][] = [

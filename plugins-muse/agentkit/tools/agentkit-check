@@ -50,8 +50,8 @@ if [[ "$summary" == 1 ]]; then
 	awk -v item="$item" '
 		NF == 5 && (!item || $2 == item) { count[$4]++; seconds += $5 }
 		END {
-			printf "agentkit-check: %s pass=%d fail=%d refused=%d elapsed_seconds=%d\n",
-				item ? item : "all", count["pass"], count["fail"], count["refused"], seconds
+			printf "agentkit-check: %s pass=%d fail=%d ambiguous=%d elapsed_seconds=%d\n",
+				item ? item : "all", count["pass"], count["fail"], count["ambiguous"], seconds
 		}' "$records"
 	exit 0
 fi
@@ -136,7 +136,7 @@ record_result() (
 		[[ -f "$history_file" && ! -L "$history_file" ]] || exit 1
 		tail -n 127 "$history_file" >"$lock/next" || exit 1
 		if [[ "$outcome" == fail ]] && awk -v digest="$digest" '
-			$3 == digest && $4 != "refused" { last = $4 }
+			$3 == digest && $4 != "ambiguous" { last = $4 }
 			END { exit (last != "fail") }' "$lock/next"; then
 			printf 'agentkit-check: %s failed again. Compare the failures and isolate the cause before retrying.\n' "$target" >&2
 		fi
@@ -155,11 +155,11 @@ for target in "${targets[@]}"; do
 	else
 		rc=$?
 		case "$rc" in
-		64 | 69 | 75 | 126 | 127) result=refused ;;
+		64 | 69 | 75 | 126 | 127) result=ambiguous ;;
 		*) result=fail; printf '%s\n' "$signature" >"$state" ;;
 		esac
 	fi
-	record_result "$result" "$((SECONDS - start))" || printf 'agentkit-check: local history unavailable\n' >&2
+	record_result "$result" "$((SECONDS - start))" || printf 'agentkit-check: local history unavailable. Check %s and its .lock directory.\n' "$history_file" >&2
 	if [[ "$rc" != 0 ]]; then
 		exit "$rc"
 	fi

@@ -441,7 +441,12 @@ The check keeps the last 128 target attempts in private Git metadata shared by t
 checkout's worktrees. It stores a timestamp, ticket key if known, hashed target, outcome
 and whole elapsed seconds including any wait. A repeated failure of the same target
 triggers a warning, even across revisions. A pass resets the warning. A busy history
-file can skip a record with a warning. A repeated target failure can have different causes.
+file can skip a record with a warning. After an interrupted write, check for a stale
+`agentkit-check.history.lock` directory in the common Git directory. Before clearing
+a stale lock, confirm that no worktree is writing history. A repeated target failure
+can have different causes. Exit codes 64, 69, 75, 126 and 127 are ambiguous because a
+command can return a runner error code. These results count separately and leave the
+last known result intact.
 
 Checks pick up one unambiguous uppercase key in the branch name. Set `AGENTKIT_ITEM`
 explicitly to override it. Run `AGENTKIT_ITEM=APP-42 agentkit-check --summary` to

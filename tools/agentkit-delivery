@@ -13,6 +13,8 @@ case "$#:${1:-}" in
 *) echo 'agentkit-delivery: expected [--requested-at UTC_TIMESTAMP]' >&2; exit 2 ;;
 esac
 
+command -v jq >/dev/null || { echo 'agentkit-delivery: jq is required' >&2; exit 127; }
+
 # Discard parser errors. They may quote private input.
 jq -sce --arg requested "$requested" '
 	def millis:
