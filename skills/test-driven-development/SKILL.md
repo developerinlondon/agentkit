@@ -48,6 +48,9 @@ TDD applies to ALL code changes:
 
 ### Step 3: Implement (Minimal)
 
+- After RED, if delegation is allowed, one agent can implement the fix while another
+  writes independent edge cases in separate files. Coordinate heavy checks so only one
+  runs at a time on a shared host.
 - Write ONLY the code needed to make the failing test pass
 - Do not add extra features, optimizations, or "while I'm here" changes
 - Do not write code that isn't covered by a test
@@ -57,6 +60,8 @@ TDD applies to ALL code changes:
 - Run the focused RED test plus the affected regression slice
 - All selected tests must pass — new AND existing
 - If existing tests break, fix the implementation, not the tests
+- If a command fails twice for the same reason, isolate the failing case and explain
+  what the next run will test before retrying.
 
 ### Step 5: Refactor
 
@@ -65,6 +70,10 @@ TDD applies to ALL code changes:
 - This is where you improve code quality — not during GREEN
 
 ### Final-head verification
+
+Before pushing, run the repository's focused checks for the combined changes. Preserve
+all required CI checks. At each handoff, share the revision, test results, evidence
+links and remaining work.
 
 RED and GREEN are fast feedback loops, so keep their checks focused. Before
 freezing the source head, resolve review effort with `review-profile`. Run the

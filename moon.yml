@@ -108,6 +108,7 @@ fileGroups:
     - "tests/publish-page/devtools.ts"
 
   hookInputs:
+    - "tools/agentkit-check"
     - ".claude-plugin/**/*"
     - "hooks/**/*"
     - "plugins/**/*"

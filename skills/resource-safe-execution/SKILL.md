@@ -42,6 +42,11 @@ bounded-run --profile browser -- bunx playwright test
 bounded-run --profile default -- cargo test
 ```
 
+When a slot is busy, use `--wait-seconds N` before `--` with a deadline that fits
+the task. The default is zero. Only verified contention is retried. Keep every
+other safety refusal terminal. Add `--timing` to separate slot wait from command
+time in stderr and the private local runtime log. See the README for retention.
+
 For a project-only AgentKit install, invoke `./.claude/tools/bounded-run`. The one-shot Claude
 plugin bundles the runner and its denial message prints the resolved plugin-cache path. A global
 install places `bounded-run` in `~/.local/bin`, with `agentkit-run` kept as a compat

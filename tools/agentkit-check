@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Run only locally configured Moon targets for a committed branch.
+set -euo pipefail
+umask 077
+
+fail() {
+	printf 'agentkit-check: %s\n' "$1" >&2
+	exit 2
+}
+
+base=origin/main
+retry=0
+push=0
+wait=0
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--base) base="${2:?expected base ref}"; shift 2 ;;
+	--wait-seconds) wait="${2:?expected slot wait in seconds}"; shift 2 ;;
+	--retry) retry=1; shift ;;
+	--pre-push) push=1; shift ;;
+	--help)
+		echo 'Usage: agentkit-check [--base REF] [--pre-push] [--retry] [--wait-seconds N]'
+		echo 'Configure a trusted checkout with git config --local --add agentkit.check "src/* app:test"'
+		exit 0 ;;
+	*) fail "unknown option: $1" ;;
+	esac
+done
+
+[[ "$wait" =~ ^(0|[1-9][0-9]{0,4})$ && "$wait" -le 86400 ]] ||
+	fail '--wait-seconds requires an integer from 0 to 86400'
+tool_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+head="$(git rev-parse --verify HEAD)"
+if [[ "$push" == 1 ]]; then
+	branch=0
+	while read -r _local_ref sha remote_ref _remote_sha; do
+		[[ "$remote_ref" == refs/heads/* && ! "$sha" =~ ^0+$ ]] || continue
+		[[ "$sha" == "$head" ]] || fail 'check out the branch being pushed first'
+		branch=1
+	done
+	[[ "$branch" == 1 ]] || exit 0
+fi
+
+[[ "$base" != -* ]] || fail 'invalid base ref'
+ancestor="$(git merge-base "$base" "$head")" || fail 'cannot resolve comparison base'
+rules="$(git config --local --no-includes --get-all agentkit.check)" || fail 'no local agentkit.check rules configured'
+targets=()
+while read -r pattern target extra; do
+	[[ -n "$pattern" && "$pattern" != :* && -z "$extra" && "$target" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*:[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]] ||
+		fail 'each rule needs a path pattern and a project:task target'
+	if git diff --no-ext-diff --quiet --no-renames "$ancestor" "$head" -- "$pattern"; then
+		continue
+	else
+		[[ "$?" == 1 ]] || fail 'cannot compare changed paths'
+	fi
+	case " ${targets[*]-} " in
+	*" $target "*) continue ;;
+	esac
+	targets+=("$target")
+done <<<"$rules"
+
+if [[ ${#targets[@]} == 0 ]]; then
+	echo 'agentkit-check: no matching targets'
+	exit 0
+fi
+verify_checkout() {
+	local status
+	status="$(git status --porcelain --untracked-files=normal)"
+	[[ -z "$status" ]] || fail 'commit or set aside local edits before checking this revision'
+	[[ "$(git rev-parse --verify HEAD)" == "$head" ]] || fail 'HEAD changed during checks'
+}
+verify_checkout
+state="$(git rev-parse --git-path agentkit-check.failed)"
+signature="$(printf '%s\n' "$head" "${targets[@]}" | git hash-object --stdin)"
+if [[ "$retry" == 0 && -f "$state" && "$(<"$state")" == "$signature" ]]; then
+	fail 'these checks failed on this commit. Diagnose the failure, then use --retry or commit the fix'
+fi
+
+platform="$(uname -s)"
+run_target() (
+	local name variables
+	variables="$(git rev-parse --local-env-vars)" || return 69
+	while read -r name; do unset "$name" || return 69; done <<<"$variables"
+	local -a command=(mise exec -- moon run "$1")
+	if [[ "$platform" == Linux ]]; then
+		"$tool_dir/bounded-run" --profile default --wait-seconds "$wait" --timing -- "${command[@]}"
+	else
+		"${command[@]}"
+	fi
+)
+
+for target in "${targets[@]}"; do
+	printf 'agentkit-check: %s\n' "$target"
+	if run_target "$target"; then
+		verify_checkout
+		continue
+	else
+		rc=$?
+		case "$rc" in
+		64 | 69 | 75 | 126 | 127) ;;
+		*) printf '%s\n' "$signature" >"$state" ;;
+		esac
+		exit "$rc"
+	fi
+done
+rm -f "$state"

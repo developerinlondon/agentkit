@@ -379,6 +379,7 @@ On Linux, global installs place the bounded runner on `~/.local/bin/` and preser
 
 | Tool                   | Description                                                                                                 |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **agentkit-check**     | Selects Moon targets for a committed branch using local Git rules                                           |
 | **bounded-run**        | Linux-only direct-argv workload runner for the bounded `agent-work.slice` service                           |
 | **review-gate**        | Portable strict review-policy and evidence-record validator used by `review-police`                         |
 | **review-profile**     | Resolves configurable review lanes and verification effort for the current task                             |
@@ -407,6 +408,54 @@ path when denying an unbounded command. Global installs expose `bounded-run` thr
 `~/.local/bin`. On non-Linux, OpenCode keeps delegation analysis active without the runner. The
 Claude hook does so when `jq`, `awk`, and `cat` are available and otherwise warns before failing
 open.
+
+### Focused checks before push
+
+The examples assume a global install. For a project install, invoke
+`./.claude/tools/agentkit-check`. The Claude plugin provides
+`$CLAUDE_PLUGIN_ROOT/tools/agentkit-check`.
+
+In a trusted checkout with mise and Moon on PATH, map Git pathspecs to test targets.
+Use one whitespace-free pattern and one `project:task` per rule.
+
+```bash
+git config --local --add agentkit.check 'tools/bounded-run agentkit:test-resources'
+git config --local --add agentkit.check 'hooks/* agentkit:test-hooks'
+agentkit-check --base origin/main --wait-seconds 30
+```
+
+The check compares HEAD to its merge base with the specified ref (default `origin/main`).
+Keep the ref fresh. Each matched target runs once in order on a clean checkout. Unmatched
+paths run nothing. Required CI checks still apply. A failed target blocks the same
+revision and target list until you commit a fix or run with `--retry` after diagnosis.
+Usage errors, runner refusals and unavailable commands (64, 69, 75, 126, 127) leave the
+failure marker unchanged.
+
+To opt into automatic checks, use `exec agentkit-check --pre-push --base origin/main`
+in an executable Git pre-push hook after the shebang. Preserve existing hooks and
+provide each consumer the original stdin. Only pushes of the checked-out commit to
+branches are supported. Tags and deletions are ignored. The installer leaves hooks alone.
+
+### Measuring build contention on Linux
+
+`agentkit-check` uses the sibling `bounded-run` with the default profile and timing
+enabled on Linux. Other hosts run `mise exec -- moon run` directly. For other Linux
+commands, pass `--wait-seconds N --timing` before `--`. The wait budget (0–86400 seconds,
+default zero) applies per command. Only a confirmed busy slot triggers a wait. The
+runner checks host limits again before admission and never replays a started command.
+
+Timing writes one JSON record to stderr and, once the runtime directory is known,
+appends it to the user's private runtime log (mode 0600, removed with the runtime
+directory). It records completion time, profile, wait from first contention including
+rechecks, time from admission through service exit, outcome and exit status. It omits
+command arguments and output. Sum the durations locally with jq.
+
+```bash
+jq -s '{runs: length, wait_ms: (map(.slot_wait_ms) | add), command_ms: (map(.command_ms) | add)}' "$XDG_RUNTIME_DIR/bounded-run.jsonl"
+```
+
+These are totals across measured invocations. Parallel work can overlap. They do
+not identify model latency or elapsed request-to-delivery time.
 
 ## Configuration
 

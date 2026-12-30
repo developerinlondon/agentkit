@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -155,6 +156,12 @@ fi
 while [[ "$#" -gt 0 ]]; do
   if [[ "$1" == "--" ]]; then
     shift
+    if [[ -n "\${SHIM_BUSY_MARKER:-}" ]]; then
+      status=0
+      "$@" || status=$?
+      if [[ $status == 75 ]]; then touch "$SHIM_BUSY_MARKER"; fi
+      exit "$status"
+    fi
     exec "$@"
   fi
   shift
@@ -684,6 +691,113 @@ describeLinux('bounded-run Linux resource boundary', () => {
     expect(await exitStatus(first)).toBe(0);
   }, slotTimeout);
 
+  test('rejects invalid slot waits before launching a unit', () => {
+    for (const value of ['-1', '1.5', '01', '', '86401', '9000000000000000000000', 'x']) {
+      expect(runRunner(['--wait-seconds', value, '--', '/bin/true']).status).toBe(64);
+    }
+    expect(runRunner(['--wait-seconds']).status).toBe(64);
+    expect(existsSync(systemdLog)).toBe(false);
+  });
+
+  test('reports failed preflight and never treats an unverified status 75 as contention', () => {
+    const args = ['--timing', '--wait-seconds', '5', '--', '/bin/true'];
+    const preflight = runRunner(args, {}, writeProcFixture({ availableKiB: 1 }));
+    expect(preflight.status).toBe(69);
+    expect(existsSync(systemdLog)).toBe(false);
+    const refused = runRunner(args, { SHIM_SYSTEMD_STATUS: '75' });
+    expect(refused.status).toBe(75);
+    for (const result of [preflight, refused]) {
+      expect(JSON.parse(result.stderr.trim().split('\n').at(-1)!)).toMatchObject({
+        command_ms: 0,
+        slot_wait_ms: 0,
+        status: result.status,
+        outcome: 'error',
+      });
+    }
+  });
+
+  test('only opted-in runs append private timing records without command data', () => {
+    const log = join(runtimeDir, 'bounded-run.jsonl');
+    expect(runRunner(['--', '/bin/true']).status).toBe(0);
+    expect(existsSync(log)).toBe(false);
+    for (const code of [0, 1]) {
+      const command = code === 0 ? '/bin/true' : '/bin/false';
+      expect(runRunner(['--timing', '--', command, 'private-argument']).status).toBe(code);
+    }
+    const contents = readFileSync(log, 'utf8');
+    expect(statSync(log).mode & 0o777).toBe(0o600);
+    expect(contents).not.toContain('private-argument');
+    expect(contents).not.toContain('/bin/');
+    expect(contents.trim().split('\n').map((line) => JSON.parse(line).status)).toEqual([0, 1]);
+  });
+
+  test('never retries a workload exit 75, even if stderr imitates a busy slot', () => {
+    const command = join(root, 'fail-with-75');
+    writeExecutable(
+      command,
+      '#!/bin/bash\necho once >> calls\necho "bounded-run: all 1 bounded-run slots are busy" >&2\nexit 75\n',
+    );
+    const result = runRunner(['--wait-seconds', '1', '--timing', '--', command, 'private-argument']);
+    expect(result.status).toBe(75);
+    expect(readFileSync(join(root, 'calls'), 'utf-8')).toBe('once\n');
+    expect(result.stderr).not.toContain('private-argument');
+    const records = result.stderr.split('\n').filter((line) => line.startsWith('{'));
+    expect(records).toHaveLength(1);
+    expect(JSON.parse(records[0])).toMatchObject({
+      event: 'bounded-run',
+      profile: 'default',
+      slot_wait_ms: 0,
+      status: 75,
+      outcome: 'command',
+    });
+  });
+
+  test('times out at the slot deadline without executing the command', async () => {
+    const [holder] = await holdSlots(1);
+    const marker = join(root, 'unexpected');
+    const result = runPrepared(['--wait-seconds', '1', '--timing', '--', '/usr/bin/touch', marker]);
+    writeFileSync(join(root, 'release'), '');
+    expect(await exitStatus(holder)).toBe(0);
+    expect(result.status).toBe(75);
+    expect(existsSync(marker)).toBe(false);
+    const timing = JSON.parse(result.stderr.trim().split('\n').at(-1)!);
+    expect(timing).toMatchObject({ command_ms: 0, outcome: 'busy', status: 75 });
+    expect(timing.slot_wait_ms).toBeGreaterThanOrEqual(1000);
+    expect(timing.slot_wait_ms).toBeLessThan(2000);
+  }, slotTimeout);
+
+  for (const lowMemory of [false, true]) {
+    const name = lowMemory ? 'rechecks headroom after a slot wait' : 'runs after a slot opens and measures both phases';
+    test(name, async () => {
+      const [holder] = await holdSlots(1);
+      const busy = join(root, 'busy');
+      const args = ['--wait-seconds', '5', '--timing', '--profile', 'canary', '--', '/usr/bin/sleep', '0.1'];
+      const waiter = spawn(runner, args, { cwd: root, env: runnerEnv({ SHIM_BUSY_MARKER: busy }) });
+      let stderr = '';
+      waiter.stderr.on('data', (data) => {
+        stderr += data;
+      });
+      try {
+        await waitForFiles([busy]);
+        if (lowMemory) writeFileSync(join(procRoot, 'meminfo'), 'MemTotal: 131072000 kB\nMemAvailable: 1 kB\n');
+      } finally {
+        writeFileSync(join(root, 'release'), '');
+        await exitStatus(holder);
+      }
+      expect(await exitStatus(waiter), stderr).toBe(lowMemory ? 69 : 0);
+      const timing = JSON.parse(stderr.trim().split('\n').at(-1)!);
+      expect(timing.profile).toBe('canary');
+      expect(timing.outcome).toBe(lowMemory ? 'error' : 'command');
+      expect(timing.slot_wait_ms).toBeGreaterThan(0);
+      if (lowMemory) {
+        expect(stderr).toContain('insufficient memory');
+        expect(timing.command_ms).toBe(0);
+      } else {
+        expect(timing.command_ms).toBeGreaterThanOrEqual(90);
+      }
+    }, slotTimeout);
+  }
+
   test('admits SLOTS concurrent commands and refuses the next with 75', async () => {
     writeFileSync(join(root, 'resource-guard.conf'), 'SLOTS=2\n');
     const holders = await holdSlots(2);
@@ -891,7 +1005,7 @@ describeLinux('bounded-run Linux resource boundary', () => {
     const shell = args.indexOf('/bin/bash\n-p\n-c\n');
     expect(shell).toBeGreaterThan(args.indexOf('--\n'));
     expect(args.slice(shell)).toContain(
-      `exit 75\nbounded-run-slot\n/usr/bin/flock\n${join(runtimeDir, 'agentkit-run.lock')}\n3\n/usr/bin/timeout\n`,
+      `exit 75\nbounded-run-slot\n/usr/bin/flock\n${join(runtimeDir, 'agentkit-run.lock')}\n3\n\n0\n/usr/bin/timeout\n`,
     );
   });
 });

@@ -18,6 +18,16 @@ interface Step {
 // setup-toolchain downloads the proto binary from GitHub Releases on every run,
 // before its own cache restore; a 503 there killed every job before a test ran.
 describe('the toolchain install survives a release-download outage', () => {
+  test('both setup and subsequent Moon tasks use release plugins on a cold runner', () => {
+    const workflow = YAML.parse(readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf-8')) as {
+      env?: Record<string, string>;
+    };
+    expect(workflow.env).toMatchObject({
+      MOON_PLUGINS_USE_URL_DIST: 'true',
+      PROTO_PLUGINS_USE_URL_DIST: 'true',
+    });
+  });
+
   test('no workflow step calls setup-toolchain directly', () => {
     const workflow = YAML.parse(readFileSync(join(repoRoot, '.github/workflows/ci.yml'), 'utf-8')) as {
       jobs: Record<string, { steps?: Step[] }>;

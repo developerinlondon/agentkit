@@ -483,7 +483,7 @@ describe('agentkit plugin skills', () => {
 
 describe('agentkit plugin tools', () => {
   test('bundles the portable tools and keeps them executable', () => {
-    for (const tool of ['bounded-run']) {
+    for (const tool of ['agentkit-check', 'bounded-run']) {
       const bundled = join(pluginDir, 'tools', tool);
       expect(readFileSync(bundled, 'utf-8')).toBe(
         readFileSync(join(repoRoot, 'tools', tool), 'utf-8'),
