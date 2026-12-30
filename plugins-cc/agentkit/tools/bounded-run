@@ -613,7 +613,8 @@ inspect_command_arguments() {
 }
 
 # Runs inside the transient unit, so the slot lock lives exactly as long as the
-# workload: fd 9 survives the final exec and is inherited by everything it starts.
+# workload: fd 9 stays open in this shell for the workload's whole run and is
+# inherited by everything it starts.
 # Slot 1 keeps the pre-SLOTS lock name so old and new runners still exclude each other.
 # shellcheck disable=SC2016  # expanded by the in-unit shell, not here.
 readonly SLOT_PICKER='flock_bin=$1 lock_base=$2 slots=$3 report=$4 deadline=$5
@@ -638,7 +639,19 @@ for ((slot = 1; slot <= slots; slot++)); do
 			printf "%s\n" "$uptime" >&8 || exit 69
 			exec 8>&-
 		fi
-		exec "$@"
+		# No exec: a workload ended by SIGTERM, SIGINT, SIGHUP or SIGPIPE
+		# would take this process with it (timeout re-raises the signal),
+		# and systemd counts those signal deaths as success, so a stopped
+		# command would report 0. Waiting instead surfaces the end as a
+		# plain 128+signal exit code, and the traps give a stop aimed at
+		# the whole unit the same honest codes.
+		trap "exit 143" TERM
+		trap "exit 130" INT
+		trap "exit 129" HUP
+		trap "exit 141" PIPE
+		"$@" &
+		wait $!
+		exit $?
 		;;
 	75) ;;
 	*) printf "bounded-run: cannot lock %s\n" "$lock" >&2; exit 69 ;;

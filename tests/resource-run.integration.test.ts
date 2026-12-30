@@ -100,6 +100,34 @@ base="/sys/fs/cgroup$cgroup"
     }
   }, 90_000);
 
+  test('returns 143 when a running workload is stopped with SIGTERM', async () => {
+    const pidFile = join(root, 'stopped-workload.pid');
+    const command = join(root, 'stopped-workload');
+    writeFileSync(
+      command,
+      `#!/bin/bash
+echo "$$" > "${pidFile}"
+exec /bin/sleep 60
+`,
+    );
+    chmodSync(command, 0o755);
+
+    const child = Bun.spawn([runner, '--profile', 'canary', '--', command], {
+      env: globalThis.process.env,
+      stderr: 'pipe',
+      stdout: 'pipe',
+    });
+    let workload = 0;
+    for (let attempt = 0; attempt < 400 && !workload; attempt += 1) {
+      if (existsSync(pidFile)) workload = Number(readFileSync(pidFile, 'utf-8').trim());
+      if (!workload) await Bun.sleep(5);
+    }
+    expect(workload).toBeGreaterThan(0);
+    process.kill(workload, 'SIGTERM');
+
+    expect(await child.exited).toBe(143);
+  }, 90_000);
+
   test('removes a TERM-resistant descendant when the main workload exits', async () => {
     const pidFile = join(root, 'grandchild.pid');
     const command = join(root, 'descendant-tree');

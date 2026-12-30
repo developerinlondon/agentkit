@@ -11,6 +11,13 @@ pin the diagrams module.
 
 ## [Unreleased]
 
+- fix: **`bounded-run` no longer reports success for a command ended by a signal.**
+  A workload killed by SIGTERM, SIGINT, SIGHUP or SIGPIPE used to surface as exit 0:
+  `timeout` re-raises the signal, and systemd counts those signal deaths as a clean
+  finish. The runner now waits on the workload and exits 128+signal (143 for SIGTERM),
+  so a stopped build or test run cannot look green. Normal exit codes and the
+  time-limit code are unchanged.
+
 ## v0.10.1 — 2026-12-30
 
 - Installer tests run up to three files at once. On Linux, each worker pool estimates

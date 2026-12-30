@@ -197,6 +197,21 @@ describe('bounded-run argument contract', () => {
     expect(source).not.toContain('AGENTKIT_RUN_TESTING');
     expect(source).not.toContain('AGENTKIT_RUN_PROC_ROOT');
   });
+
+  test('waits on the workload instead of exec-ing it, so a signal death cannot read as success', () => {
+    // systemd counts a main process ended by TERM/INT/HUP/PIPE as a clean
+    // finish, and timeout re-raises those signals, so an exec chain turns a
+    // stopped workload into exit 0 (real-systemd proof lives in
+    // resource-run.integration.test.ts). The picker must stay alive, trap
+    // unit-level stops, and turn the wait status into 128+signal.
+    const source = readFileSync(productionRunner, 'utf-8');
+    expect(source).toContain('trap "exit 143" TERM');
+    expect(source).toContain('trap "exit 130" INT');
+    expect(source).toContain('trap "exit 129" HUP');
+    expect(source).toContain('trap "exit 141" PIPE');
+    expect(source).toContain('wait $!');
+    expect(source).not.toContain('exec "$@"');
+  });
 });
 
 describeLinux('bounded-run Linux argument behavior', () => {
@@ -515,6 +530,35 @@ printf 'secret=<%s>\n' "\${UNSAFE_SECRET:-}" >> "${output}"
     expect(result.status).toBe(75);
     expect(result.stderr).not.toContain('slots are busy');
   });
+
+  test('returns exit code 3 unchanged', () => {
+    const command = join(root, 'fail-with-3');
+    writeExecutable(command, '#!/bin/bash\nexit 3\n');
+
+    const result = runRunner(['--profile', 'canary', '--', command]);
+
+    expect(result.status).toBe(3);
+  });
+
+  // A workload ended by a signal must surface as 128+signal, never as a
+  // bare signal death the caller cannot read as a code. The systemd-side
+  // failure (clean 0 for the same death) is proven by the integration
+  // suite and pinned structurally by the argument-contract test above.
+  for (const [signal, expected] of [
+    ['TERM', 143],
+    ['INT', 130],
+    ['HUP', 129],
+  ] as const) {
+    test(`returns ${expected} when the workload is ended by SIG${signal}`, () => {
+      const command = join(root, `killed-by-${signal.toLowerCase()}`);
+      writeExecutable(command, `#!/bin/bash\nkill -${signal} $$\n`);
+
+      const result = runRunner(['--profile', 'canary', '--', command]);
+
+      expect(result.status, result.stderr).toBe(expected);
+      expect(result.signal).toBeNull();
+    });
+  }
 });
 
 describeLinux('bounded-run environment allowlist', () => {
