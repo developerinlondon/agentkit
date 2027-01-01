@@ -444,6 +444,12 @@
       "description": "Write what a company publishes — posts, emails, long-form, landing copy — in that company's voice, against a brief rather than a topic. Enforces the brief-to-draft contract: seven fields before writing starts, a draft package returned against them, and an acceptance check that stops at the first failure. Derives a brand voice from real samples into testable rules and runs a pass/fail check before submission, never after review. Refuses to draft from a topic, to invent a statistic, testimonial or customer quote, and to derive a voice from adjectives. Triggers: write a post/email/newsletter/landing page/announcement, draft copy, \"in our voice\", brand voice guide, content brief, repurpose this into a thread, review a draft for voice."
     },
     {
+      "name": "context-budget",
+      "kit": "core",
+      "explicit": false,
+      "description": "Keep agent session context small to stop token drain and slow replies. Use for every long-running or tool-heavy session, when designing agent workflows, dispatching work to agents (including Neutron Core / Orbit workers and woken sessions), choosing between inline tool calls, bundled scripts, Assay stdlib calls, and subagents, and whenever a session's per-call input keeps growing (sluggish typing, seconds-long waits before the first token, subscription quota burning faster than the work done)."
+    },
+    {
       "name": "designer",
       "kit": "core",
       "explicit": false,
@@ -789,8 +795,8 @@
   ],
   "counts": {
     "units": 21,
-    "skills": 33,
-    "coreSkills": 21,
+    "skills": 34,
+    "coreSkills": 22,
     "kits": 10,
     "tools": 12,
     "rules": 8,
